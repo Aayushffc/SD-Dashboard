@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ArrowRight,
+  BookOpen,
+  Boxes,
+  FolderKanban,
+  GitBranch,
+  Kanban,
+  LayoutDashboard,
+  Search,
+  Settings,
+  Sparkles,
+} from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+
+const QUICK_ROUTES = [
+  { label: "Overview", group: "Operations", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Projects", group: "Operations", href: "/projects", icon: FolderKanban },
+  { label: "GitHub & Actions", group: "Operations", href: "/github", icon: GitBranch },
+  { label: "Azure DevOps", group: "Operations", href: "/azure-devops", icon: Kanban },
+  { label: "AI Workspace", group: "Operations", href: "/ai", icon: Sparkles },
+  { label: "Modules & Roadmap", group: "Platform", href: "/modules", icon: Boxes },
+  { label: "Documentation", group: "Platform", href: "/documentation", icon: BookOpen },
+  { label: "Settings", group: "System", href: "/settings", icon: Settings },
+] as const;
+
+export function CommandPalette() {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return QUICK_ROUTES;
+    return QUICK_ROUTES.filter(
+      (r) =>
+        r.label.toLowerCase().includes(q) ||
+        r.group.toLowerCase().includes(q) ||
+        r.href.toLowerCase().includes(q)
+    );
+  }, [query]);
+
+  function navigateTo(href: string) {
+    setOpen(false);
+    setQuery("");
+    router.push(href);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+      >
+        <Search className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Jump to...</span>
+        <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+          Ctrl K
+        </kbd>
+      </button>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
+          <DialogTitle className="sr-only">Quick Jump Navigation</DialogTitle>
+          <div className="flex items-center border-b border-border px-3">
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Jump to page..."
+              className="h-11 border-0 bg-transparent text-sm shadow-none focus-visible:ring-0"
+              autoFocus
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto p-1.5">
+            {matches.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">No matching pages.</p>
+            ) : (
+              matches.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.href}
+                    type="button"
+                    onClick={() => navigateTo(item.href)}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 text-muted-foreground" />
+                      <span className="font-medium text-foreground">{item.label}</span>
+                      <span className="text-[11px] text-muted-foreground">· {item.group}</span>
+                    </div>
+                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/60" />
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

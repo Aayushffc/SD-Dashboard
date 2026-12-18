@@ -1,0 +1,83 @@
+import type { NextAuthConfig } from "next-auth";
+import GitHub from "next-auth/providers/github";
+import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import type { UserRole } from "@/generated/prisma/enums";
+
+export function getEnabledOAuthProviders() {
+  return {
+    github: Boolean(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET),
+    microsoftEntraId: Boolean(
+      process.env.AUTH_MICROSOFT_ENTRA_ID_ID &&
+        process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET &&
+        process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER
+    ),
+  };
+}
+
+const oauthProviders: NextAuthConfig["providers"] = [];
+
+if (process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET) {
+  oauthProviders.push(
+    GitHub({
+      clientId: process.env.AUTH_GITHUB_ID,
+      clientSecret: process.env.AUTH_GITHUB_SECRET,
+      allowDangerousEmailAccountLinking: true,
+    })
+  );
+}
+
+if (
+  process.env.AUTH_MICROSOFT_ENTRA_ID_ID &&
+  process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET &&
+  process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER
+) {
+  oauthProviders.push(
+    MicrosoftEntraID({
+      clientId: process.env.AUTH_MICROSOFT_ENTRA_ID_ID,
+      clientSecret: process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET,
+      issuer: process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER,
+      allowDangerousEmailAccountLinking: true,
+    })
+  );
+}
+
+export const authConfig: NextAuthConfig = {
+  pages: {
+    signIn: "/login",
+  },
+  session: {
+    strategy: "jwt",
+  },
+  providers: oauthProviders,
+  callbacks: {
+    authorized({ auth, request: { nextUrl } }) {
+      const isLoggedIn = Boolean(auth?.user);
+      const isLoginPage = nextUrl.pathname === "/login";
+
+      if (isLoginPage) {
+        if (isLoggedIn) {
+          return Response.redirect(new URL("/dashboard", nextUrl));
+        }
+        return true;
+      }
+
+      return isLoggedIn;
+    },
+    jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+        token.role = (user.role ?? "TEAM_MEMBER") as UserRole;
+        token.designation = user.designation ?? null;
+      }
+      return token;
+    },
+    session({ session, token }) {
+      if (session.user) {
+        session.user.id = (token.id as string) ?? "";
+        session.user.role = ((token.role as UserRole) ?? "TEAM_MEMBER") as UserRole;
+        session.user.designation = (token.designation as string | null) ?? null;
+      }
+      return session;
+    },
+  },
+};
