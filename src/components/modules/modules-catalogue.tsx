@@ -1,26 +1,37 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowRight, Boxes, Pencil, Plus, Search } from "lucide-react";
+import {
+  ArrowRight,
+  Boxes,
+  LayoutGrid,
+  Network,
+  Pencil,
+  Plus,
+  Search,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ModuleStatusBadge, PriorityBadge } from "@/components/shared/status-badge";
-import { ModuleFormDialog, type ModuleFormInitialData } from "@/components/modules/module-form-dialog";
-import { updateModuleQuickFieldsAction } from "@/lib/actions/modules";
-import { MODULE_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants";
+import { ModuleStatusBadge } from "@/components/shared/status-badge";
+import {
+  ModuleFormDialog,
+  type ModuleFormInitialData,
+} from "@/components/modules/module-form-dialog";
+import { cn } from "@/lib/utils";
 import type { ModuleStatus, Priority } from "@/lib/domain-types";
+
+export interface ModuleSubmoduleSummary {
+  id: string;
+  name: string;
+  description: string;
+  status: ModuleStatus;
+  priority: Priority;
+  progress: number;
+}
 
 export interface ModuleListItem {
   id: string;
@@ -31,6 +42,7 @@ export interface ModuleListItem {
   description: string;
   purpose: string;
   objectives: string | null;
+  dependenciesNote?: string | null;
   status: ModuleStatus;
   priority: Priority;
   progress: number;
@@ -38,6 +50,7 @@ export interface ModuleListItem {
   releaseId: string | null;
   owner: { id: string; name: string; designation: string | null } | null;
   release: { id: string; code: string; name: string } | null;
+  submodules?: ModuleSubmoduleSummary[];
   _count: {
     submodules: number;
     requirements: number;
@@ -53,256 +66,399 @@ interface ModulesCatalogueProps {
   canEdit: boolean;
 }
 
+function statusDotClass(status: ModuleStatus) {
+  if (status === "COMPLETED") return "bg-emerald-500";
+  if (status === "IN_PROGRESS" || status === "IN_REVIEW") return "bg-sky-500";
+  if (status === "ON_HOLD") return "bg-amber-500";
+  return "bg-muted-foreground/40";
+}
+
+// Fixed SVG graph layout coordinates (viewBox 720 x 360)
+const NODE_POSITIONS: Record<string, { x: number; y: number }> = {
+  "MOD-E": { x: 40, y: 55 },
+  "MOD-B": { x: 40, y: 205 },
+  "MOD-A": { x: 265, y: 55 },
+  "MOD-C": { x: 265, y: 205 },
+  "MOD-D": { x: 490, y: 55 },
+  "MOD-F": { x: 490, y: 205 },
+};
+
+const GRAPH_EDGES: [string, string][] = [
+  ["MOD-E", "MOD-A"],
+  ["MOD-E", "MOD-C"],
+  ["MOD-B", "MOD-A"],
+  ["MOD-B", "MOD-C"],
+  ["MOD-A", "MOD-F"],
+  ["MOD-C", "MOD-D"],
+  ["MOD-C", "MOD-F"],
+  ["MOD-D", "MOD-F"],
+];
+
 export function ModulesCatalogue({
   modules,
   users,
   releases,
   canEdit,
 }: ModulesCatalogueProps) {
-  const router = useRouter();
+  const [viewMode, setViewMode] = useState<"graph" | "grid">("graph");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [priorityFilter, setPriorityFilter] = useState<string>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
   const [editingModule, setEditingModule] = useState<ModuleFormInitialData | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [selectedId, setSelectedId] = useState<string | null>(modules[0]?.id ?? null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return modules.filter((m) => {
-      if (statusFilter !== "ALL" && m.status !== statusFilter) return false;
-      if (priorityFilter !== "ALL" && m.priority !== priorityFilter) return false;
-      if (!q) return true;
-      return (
+    if (!q) return modules;
+    return modules.filter(
+      (m) =>
         m.name.toLowerCase().includes(q) ||
         m.code.toLowerCase().includes(q) ||
-        m.shortDescription.toLowerCase().includes(q) ||
-        m.purpose.toLowerCase().includes(q)
-      );
-    });
-  }, [modules, search, statusFilter, priorityFilter]);
+        m.shortDescription.toLowerCase().includes(q)
+    );
+  }, [modules, search]);
 
-  function handleQuickStatusChange(moduleId: string, status: ModuleStatus) {
-    startTransition(async () => {
-      await updateModuleQuickFieldsAction(moduleId, { status });
-      router.refresh();
+  const positionedNodes = useMemo(() => {
+    return filtered.map((mod, idx) => {
+      const preset = NODE_POSITIONS[mod.code];
+      if (preset) return { mod, ...preset };
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      return { mod, x: 40 + col * 225, y: 55 + row * 150 };
     });
-  }
+  }, [filtered]);
 
-  function handleQuickPriorityChange(moduleId: string, priority: Priority) {
-    startTransition(async () => {
-      await updateModuleQuickFieldsAction(moduleId, { priority });
-      router.refresh();
-    });
-  }
+  const posByCode = useMemo(() => {
+    const map = new Map<string, { id: string; x: number; y: number }>();
+    for (const item of positionedNodes) {
+      map.set(item.mod.code, { id: item.mod.id, x: item.x, y: item.y });
+    }
+    return map;
+  }, [positionedNodes]);
+
+  const activeModule = useMemo(() => {
+    return (
+      modules.find((m) => m.id === selectedId) ??
+      filtered[0] ??
+      modules[0] ??
+      null
+    );
+  }, [modules, filtered, selectedId]);
+
+  const svgHeight = useMemo(() => {
+    const maxY = positionedNodes.reduce((acc, n) => Math.max(acc, n.y), 205);
+    return Math.max(330, maxY + 125);
+  }, [positionedNodes]);
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+    <div className="space-y-5 animate-enter">
+      {/* Slim Toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-1 items-center gap-2.5">
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search modules..."
+              placeholder="Filter modules..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 bg-background pl-9 text-sm"
+              className="h-9 bg-card pl-9 text-sm"
             />
           </div>
 
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="h-9 w-[155px] bg-background text-xs">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Statuses</SelectItem>
-              {Object.entries(MODULE_STATUS_LABELS).map(([k, label]) => (
-                <SelectItem key={k} value={k}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-            <SelectTrigger className="h-9 w-[145px] bg-background text-xs">
-              <SelectValue placeholder="Priority" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Priorities</SelectItem>
-              {Object.entries(PRIORITY_LABELS).map(([k, label]) => (
-                <SelectItem key={k} value={k}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("graph")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                viewMode === "graph"
+                  ? "bg-card text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Network className="h-3.5 w-3.5" />
+              Graph
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                viewMode === "grid"
+                  ? "bg-card text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Grid
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {filtered.length} of {modules.length} modules
-          </span>
-          {canEdit && (
-            <Button size="sm" className="h-9" onClick={() => setCreateOpen(true)}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              Create Module
-            </Button>
-          )}
-        </div>
+        {canEdit && (
+          <Button size="sm" className="h-9" onClick={() => setCreateOpen(true)}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            New Module
+          </Button>
+        )}
       </div>
 
-      {/* Results */}
       {filtered.length === 0 ? (
         <EmptyState
           icon={Boxes}
-          title="No matching modules"
-          description="Adjust your search or filters, or create a new platform module."
-          action={
-            canEdit && modules.length === 0 ? (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="mr-1.5 h-4 w-4" />
-                Create Module
-              </Button>
-            ) : undefined
-          }
+          title="No modules found"
+          description="Clear the filter or create a platform module."
         />
-      ) : (
-        <div className="grid gap-5 lg:grid-cols-2">
-          {filtered.map((mod) => (
-            <Card key={mod.id} className="card-interactive border-border bg-card shadow-2xs hover:border-foreground/25 hover:shadow-xs">
-              <CardContent className="flex h-full flex-col justify-between p-5">
-                <div className="space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded border border-border bg-muted/60 px-2 py-0.5 font-mono text-xs font-medium text-foreground">
-                        {mod.code}
+      ) : viewMode === "graph" ? (
+        /* Clean Interactive SVG Node-Link Architecture Graph + Side Inspector */
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Card className="overflow-hidden border-border bg-card shadow-2xs lg:col-span-8">
+            <CardContent className="p-0">
+              <div className="flex items-center justify-between border-b border-border/60 px-5 py-3 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Platform Architecture Graph</span>
+                <span>Hover a node to inspect</span>
+              </div>
+
+              <div className="relative overflow-x-auto bg-muted/15 p-4">
+                <div className="relative mx-auto min-w-[680px]" style={{ height: `${svgHeight}px` }}>
+                  {/* Layer Headers */}
+                  <div className="grid grid-cols-3 px-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <span>1 · Ingestion &amp; Core</span>
+                    <span className="pl-6">2 · Automation &amp; AI</span>
+                    <span className="pl-10">3 · QA &amp; Insights</span>
+                  </div>
+
+                  {/* Real SVG Bezier Edges */}
+                  <svg
+                    viewBox={`0 0 720 ${svgHeight}`}
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                  >
+                    <defs>
+                      <marker
+                        id="mod-arrow"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="5"
+                        markerHeight="5"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1 L 10 5 L 0 9 z" className="fill-border" />
+                      </marker>
+                      <marker
+                        id="mod-arrow-active"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="5"
+                        markerHeight="5"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1 L 10 5 L 0 9 z" className="fill-foreground" />
+                      </marker>
+                    </defs>
+
+                    {GRAPH_EDGES.map(([fromCode, toCode]) => {
+                      const from = posByCode.get(fromCode);
+                      const to = posByCode.get(toCode);
+                      if (!from || !to) return null;
+
+                      const x1 = from.x + 188;
+                      const y1 = from.y + 44;
+                      const x2 = to.x - 4;
+                      const y2 = to.y + 44;
+                      const cx = (x1 + x2) / 2;
+                      const highlighted =
+                        activeModule?.id === from.id || activeModule?.id === to.id;
+
+                      return (
+                        <path
+                          key={`${fromCode}-${toCode}`}
+                          d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
+                          fill="none"
+                          strokeWidth={highlighted ? 2 : 1.3}
+                          markerEnd={
+                            highlighted ? "url(#mod-arrow-active)" : "url(#mod-arrow)"
+                          }
+                          className={cn(
+                            "transition-colors duration-150",
+                            highlighted ? "stroke-foreground/70" : "stroke-border"
+                          )}
+                        />
+                      );
+                    })}
+                  </svg>
+
+                  {/* Minimal Module Nodes */}
+                  {positionedNodes.map(({ mod, x, y }) => {
+                    const active = activeModule?.id === mod.id;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onMouseEnter={() => setSelectedId(mod.id)}
+                        onFocus={() => setSelectedId(mod.id)}
+                        onClick={() => setSelectedId(mod.id)}
+                        style={{ left: `${(x / 720) * 100}%`, top: `${y}px`, width: "26%" }}
+                        className={cn(
+                          "absolute flex flex-col justify-between rounded-xl border bg-card p-3.5 text-left transition-all duration-150",
+                          active
+                            ? "border-foreground/60 shadow-sm ring-1 ring-foreground/15"
+                            : "border-border hover:border-foreground/35"
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-muted-foreground">
+                            {mod.code}
+                          </span>
+                          <span className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                            <span
+                              className={cn("h-2 w-2 rounded-full", statusDotClass(mod.status))}
+                            />
+                            {mod.progress}%
+                          </span>
+                        </div>
+                        <p className="mt-1.5 line-clamp-2 text-xs font-semibold leading-snug text-foreground">
+                          {mod.name}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Quiet Focused Node Inspector */}
+          <Card className="border-border bg-card shadow-2xs lg:col-span-4">
+            <CardContent className="flex h-full flex-col justify-between p-5">
+              {activeModule && (
+                <div className="space-y-4">
+                  <div className="space-y-2 border-b border-border/60 pb-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-muted-foreground">
+                        {activeModule.code}
+                        {activeModule.release ? ` · ${activeModule.release.code}` : ""}
                       </span>
-                      {mod.release && (
-                        <span className="rounded border border-border/60 bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                          {mod.release.code}
-                        </span>
-                      )}
+                      <ModuleStatusBadge status={activeModule.status} />
                     </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {canEdit ? (
-                        <>
-                          <Select
-                            value={mod.priority}
-                            onValueChange={(v) => handleQuickPriorityChange(mod.id, v as Priority)}
-                            disabled={isPending}
-                          >
-                            <SelectTrigger className="h-7 w-auto gap-1 border-none bg-transparent px-1 text-xs shadow-none">
-                              <PriorityBadge priority={mod.priority} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(PRIORITY_LABELS).map(([k, label]) => (
-                                <SelectItem key={k} value={k}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-
-                          <Select
-                            value={mod.status}
-                            onValueChange={(v) => handleQuickStatusChange(mod.id, v as ModuleStatus)}
-                            disabled={isPending}
-                          >
-                            <SelectTrigger className="h-7 w-auto gap-1 border-none bg-transparent px-1 text-xs shadow-none">
-                              <ModuleStatusBadge status={mod.status} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(MODULE_STATUS_LABELS).map(([k, label]) => (
-                                <SelectItem key={k} value={k}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </>
-                      ) : (
-                        <>
-                          <PriorityBadge priority={mod.priority} />
-                          <ModuleStatusBadge status={mod.status} />
-                        </>
-                      )}
-                    </div>
+                    <h3 className="text-base font-semibold tracking-tight text-foreground">
+                      {activeModule.name}
+                    </h3>
                   </div>
 
-                  <div>
-                    <Link
-                      href={`/modules/${mod.id}`}
-                      className="text-base font-semibold tracking-tight text-foreground hover:underline"
-                    >
-                      {mod.name}
-                    </Link>
-                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                      {mod.shortDescription}
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {activeModule.purpose}
+                  </p>
+
+                  {activeModule.submodules && activeModule.submodules.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        Capabilities ({activeModule.submodules.length})
+                      </p>
+                      <ul className="space-y-1 text-xs text-foreground/90">
+                        {activeModule.submodules.slice(0, 6).map((sub) => (
+                          <li key={sub.id} className="flex items-center justify-between gap-2">
+                            <span className="truncate">{sub.name}</span>
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              {sub.progress}%
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {activeModule.dependenciesNote && (
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">Connects to: </span>
+                      {activeModule.dependenciesNote}
                     </p>
+                  )}
+                </div>
+              )}
+
+              {activeModule && (
+                <div className="mt-5 flex items-center justify-between gap-2 border-t border-border/60 pt-3.5">
+                  {canEdit ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 px-2.5 text-xs"
+                      onClick={() =>
+                        setEditingModule({
+                          id: activeModule.id,
+                          code: activeModule.code,
+                          name: activeModule.name,
+                          shortDescription: activeModule.shortDescription,
+                          description: activeModule.description,
+                          purpose: activeModule.purpose,
+                          objectives: activeModule.objectives,
+                          status: activeModule.status,
+                          priority: activeModule.priority,
+                          progress: activeModule.progress,
+                          ownerId: activeModule.ownerId,
+                          releaseId: activeModule.releaseId,
+                        })
+                      }
+                    >
+                      <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                      Edit
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <Button size="sm" variant="outline" className="h-8 text-xs" asChild>
+                    <Link href={`/modules/${activeModule.id}`}>
+                      Open Module
+                      <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                    </Link>
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : (
+        /* Clean Minimal Grid View */
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((mod) => (
+            <Card key={mod.id} className="card-interactive border-border bg-card shadow-2xs">
+              <CardContent className="flex h-full flex-col justify-between p-5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-muted-foreground">
+                      {mod.code}
+                      {mod.release ? ` · ${mod.release.code}` : ""}
+                    </span>
+                    <ModuleStatusBadge status={mod.status} />
                   </div>
+                  <Link
+                    href={`/modules/${mod.id}`}
+                    className="block text-sm font-semibold text-foreground hover:underline"
+                  >
+                    {mod.name}
+                  </Link>
+                  <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                    {mod.shortDescription}
+                  </p>
                 </div>
 
-                <div className="mt-5 space-y-3 border-t border-border/70 pt-3.5">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">Implementation Progress</span>
-                      <span className="font-medium text-foreground tabular-nums">{mod.progress}%</span>
-                    </div>
-                    <Progress value={mod.progress} className="h-1.5" />
+                <div className="mt-4 space-y-3 border-t border-border/60 pt-3">
+                  <div className="flex items-center gap-2.5">
+                    <Progress value={mod.progress} className="h-1.5 flex-1" />
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {mod.progress}%
+                    </span>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span>{mod._count.submodules} submodules</span>
-                      <span className="text-border">·</span>
-                      <span>{mod._count.requirements} reqs</span>
-                      <span className="text-border">·</span>
-                      <span>{mod._count.tasks} tasks</span>
-                      {mod.owner && (
-                        <>
-                          <span className="text-border">·</span>
-                          <span>{mod.owner.name}</span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {canEdit && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-xs"
-                          onClick={() =>
-                            setEditingModule({
-                              id: mod.id,
-                              code: mod.code,
-                              name: mod.name,
-                              shortDescription: mod.shortDescription,
-                              description: mod.description,
-                              purpose: mod.purpose,
-                              objectives: mod.objectives,
-                              status: mod.status,
-                              priority: mod.priority,
-                              progress: mod.progress,
-                              ownerId: mod.ownerId,
-                              releaseId: mod.releaseId,
-                            })
-                          }
-                        >
-                          <Pencil className="mr-1 h-3 w-3" />
-                          Edit
-                        </Button>
-                      )}
-                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" asChild>
-                        <Link href={`/modules/${mod.id}`}>
-                          Open
-                          <ArrowRight className="ml-1 h-3 w-3" />
-                        </Link>
-                      </Button>
-                    </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>{mod._count.submodules} submodules</span>
+                    <Link
+                      href={`/modules/${mod.id}`}
+                      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                    >
+                      Open
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
                   </div>
                 </div>
               </CardContent>
@@ -311,7 +467,6 @@ export function ModulesCatalogue({
         </div>
       )}
 
-      {/* Create Dialog */}
       <ModuleFormDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
@@ -319,7 +474,6 @@ export function ModulesCatalogue({
         releases={releases}
       />
 
-      {/* Edit Dialog */}
       {editingModule && (
         <ModuleFormDialog
           key={editingModule.id}

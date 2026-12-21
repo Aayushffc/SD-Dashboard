@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
-import { requirePermission } from "@/lib/session";
+import { requireAuthSession, requirePermission } from "@/lib/session";
 import type { ProjectStatus } from "@/lib/domain-types";
 
 export async function createProjectAction(input: {
@@ -123,9 +123,48 @@ export async function fetchAvailableGitHubReposAction() {
   }
 }
 
+import type {
+  DiscoveredAzureProject,
+  GenerateTicketsResponse,
+  GitHubRepoDetails,
+} from "@/lib/services/operations";
+
+export async function saveGitHubPatAction(token: string) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<{ saved: boolean; githubUsername: string }>(
+      "/github/pat",
+      { token },
+      session.accessToken
+    );
+    revalidatePath("/github");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to save GitHub PAT",
+    };
+  }
+}
+
+export async function clearGitHubPatAction() {
+  try {
+    const session = await requirePermission("module:write");
+    await apiDelete("/github/pat", session.accessToken);
+    revalidatePath("/github");
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to clear GitHub PAT",
+    };
+  }
+}
+
 export async function connectAndSyncGitHubRepoAction(input: {
   repoInput: string;
   projectId?: string | null;
+  autoCreateProject?: boolean;
   token?: string | null;
   importReadmeToDocs?: boolean;
 }) {
@@ -135,6 +174,9 @@ export async function connectAndSyncGitHubRepoAction(input: {
       fullName: string;
       runsCount: number;
       prsCount: number;
+      docsImportedCount?: number;
+      projectCode?: string | null;
+      projectName?: string | null;
     }>("/github/repos/connect", input, session.accessToken);
 
     revalidatePath("/dashboard");
@@ -160,6 +202,7 @@ export async function syncGitHubRepoAction(
       fullName: string;
       runsCount: number;
       prsCount: number;
+      docsImportedCount?: number;
     }>(
       `/github/repos/${repositoryId}/sync`,
       { token: optionalToken ?? null },
@@ -175,6 +218,116 @@ export async function syncGitHubRepoAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to sync repository",
+    };
+  }
+}
+
+export async function fetchGitHubRepoDetailsAction(repositoryId: string) {
+  try {
+    const session = await requireAuthSession();
+    const details = await apiGet<GitHubRepoDetails>(
+      `/github/repos/${repositoryId}/details`,
+      session.accessToken
+    );
+    return { ok: true as const, details };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load repository details",
+    };
+  }
+}
+
+export async function fetchGitHubRepoFileAction(repositoryId: string, filePath: string) {
+  try {
+    const session = await requireAuthSession();
+    const file = await apiGet<{ path: string; content: string }>(
+      `/github/repos/${repositoryId}/file?path=${encodeURIComponent(filePath)}`,
+      session.accessToken
+    );
+    return { ok: true as const, file };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load repository file",
+    };
+  }
+}
+
+export async function importGitHubRepoDocsAction(
+  repositoryId: string,
+  paths?: string[]
+) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<{ importedCount: number; titles: string[] }>(
+      `/github/repos/${repositoryId}/import-docs`,
+      { paths },
+      session.accessToken
+    );
+    revalidatePath("/documentation");
+    revalidatePath("/github");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to import repository docs",
+    };
+  }
+}
+
+export async function dispatchGitHubWorkflowAction(
+  repositoryId: string,
+  workflowId: number | string,
+  ref: string,
+  inputs?: Record<string, string>
+) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<{
+      dispatched: boolean;
+      workflowId: string;
+      ref: string;
+      fullName: string;
+    }>(
+      `/github/repos/${repositoryId}/workflows/${workflowId}/dispatch`,
+      { ref, inputs },
+      session.accessToken
+    );
+    revalidatePath("/github");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to dispatch GitHub workflow",
+    };
+  }
+}
+
+export async function rerunGitHubWorkflowRunAction(
+  repositoryId: string,
+  githubRunId: string,
+  failedOnly = false
+) {
+  try {
+    const session = await requirePermission("module:write");
+    const suffix = failedOnly ? "rerun-failed" : "rerun";
+    const res = await apiPost<{
+      rerun: boolean;
+      failedOnly: boolean;
+      githubRunId: string;
+      fullName: string;
+    }>(
+      `/github/repos/${repositoryId}/runs/${githubRunId}/${suffix}`,
+      {},
+      session.accessToken
+    );
+    revalidatePath("/github");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to re-run workflow",
     };
   }
 }
@@ -195,8 +348,90 @@ export async function deleteGitHubRepoAction(repositoryId: string) {
   }
 }
 
+export async function discoverAzureProjectsAction(input: {
+  organization: string;
+  pat?: string | null;
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<{
+      organization: string;
+      projects: DiscoveredAzureProject[];
+    }>("/azure-devops/discover", input, session.accessToken);
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to discover Azure DevOps projects",
+    };
+  }
+}
+
+export interface AzureImportJobState {
+  jobId: string;
+  organization: string;
+  status: "RUNNING" | "COMPLETED" | "FAILED";
+  totalProjects: number;
+  completedProjects: number;
+  currentProject: string | null;
+  totalWorkItemsSynced: number;
+  results: {
+    azureProject: string;
+    projectCode: string;
+    syncedCount: number;
+    reposCount: number;
+    pipelinesCount: number;
+  }[];
+  error: string | null;
+}
+
+export async function importAllAzureProjectsAction(input: {
+  organization: string;
+  pat?: string | null;
+  projectNames?: string[];
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const job = await apiPost<AzureImportJobState>(
+      "/azure-devops/import-all",
+      input,
+      session.accessToken
+    );
+
+    return { ok: true as const, job };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to start Azure DevOps import",
+    };
+  }
+}
+
+export async function getAzureImportJobStatusAction(jobId: string) {
+  try {
+    const session = await requireAuthSession();
+    const job = await apiGet<AzureImportJobState>(
+      `/azure-devops/import-jobs/${encodeURIComponent(jobId)}`,
+      session.accessToken
+    );
+    if (job.status === "COMPLETED") {
+      revalidatePath("/dashboard");
+      revalidatePath("/projects");
+      revalidatePath("/azure-devops");
+      revalidatePath("/documentation");
+    }
+    return { ok: true as const, job };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to check import status",
+    };
+  }
+}
+
 export async function connectAndSyncAzureDevOpsAction(input: {
-  projectId: string;
+  projectId?: string | null;
+  autoCreateProject?: boolean;
   organization: string;
   azureProject: string;
   pat?: string | null;
@@ -205,12 +440,18 @@ export async function connectAndSyncAzureDevOpsAction(input: {
     const session = await requirePermission("module:write");
     const res = await apiPost<{
       syncedCount: number;
+      reposCount?: number;
+      pipelinesCount?: number;
+      iterationsCount?: number;
+      projectCode?: string;
+      projectName?: string;
       message: string | null;
     }>("/azure-devops/connect", input, session.accessToken);
 
     revalidatePath("/dashboard");
     revalidatePath("/projects");
     revalidatePath("/azure-devops");
+    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -224,13 +465,70 @@ export async function deleteAzureConnectionAction(connectionId: string) {
   try {
     const session = await requirePermission("module:write");
     await apiDelete(`/azure-devops/connections/${connectionId}`, session.accessToken);
+    revalidatePath("/dashboard");
     revalidatePath("/azure-devops");
     revalidatePath("/projects");
+    revalidatePath("/documentation");
     return { ok: true as const };
   } catch (err) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to remove connection",
+    };
+  }
+}
+
+export async function linkAiContextAction(input: {
+  projectId: string;
+  repositoryId?: string | null;
+  repositoryIds?: string[];
+  azureConnectionId?: string | null;
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<{
+      linked: boolean;
+      projectId: string;
+      projectCode: string;
+      projectName: string;
+      linkedReposCount?: number;
+    }>("/ai/link-context", input, session.accessToken);
+    revalidatePath("/ai");
+    revalidatePath("/projects");
+    revalidatePath("/github");
+    revalidatePath("/azure-devops");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to link repository and Azure project",
+    };
+  }
+}
+
+export async function generateAiTicketsAction(input: {
+  requirement: string;
+  projectId?: string | null;
+  repositoryId?: string | null;
+  repositoryIds?: string[];
+  azureConnectionId?: string | null;
+  includeCodeContext?: boolean;
+  includeDocsContext?: boolean;
+  includeAzureContext?: boolean;
+  ticketGranularity?: "balanced" | "detailed" | "high_level";
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<GenerateTicketsResponse>(
+      "/ai/generate-tickets",
+      input,
+      session.accessToken
+    );
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to generate tickets",
     };
   }
 }

@@ -4,24 +4,23 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   Calendar,
-  CheckCircle2,
   Flag,
-  GitBranch,
   LayoutList,
   Loader2,
-  Map,
+  Map as MapIcon,
+  Network,
   Pencil,
   Plus,
   Search,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
   DialogContent,
@@ -47,7 +46,11 @@ import {
 } from "@/components/ui/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
-import { MilestoneStatusBadge, ReleaseStatusBadge } from "@/components/shared/status-badge";
+import {
+  MilestoneStatusBadge,
+  ModuleStatusBadge,
+  ReleaseStatusBadge,
+} from "@/components/shared/status-badge";
 import {
   createMilestoneAction,
   createReleaseAction,
@@ -63,7 +66,12 @@ import {
   formatShortDate,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import type { MilestoneStatus, ModuleStatus, ReleaseStatus } from "@/lib/domain-types";
+import type {
+  MilestoneStatus,
+  ModuleStatus,
+  Priority,
+  ReleaseStatus,
+} from "@/lib/domain-types";
 
 export interface RoadmapMilestoneItem {
   id: string;
@@ -76,6 +84,33 @@ export interface RoadmapMilestoneItem {
   _count: { tasks: number };
 }
 
+export interface RoadmapModuleItem {
+  id: string;
+  code: string;
+  name: string;
+  shortDescription?: string;
+  purpose?: string;
+  status: ModuleStatus;
+  priority?: Priority;
+  progress: number;
+  dependenciesNote?: string | null;
+  owner?: { id: string; name: string } | null;
+  submodules?: {
+    id: string;
+    name: string;
+    description: string;
+    status: ModuleStatus;
+    priority: Priority;
+    progress: number;
+  }[];
+  _count?: {
+    submodules: number;
+    requirements: number;
+    tasks: number;
+    decisions: number;
+  };
+}
+
 export interface RoadmapReleaseItem {
   id: string;
   code: string;
@@ -83,13 +118,7 @@ export interface RoadmapReleaseItem {
   description: string;
   status: ReleaseStatus;
   targetDate: Date | string | null;
-  modules: {
-    id: string;
-    code: string;
-    name: string;
-    status: ModuleStatus;
-    progress: number;
-  }[];
+  modules: RoadmapModuleItem[];
   milestones: RoadmapMilestoneItem[];
 }
 
@@ -106,11 +135,30 @@ interface RoadmapWorkspaceProps {
   canEdit: boolean;
 }
 
+type InspectedTarget =
+  | { kind: "release"; release: RoadmapReleaseItem }
+  | { kind: "module"; release: RoadmapReleaseItem; module: RoadmapModuleItem }
+  | { kind: "milestone"; release: RoadmapReleaseItem; milestone: RoadmapMilestoneItem };
+
 function toDateInputValue(d: Date | string | null | undefined): string {
   if (!d) return "";
   const date = typeof d === "string" ? new Date(d) : d;
   if (Number.isNaN(date.getTime())) return "";
   return date.toISOString().slice(0, 10);
+}
+
+function releaseDotClass(status: ReleaseStatus) {
+  if (status === "COMPLETED") return "bg-emerald-500";
+  if (status === "IN_PROGRESS") return "bg-sky-500";
+  if (status === "ON_HOLD") return "bg-amber-500";
+  return "bg-muted-foreground/40";
+}
+
+function milestoneDotClass(status: MilestoneStatus) {
+  if (status === "COMPLETED") return "bg-emerald-500";
+  if (status === "IN_PROGRESS") return "bg-sky-500";
+  if (status === "DELAYED") return "bg-red-500";
+  return "bg-muted-foreground/40";
 }
 
 export function RoadmapWorkspace({
@@ -120,10 +168,12 @@ export function RoadmapWorkspace({
 }: RoadmapWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [error, setError] = useState<string | null>(null);
+  const [inspected, setInspected] = useState<InspectedTarget | null>(
+    releases[0] ? { kind: "release", release: releases[0] } : null
+  );
 
   // Release dialog state
   const [releaseDialogOpen, setReleaseDialogOpen] = useState(false);
@@ -148,40 +198,17 @@ export function RoadmapWorkspace({
   const [msStatus, setMsStatus] = useState<MilestoneStatus>("NOT_STARTED");
   const [msTargetDate, setMsTargetDate] = useState("");
 
-  // Aggregate summary
-  const summary = useMemo(() => {
-    const allMilestones = releases.flatMap((r) => r.milestones);
-    const completed = allMilestones.filter((m) => m.status === "COMPLETED").length;
-    const inProgress = allMilestones.filter((m) => m.status === "IN_PROGRESS").length;
-    const activeRelease = releases.find((r) => r.status === "IN_PROGRESS") ?? releases[0] ?? null;
-    const overallPct =
-      allMilestones.length > 0 ? Math.round((completed / allMilestones.length) * 100) : 0;
-
-    return {
-      totalReleases: releases.length,
-      totalMilestones: allMilestones.length,
-      completedMilestones: completed,
-      inProgressMilestones: inProgress,
-      activeReleaseName: activeRelease ? activeRelease.code : "—",
-      overallPct,
-    };
-  }, [releases]);
-
   const filteredReleases = useMemo(() => {
     const q = search.trim().toLowerCase();
+    if (!q) return releases;
     return releases
-      .filter((r) => (statusFilter === "ALL" ? true : r.status === statusFilter))
       .map((r) => {
-        if (!q) return r;
         const releaseMatches =
           r.code.toLowerCase().includes(q) ||
-          r.name.toLowerCase().includes(q) ||
-          r.description.toLowerCase().includes(q);
+          r.name.toLowerCase().includes(q);
         if (releaseMatches) return r;
-        const matchingMilestones = r.milestones.filter(
-          (m) =>
-            m.title.toLowerCase().includes(q) ||
-            (m.description ?? "").toLowerCase().includes(q)
+        const matchingMilestones = r.milestones.filter((m) =>
+          m.title.toLowerCase().includes(q)
         );
         if (matchingMilestones.length > 0) {
           return { ...r, milestones: matchingMilestones };
@@ -189,7 +216,7 @@ export function RoadmapWorkspace({
         return null;
       })
       .filter((r): r is RoadmapReleaseItem => r !== null);
-  }, [releases, search, statusFilter]);
+  }, [releases, search]);
 
   const flattenedMilestones = useMemo(() => {
     return filteredReleases.flatMap((r) =>
@@ -200,6 +227,14 @@ export function RoadmapWorkspace({
       }))
     );
   }, [filteredReleases]);
+
+  const activeInspection = useMemo(() => {
+    if (inspected) return inspected;
+    if (filteredReleases[0]) {
+      return { kind: "release" as const, release: filteredReleases[0] };
+    }
+    return null;
+  }, [inspected, filteredReleases]);
 
   function openCreateRelease() {
     setError(null);
@@ -326,94 +361,33 @@ export function RoadmapWorkspace({
   }
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Summary Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="border-border bg-card shadow-2xs">
-          <CardContent className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Planned Releases</p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {summary.totalReleases}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Active: <span className="font-mono font-medium text-foreground">{summary.activeReleaseName}</span>
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="border-border bg-card shadow-2xs">
-          <CardContent className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Total Milestones</p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {summary.totalMilestones}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {summary.inProgressMilestones} currently in progress
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="border-border bg-card shadow-2xs">
-          <CardContent className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Completed Milestones</p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {summary.completedMilestones}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {summary.totalMilestones - summary.completedMilestones} remaining
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="border-border bg-card shadow-2xs">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-              <span>Roadmap Completion</span>
-              <span className="font-semibold text-foreground tabular-nums">{summary.overallPct}%</span>
-            </div>
-            <Progress value={summary.overallPct} className="mt-4 h-2" />
-            <p className="mt-2 text-xs text-muted-foreground">Across R1–R5 milestones</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+    <div className="space-y-5 animate-enter">
+      {/* Slim Toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-1 items-center gap-2.5">
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search releases or milestones..."
+              placeholder="Filter releases or milestones..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 bg-background pl-9 text-sm"
+              className="h-9 bg-card pl-9 text-sm"
             />
           </div>
-
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="h-9 w-[160px] bg-background text-xs">
-              <SelectValue placeholder="Release Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Release Statuses</SelectItem>
-              {Object.entries(RELEASE_STATUS_LABELS).map(([k, label]) => (
-                <SelectItem key={k} value={k}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
 
           <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
             <button
               type="button"
-              onClick={() => setViewMode("timeline")}
+              onClick={() => setViewMode("graph")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                viewMode === "timeline"
+                viewMode === "graph"
                   ? "bg-card text-foreground shadow-2xs"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <Map className="h-3.5 w-3.5" />
-              Roadmap View
+              <Network className="h-3.5 w-3.5" />
+              Graph
             </button>
             <button
               type="button"
@@ -426,13 +400,13 @@ export function RoadmapWorkspace({
               )}
             >
               <LayoutList className="h-3.5 w-3.5" />
-              List View
+              List
             </button>
           </div>
         </div>
 
         {canEdit && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Button
               size="sm"
               variant="outline"
@@ -441,235 +415,406 @@ export function RoadmapWorkspace({
               disabled={releases.length === 0}
             >
               <Flag className="mr-1.5 h-3.5 w-3.5" />
-              Add Milestone
+              Milestone
             </Button>
             <Button size="sm" className="h-9" onClick={openCreateRelease}>
               <Plus className="mr-1.5 h-4 w-4" />
-              Create Release
+              Release
             </Button>
           </div>
         )}
       </div>
 
-      {/* View 1: Timeline / Roadmap View */}
       {filteredReleases.length === 0 ? (
         <EmptyState
-          icon={Map}
-          title="No releases match your filters"
-          description="Adjust your search criteria or create a new roadmap release."
+          icon={MapIcon}
+          title="No releases found"
+          description="Clear the filter or create a roadmap release."
         />
-      ) : viewMode === "timeline" ? (
-        <div className="relative space-y-6 before:absolute before:bottom-6 before:left-5 before:top-6 before:hidden before:w-px before:bg-border md:before:block">
-          {filteredReleases.map((release) => {
-            const totalMs = release.milestones.length;
-            const doneMs = release.milestones.filter((m) => m.status === "COMPLETED").length;
-            const releasePct = totalMs > 0 ? Math.round((doneMs / totalMs) * 100) : 0;
+      ) : viewMode === "graph" ? (
+        /* Clean Connected Node Graph + Side Detail Inspector */
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Card className="overflow-hidden border-border bg-card shadow-2xs lg:col-span-8">
+            <CardContent className="p-0">
+              <div className="flex items-center justify-between border-b border-border/60 px-5 py-3 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Release Progression Graph</span>
+                <span>Hover any node for details</span>
+              </div>
 
-            return (
-              <div key={release.id} className="relative md:pl-14">
-                {/* Timeline node */}
-                <div
-                  className={cn(
-                    "absolute left-2 top-5 hidden h-6 w-6 items-center justify-center rounded-full border text-[10px] font-bold md:flex",
-                    release.status === "COMPLETED"
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700"
-                      : release.status === "IN_PROGRESS"
-                      ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                      : "border-border bg-card text-muted-foreground"
-                  )}
-                >
-                  {release.status === "COMPLETED" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  ) : (
-                    release.code
-                  )}
-                </div>
+              <div className="overflow-x-auto bg-muted/15 p-5">
+                <div className="flex min-w-max items-start gap-2">
+                  {filteredReleases.map((release, idx) => {
+                    const totalMs = release.milestones.length;
+                    const doneMs = release.milestones.filter(
+                      (m) => m.status === "COMPLETED"
+                    ).length;
+                    const isReleaseActive =
+                      activeInspection?.kind === "release" &&
+                      activeInspection.release.id === release.id;
 
-                <Card className="card-interactive border-border bg-card shadow-2xs">
-                  <CardHeader className="border-b border-border/70 pb-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded border border-border bg-muted/60 px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
-                            {release.code}
-                          </span>
-                          <ReleaseStatusBadge status={release.status} />
-                          {release.targetDate && (
-                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                              <Calendar className="h-3.5 w-3.5" />
-                              Target {formatShortDate(release.targetDate)}
-                            </span>
-                          )}
-                        </div>
-                        <CardTitle className="text-base font-semibold tracking-tight">
-                          {release.name}
-                        </CardTitle>
-                        <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-                          {release.description}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {canEdit && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs"
-                              onClick={() => openCreateMilestone(release.id)}
-                            >
-                              <Plus className="mr-1 h-3.5 w-3.5" />
-                              Milestone
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 p-0"
-                              onClick={() => openEditRelease(release)}
-                              aria-label={`Edit ${release.code}`}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                              onClick={() => setDeletingRelease(release)}
-                              aria-label={`Delete ${release.code}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Progress & Associated Modules */}
-                    <div className="mt-4 flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-                          <GitBranch className="h-3.5 w-3.5" />
-                          Modules:
-                        </span>
-                        {release.modules.length === 0 ? (
-                          <span className="text-xs text-muted-foreground">None linked</span>
-                        ) : (
-                          release.modules.map((mod) => (
-                            <Link
-                              key={mod.id}
-                              href={`/modules/${mod.id}`}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                            >
-                              <span className="font-mono text-[11px] text-muted-foreground">
-                                {mod.code}
-                              </span>
-                              <span>{mod.name}</span>
-                            </Link>
-                          ))
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2.5 sm:w-52">
-                        <Progress value={releasePct} className="h-1.5" />
-                        <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
-                          {doneMs}/{totalMs} ({releasePct}%)
-                        </span>
-                      </div>
-                    </div>
-                  </CardHeader>
-
-                  <CardContent className="p-0">
-                    {release.milestones.length === 0 ? (
-                      <div className="px-5 py-6 text-center text-xs text-muted-foreground">
-                        No milestones defined under {release.code} yet.
-                      </div>
-                    ) : (
-                      <ul className="divide-y divide-border/60">
-                        {release.milestones.map((ms) => (
-                          <li
-                            key={ms.id}
-                            className="flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-muted/20 sm:flex-row sm:items-center sm:justify-between"
+                    return (
+                      <div key={release.id} className="flex items-start">
+                        <div className="flex w-48 flex-col items-center">
+                          {/* Primary Release Node */}
+                          <button
+                            type="button"
+                            onMouseEnter={() =>
+                              setInspected({ kind: "release", release })
+                            }
+                            onFocus={() => setInspected({ kind: "release", release })}
+                            onClick={() => setInspected({ kind: "release", release })}
+                            className={cn(
+                              "w-full rounded-xl border bg-card px-3.5 py-3 text-left transition-all duration-150",
+                              isReleaseActive
+                                ? "border-foreground/60 shadow-sm ring-1 ring-foreground/15"
+                                : "border-border hover:border-foreground/35"
+                            )}
                           >
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-sm font-medium text-foreground">{ms.title}</p>
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-                                  {ms._count.tasks} tasks
-                                </span>
-                              </div>
-                              {ms.description && (
-                                <p className="text-xs leading-relaxed text-muted-foreground">
-                                  {ms.description}
-                                </p>
-                              )}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-semibold text-foreground">
+                                {release.code}
+                              </span>
+                              <span className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                                <span
+                                  className={cn(
+                                    "h-2 w-2 rounded-full",
+                                    releaseDotClass(release.status)
+                                  )}
+                                />
+                                {doneMs}/{totalMs}
+                              </span>
                             </div>
+                            <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-foreground">
+                              {release.name.replace(/^R\d+\s*[–-]\s*/i, "")}
+                            </p>
+                          </button>
 
-                            <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-                              {ms.targetDate && (
-                                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                                  <Calendar className="h-3.5 w-3.5" />
-                                  {formatShortDate(ms.targetDate)}
-                                </span>
-                              )}
+                          {/* Vertical Connector Stem */}
+                          {(release.modules.length > 0 || release.milestones.length > 0) && (
+                            <div className="h-5 w-px bg-border" />
+                          )}
 
-                              {canEdit ? (
-                                <Select
-                                  value={ms.status}
-                                  onValueChange={(v) =>
-                                    handleQuickMilestoneStatus(ms.id, v as MilestoneStatus)
+                          {/* Compact Branch Nodes (Modules & Milestones) */}
+                          <div className="relative w-full space-y-1.5 pl-3 before:absolute before:bottom-3 before:left-1 before:top-0 before:w-px before:bg-border">
+                            {release.modules.map((mod) => {
+                              const active =
+                                activeInspection?.kind === "module" &&
+                                activeInspection.module.id === mod.id;
+                              return (
+                                <button
+                                  key={mod.id}
+                                  type="button"
+                                  onMouseEnter={() =>
+                                    setInspected({
+                                      kind: "module",
+                                      release,
+                                      module: mod,
+                                    })
                                   }
-                                  disabled={isPending}
+                                  onFocus={() =>
+                                    setInspected({
+                                      kind: "module",
+                                      release,
+                                      module: mod,
+                                    })
+                                  }
+                                  onClick={() =>
+                                    setInspected({
+                                      kind: "module",
+                                      release,
+                                      module: mod,
+                                    })
+                                  }
+                                  className={cn(
+                                    "relative flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors",
+                                    active
+                                      ? "border-foreground/50 bg-card font-medium text-foreground shadow-2xs"
+                                      : "border-border/80 bg-card/80 text-foreground/90 hover:border-foreground/30 hover:bg-card"
+                                  )}
                                 >
-                                  <SelectTrigger className="h-7 w-auto gap-1 border-none bg-transparent px-1 shadow-none">
-                                    <MilestoneStatusBadge status={ms.status} />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {Object.entries(MILESTONE_STATUS_LABELS).map(([k, label]) => (
-                                      <SelectItem key={k} value={k}>
-                                        {label}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              ) : (
-                                <MilestoneStatusBadge status={ms.status} />
-                              )}
+                                  <span className="truncate font-mono">{mod.code}</span>
+                                  <span className="font-mono text-[10px] text-muted-foreground">
+                                    {mod.progress}%
+                                  </span>
+                                </button>
+                              );
+                            })}
 
-                              {canEdit && (
-                                <div className="flex items-center gap-0.5">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 w-7 p-0"
-                                    onClick={() => openEditMilestone(ms)}
-                                    aria-label={`Edit ${ms.title}`}
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                                    onClick={() => setDeletingMilestone(ms)}
-                                    aria-label={`Delete ${ms.title}`}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </Button>
-                                </div>
-                              )}
-                            </div>
+                            {release.milestones.map((ms) => {
+                              const active =
+                                activeInspection?.kind === "milestone" &&
+                                activeInspection.milestone.id === ms.id;
+                              return (
+                                <button
+                                  key={ms.id}
+                                  type="button"
+                                  onMouseEnter={() =>
+                                    setInspected({
+                                      kind: "milestone",
+                                      release,
+                                      milestone: ms,
+                                    })
+                                  }
+                                  onFocus={() =>
+                                    setInspected({
+                                      kind: "milestone",
+                                      release,
+                                      milestone: ms,
+                                    })
+                                  }
+                                  onClick={() =>
+                                    setInspected({
+                                      kind: "milestone",
+                                      release,
+                                      milestone: ms,
+                                    })
+                                  }
+                                  className={cn(
+                                    "relative flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors",
+                                    active
+                                      ? "border-foreground/50 bg-card text-foreground shadow-2xs"
+                                      : "border-border/60 bg-background/80 text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                                      milestoneDotClass(ms.status)
+                                    )}
+                                  />
+                                  <span className="truncate">{ms.title}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Horizontal SVG Arrow Connector between Release Nodes */}
+                        {idx < filteredReleases.length - 1 && (
+                          <svg
+                            width="28"
+                            height="64"
+                            viewBox="0 0 28 64"
+                            className="shrink-0"
+                          >
+                            <line
+                              x1="0"
+                              y1="32"
+                              x2="22"
+                              y2="32"
+                              className="stroke-border"
+                              strokeWidth="1.5"
+                            />
+                            <polygon points="20,28 27,32 20,36" className="fill-border" />
+                          </svg>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Single Quiet Node Inspector */}
+          <Card className="border-border bg-card shadow-2xs lg:col-span-4">
+            <CardContent className="flex h-full flex-col justify-between p-5">
+              {activeInspection?.kind === "release" && (
+                <div className="space-y-4">
+                  <div className="space-y-2 border-b border-border/60 pb-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-muted-foreground">
+                        {activeInspection.release.code}
+                      </span>
+                      <ReleaseStatusBadge status={activeInspection.release.status} />
+                    </div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      {activeInspection.release.name}
+                    </h3>
+                    {activeInspection.release.targetDate && (
+                      <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5" />
+                        Target {formatShortDate(activeInspection.release.targetDate)}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {activeInspection.release.description}
+                  </p>
+
+                  {activeInspection.release.milestones.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        Milestones ({activeInspection.release.milestones.length})
+                      </p>
+                      <ul className="space-y-1 text-xs">
+                        {activeInspection.release.milestones.map((ms) => (
+                          <li key={ms.id} className="flex items-center justify-between gap-2">
+                            <span className="truncate text-foreground/90">{ms.title}</span>
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              {MILESTONE_STATUS_LABELS[ms.status]}
+                            </span>
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {canEdit && (
+                    <div className="flex items-center gap-2 border-t border-border/60 pt-3.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        onClick={() => openEditRelease(activeInspection.release)}
+                      >
+                        <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        onClick={() => openCreateMilestone(activeInspection.release.id)}
+                      >
+                        <Plus className="mr-1.5 h-3.5 w-3.5" />
+                        Milestone
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-auto h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        onClick={() => setDeletingRelease(activeInspection.release)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeInspection?.kind === "module" && (
+                <div className="space-y-4">
+                  <div className="space-y-2 border-b border-border/60 pb-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-muted-foreground">
+                        {activeInspection.module.code} · {activeInspection.release.code}
+                      </span>
+                      <ModuleStatusBadge status={activeInspection.module.status} />
+                    </div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      {activeInspection.module.name}
+                    </h3>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {activeInspection.module.purpose ??
+                      activeInspection.module.shortDescription}
+                  </p>
+
+                  {activeInspection.module.submodules &&
+                    activeInspection.module.submodules.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                          Submodules ({activeInspection.module.submodules.length})
+                        </p>
+                        <ul className="space-y-1 text-xs">
+                          {activeInspection.module.submodules.slice(0, 5).map((sub) => (
+                            <li key={sub.id} className="flex items-center justify-between gap-2">
+                              <span className="truncate text-foreground/90">{sub.name}</span>
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                {sub.progress}%
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
-                  </CardContent>
-                </Card>
-              </div>
-            );
-          })}
+
+                  <div className="border-t border-border/60 pt-3.5">
+                    <Button size="sm" variant="outline" className="h-8 w-full text-xs" asChild>
+                      <Link href={`/modules/${activeInspection.module.id}`}>
+                        Open Module Workspace
+                        <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                      </Link>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {activeInspection?.kind === "milestone" && (
+                <div className="space-y-4">
+                  <div className="space-y-2 border-b border-border/60 pb-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-muted-foreground">
+                        {activeInspection.release.code} Milestone
+                      </span>
+                      <MilestoneStatusBadge status={activeInspection.milestone.status} />
+                    </div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      {activeInspection.milestone.title}
+                    </h3>
+                    {activeInspection.milestone.targetDate && (
+                      <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5" />
+                        Target {formatShortDate(activeInspection.milestone.targetDate)}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {activeInspection.milestone.description || "No milestone notes."}
+                  </p>
+
+                  {canEdit && (
+                    <div className="flex items-center gap-2 border-t border-border/60 pt-3.5">
+                      <Select
+                        value={activeInspection.milestone.status}
+                        onValueChange={(v) =>
+                          handleQuickMilestoneStatus(
+                            activeInspection.milestone.id,
+                            v as MilestoneStatus
+                          )
+                        }
+                        disabled={isPending}
+                      >
+                        <SelectTrigger className="h-8 flex-1 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(MILESTONE_STATUS_LABELS).map(([k, label]) => (
+                            <SelectItem key={k} value={k}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => openEditMilestone(activeInspection.milestone)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        onClick={() => setDeletingMilestone(activeInspection.milestone)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       ) : (
-        /* View 2: Structured List View */
+        /* Clean Compact List View */
         <Card className="border-border bg-card shadow-2xs">
           <CardContent className="p-0">
             <Table>
@@ -679,86 +824,44 @@ export function RoadmapWorkspace({
                   <TableHead>Milestone</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Target Date</TableHead>
-                  <TableHead>Tasks</TableHead>
                   {canEdit && <TableHead className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {flattenedMilestones.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={canEdit ? 6 : 5} className="py-8 text-center text-xs text-muted-foreground">
-                      No milestones found.
+                {flattenedMilestones.map((ms) => (
+                  <TableRow key={ms.id}>
+                    <TableCell className="font-mono text-xs">{ms.releaseCode}</TableCell>
+                    <TableCell className="font-medium">{ms.title}</TableCell>
+                    <TableCell>
+                      <MilestoneStatusBadge status={ms.status} />
                     </TableCell>
-                  </TableRow>
-                ) : (
-                  flattenedMilestones.map((ms) => (
-                    <TableRow key={ms.id}>
-                      <TableCell>
-                        <span className="rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs font-medium">
-                          {ms.releaseCode}
-                        </span>
-                      </TableCell>
-                      <TableCell className="max-w-md">
-                        <p className="font-medium text-foreground">{ms.title}</p>
-                        {ms.description && (
-                          <p className="text-xs text-muted-foreground">{ms.description}</p>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {canEdit ? (
-                          <Select
-                            value={ms.status}
-                            onValueChange={(v) =>
-                              handleQuickMilestoneStatus(ms.id, v as MilestoneStatus)
-                            }
-                            disabled={isPending}
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatShortDate(ms.targetDate)}
+                    </TableCell>
+                    {canEdit && (
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0"
+                            onClick={() => openEditMilestone(ms)}
                           >
-                            <SelectTrigger className="h-7 w-auto gap-1 border-none bg-transparent px-1 shadow-none">
-                              <MilestoneStatusBadge status={ms.status} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(MILESTONE_STATUS_LABELS).map(([k, label]) => (
-                                <SelectItem key={k} value={k}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <MilestoneStatusBadge status={ms.status} />
-                        )}
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                            onClick={() => setDeletingMilestone(ms)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {formatShortDate(ms.targetDate)}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {ms._count.tasks}
-                      </TableCell>
-                      {canEdit && (
-                        <TableCell className="text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 w-7 p-0"
-                              onClick={() => openEditMilestone(ms)}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                              onClick={() => setDeletingMilestone(ms)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))
-                )}
+                    )}
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </CardContent>
@@ -771,7 +874,7 @@ export function RoadmapWorkspace({
           <DialogHeader>
             <DialogTitle>{editingRelease ? "Edit Release" : "Create Release"}</DialogTitle>
             <DialogDescription>
-              Define a release milestone grouping and associate platform modules.
+              Define a release stage and link platform modules.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveRelease} className="space-y-4">
@@ -787,7 +890,6 @@ export function RoadmapWorkspace({
                   id="rel-code"
                   value={relCode}
                   onChange={(e) => setRelCode(e.target.value)}
-                  placeholder="R6"
                   required
                 />
               </div>
@@ -797,7 +899,6 @@ export function RoadmapWorkspace({
                   id="rel-name"
                   value={relName}
                   onChange={(e) => setRelName(e.target.value)}
-                  placeholder="R6 – Cross-Project Governance"
                   required
                 />
               </div>
@@ -815,11 +916,18 @@ export function RoadmapWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Status</Label>
-                <Select value={relStatus} onValueChange={(v) => setRelStatus(v as ReleaseStatus)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select
+                  value={relStatus}
+                  onValueChange={(v) => setRelStatus(v as ReleaseStatus)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     {Object.entries(RELEASE_STATUS_LABELS).map(([k, label]) => (
-                      <SelectItem key={k} value={k}>{label}</SelectItem>
+                      <SelectItem key={k} value={k}>
+                        {label}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -850,7 +958,9 @@ export function RoadmapWorkspace({
                         onChange={() => toggleReleaseModule(mod.id)}
                         className="h-3.5 w-3.5 rounded border-border"
                       />
-                      <span className="font-mono text-[11px] text-muted-foreground">{mod.code}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {mod.code}
+                      </span>
                       <span className="truncate">{mod.name}</span>
                     </label>
                   );
@@ -858,7 +968,11 @@ export function RoadmapWorkspace({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setReleaseDialogOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setReleaseDialogOpen(false)}
+              >
                 Cancel
               </Button>
               <Button type="submit" disabled={isPending}>
@@ -874,10 +988,10 @@ export function RoadmapWorkspace({
       <Dialog open={milestoneDialogOpen} onOpenChange={setMilestoneDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editingMilestone ? "Edit Milestone" : "Add Milestone"}</DialogTitle>
-            <DialogDescription>
-              Track key delivery milestones under a release.
-            </DialogDescription>
+            <DialogTitle>
+              {editingMilestone ? "Edit Milestone" : "Add Milestone"}
+            </DialogTitle>
+            <DialogDescription>Track key delivery milestones under a release.</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveMilestone} className="space-y-4">
             {error && (
@@ -888,7 +1002,9 @@ export function RoadmapWorkspace({
             <div className="space-y-1.5">
               <Label>Release</Label>
               <Select value={msReleaseId} onValueChange={setMsReleaseId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   {releases.map((r) => (
                     <SelectItem key={r.id} value={r.id}>
@@ -919,11 +1035,18 @@ export function RoadmapWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Status</Label>
-                <Select value={msStatus} onValueChange={(v) => setMsStatus(v as MilestoneStatus)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select
+                  value={msStatus}
+                  onValueChange={(v) => setMsStatus(v as MilestoneStatus)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     {Object.entries(MILESTONE_STATUS_LABELS).map(([k, label]) => (
-                      <SelectItem key={k} value={k}>{label}</SelectItem>
+                      <SelectItem key={k} value={k}>
+                        {label}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -939,7 +1062,11 @@ export function RoadmapWorkspace({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setMilestoneDialogOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setMilestoneDialogOpen(false)}
+              >
                 Cancel
               </Button>
               <Button type="submit" disabled={isPending}>
@@ -951,14 +1078,13 @@ export function RoadmapWorkspace({
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmations */}
       <ConfirmDialog
         open={Boolean(deletingRelease)}
         onOpenChange={(open) => {
           if (!open) setDeletingRelease(null);
         }}
         title={`Delete ${deletingRelease?.code ?? "release"}?`}
-        description="This permanently deletes this release and its milestones. Associated modules will become unscheduled."
+        description="Deletes this release and its milestones."
         confirmLabel="Delete Release"
         onConfirm={handleDeleteRelease}
         isPending={isPending}
@@ -970,7 +1096,7 @@ export function RoadmapWorkspace({
           if (!open) setDeletingMilestone(null);
         }}
         title={`Delete milestone "${deletingMilestone?.title ?? ""}"?`}
-        description="This permanently removes the milestone. Linked tasks will remain in the workspace."
+        description="Removes this milestone from the roadmap."
         confirmLabel="Delete Milestone"
         onConfirm={handleDeleteMilestone}
         isPending={isPending}

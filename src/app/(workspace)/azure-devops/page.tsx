@@ -34,7 +34,9 @@ async function AzureContent() {
           connections={data.connections}
           workItems={data.workItems}
           projects={data.projects}
+          briefs={data.briefs ?? []}
           hasEnvPat={data.hasEnvPat}
+          defaultOrganization={data.defaultOrganization}
           canEdit={canEdit}
         />
       )}
