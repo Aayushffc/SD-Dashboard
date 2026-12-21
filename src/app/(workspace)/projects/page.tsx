@@ -11,7 +11,7 @@ async function ProjectsContent() {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
 
-  let data: Awaited<ReturnType<typeof getProjectsData>> = null;
+  let data: Awaited<ReturnType<typeof getProjectsData>> | null = null;
   let dbError: string | undefined;
 
   try {

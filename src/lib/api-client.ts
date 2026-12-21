@@ -1,0 +1,99 @@
+export function getBackendBaseUrl(): string {
+  return (process.env.BACKEND_URL || 'http://localhost:4000').replace(/\/+$/, '');
+}
+
+export class BackendApiError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+  ) {
+    super(message);
+    this.name = 'BackendApiError';
+  }
+}
+
+async function request<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  options: {
+    token?: string | null;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<T> {
+  const baseUrl = getBackendBaseUrl();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${baseUrl}/api${normalizedPath}`;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...options.headers,
+  };
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new BackendApiError(
+      `Unable to reach backend API at ${baseUrl}. Ensure SD-dashboard-BE is running.`,
+      503,
+    );
+  }
+
+  if (!response.ok) {
+    let message = `Backend error (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { message?: string | string[] };
+      if (Array.isArray(errBody.message)) {
+        message = errBody.message[0] ?? message;
+      } else if (typeof errBody.message === 'string') {
+        message = errBody.message;
+      }
+    } catch {
+      // keep fallback message
+    }
+    throw new BackendApiError(message, response.status);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export function apiGet<T>(path: string, token?: string | null): Promise<T> {
+  return request<T>('GET', path, { token });
+}
+
+export function apiPost<T>(
+  path: string,
+  body: unknown,
+  token?: string | null,
+  headers?: Record<string, string>,
+): Promise<T> {
+  return request<T>('POST', path, { token, body, headers });
+}
+
+export function apiPatch<T>(
+  path: string,
+  body: unknown,
+  token?: string | null,
+): Promise<T> {
+  return request<T>('PATCH', path, { token, body });
+}
+
+export function apiDelete<T = { deleted: boolean }>(
+  path: string,
+  token?: string | null,
+): Promise<T> {
+  return request<T>('DELETE', path, { token });
+}

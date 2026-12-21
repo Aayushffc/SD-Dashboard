@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/select";
 import { createModuleAction, updateModuleAction } from "@/lib/actions/modules";
 import { MODULE_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants";
-import type { ModuleStatus, Priority } from "@/generated/prisma/enums";
+import type { ModuleStatus, Priority } from "@/lib/domain-types";
 
 export interface ModuleFormInitialData {
   id?: string;

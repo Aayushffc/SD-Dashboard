@@ -40,7 +40,7 @@ import {
   updateProjectAction,
 } from "@/lib/actions/operations";
 import { formatRelativeTime } from "@/lib/constants";
-import type { ProjectStatus } from "@/generated/prisma/enums";
+import type { ProjectStatus } from "@/lib/domain-types";
 
 const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   ACTIVE: "Active",

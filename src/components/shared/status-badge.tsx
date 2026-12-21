@@ -8,7 +8,7 @@ import type {
   RequirementStatus,
   TaskStatus,
   WorkflowStatus,
-} from "@/generated/prisma/enums";
+} from "@/lib/domain-types";
 import {
   DECISION_STATUS_LABELS,
   MILESTONE_STATUS_LABELS,

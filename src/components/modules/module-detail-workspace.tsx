@@ -85,7 +85,7 @@ import type {
   RequirementStatus,
   RequirementType,
   TaskStatus,
-} from "@/generated/prisma/enums";
+} from "@/lib/domain-types";
 
 export interface FunctionalityEntry {
   name: string;

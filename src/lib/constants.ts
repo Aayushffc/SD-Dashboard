@@ -10,7 +10,7 @@ import type {
   TaskHierarchyType,
   TaskStatus,
   WorkflowStatus,
-} from "@/generated/prisma/enums";
+} from "@/lib/domain-types";
 
 export const MODULE_STATUS_LABELS: Record<ModuleStatus, string> = {
   PROPOSED: "Proposed",

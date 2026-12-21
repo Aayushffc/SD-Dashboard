@@ -11,7 +11,7 @@ async function DocumentationContent() {
   const session = await requireAuthSession();
   const canEdit = hasPermission(session.role, "documentation:write");
 
-  let data: Awaited<ReturnType<typeof getDocumentationData>> = null;
+  let data: Awaited<ReturnType<typeof getDocumentationData>> | null = null;
   let dbError: string | undefined;
 
   try {

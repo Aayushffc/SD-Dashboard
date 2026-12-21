@@ -1,109 +1,48 @@
-import { connection } from "next/server";
-import { prisma, isDatabaseConfigured } from "@/lib/prisma";
+import { apiGet } from '@/lib/api-client';
+import { requireAuthSession } from '@/lib/session';
+import type { ProjectItem } from '@/components/projects/projects-workspace';
+import type {
+  GitHubPrItem,
+  GitHubRepoItem,
+  GitHubRunItem,
+} from '@/components/github/github-workspace';
+import type {
+  AzureConnectionItem,
+  AzureWorkItemEntry,
+} from '@/components/azure-devops/azure-workspace';
 
-export async function getProjectsData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
-
-  const [projects, users, unassignedRepos] = await Promise.all([
-    prisma.project.findMany({
-      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
-      include: {
-        owner: { select: { id: true, name: true } },
-        repositories: {
-          orderBy: { fullName: "asc" },
-          include: {
-            _count: { select: { workflowRuns: true, pullRequests: true } },
-          },
-        },
-        azureConnection: true,
-        _count: { select: { azureWorkItems: true, documents: true } },
-      },
-    }),
-    prisma.user.findMany({
-      where: { isActive: true },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    }),
-    prisma.repositoryConnection.findMany({
-      where: { projectId: null },
-      orderBy: { fullName: "asc" },
-      select: { id: true, fullName: true },
-    }),
-  ]);
-
-  return { projects, users, unassignedRepos };
+export interface ProjectsWorkspaceResponse {
+  projects: ProjectItem[];
+  users: { id: string; name: string }[];
+  unassignedRepos: { id: string; fullName: string }[];
 }
 
-export async function getGitHubData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
-
-  const [repositories, workflowRuns, pullRequests, projects] = await Promise.all([
-    prisma.repositoryConnection.findMany({
-      orderBy: [{ lastSyncedAt: "desc" }, { fullName: "asc" }],
-      include: {
-        project: { select: { id: true, code: true, name: true } },
-        _count: { select: { workflowRuns: true, pullRequests: true } },
-      },
-    }),
-    prisma.gitHubWorkflowRun.findMany({
-      take: 40,
-      orderBy: [{ startedAt: "desc" }, { createdAt: "desc" }],
-      include: {
-        repository: { select: { id: true, fullName: true } },
-      },
-    }),
-    prisma.gitHubPullRequest.findMany({
-      take: 40,
-      orderBy: [{ updatedAt: "desc" }],
-      include: {
-        repository: { select: { id: true, fullName: true } },
-      },
-    }),
-    prisma.project.findMany({
-      orderBy: { name: "asc" },
-      select: { id: true, code: true, name: true },
-    }),
-  ]);
-
-  return {
-    repositories,
-    workflowRuns,
-    pullRequests,
-    projects,
-    hasEnvToken: Boolean(process.env.GITHUB_TOKEN),
-  };
+export interface GitHubWorkspaceResponse {
+  repositories: GitHubRepoItem[];
+  workflowRuns: GitHubRunItem[];
+  pullRequests: GitHubPrItem[];
+  projects: { id: string; code: string; name: string }[];
+  hasEnvToken: boolean;
 }
 
-export async function getAzureDevOpsData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
+export interface AzureDevOpsWorkspaceResponse {
+  connections: AzureConnectionItem[];
+  workItems: AzureWorkItemEntry[];
+  projects: { id: string; code: string; name: string }[];
+  hasEnvPat: boolean;
+}
 
-  const [connections, workItems, projects] = await Promise.all([
-    prisma.azureDevOpsConnection.findMany({
-      orderBy: { updatedAt: "desc" },
-      include: {
-        project: { select: { id: true, code: true, name: true } },
-      },
-    }),
-    prisma.azureWorkItem.findMany({
-      take: 100,
-      orderBy: [{ updatedAt: "desc" }],
-      include: {
-        project: { select: { id: true, code: true, name: true } },
-      },
-    }),
-    prisma.project.findMany({
-      orderBy: { name: "asc" },
-      select: { id: true, code: true, name: true },
-    }),
-  ]);
+export async function getProjectsData(): Promise<ProjectsWorkspaceResponse> {
+  const session = await requireAuthSession();
+  return apiGet<ProjectsWorkspaceResponse>('/projects', session.accessToken);
+}
 
-  return {
-    connections,
-    workItems,
-    projects,
-    hasEnvPat: Boolean(process.env.AZURE_DEVOPS_PAT),
-  };
+export async function getGitHubData(): Promise<GitHubWorkspaceResponse> {
+  const session = await requireAuthSession();
+  return apiGet<GitHubWorkspaceResponse>('/github', session.accessToken);
+}
+
+export async function getAzureDevOpsData(): Promise<AzureDevOpsWorkspaceResponse> {
+  const session = await requireAuthSession();
+  return apiGet<AzureDevOpsWorkspaceResponse>('/azure-devops', session.accessToken);
 }

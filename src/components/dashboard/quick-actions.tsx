@@ -48,7 +48,7 @@ import type {
   Priority,
   RequirementType,
   TaskStatus,
-} from "@/generated/prisma/enums";
+} from "@/lib/domain-types";
 
 const DOC_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   PRODUCT_OVERVIEW: "Product Overview",

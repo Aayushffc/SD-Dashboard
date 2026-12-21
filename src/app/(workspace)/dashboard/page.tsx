@@ -35,7 +35,7 @@ function RunStatusDot({ status, conclusion }: { status: string; conclusion: stri
 async function DashboardContent() {
   await requireAuthSession();
 
-  let data: Awaited<ReturnType<typeof getDashboardData>> = null;
+  let data: Awaited<ReturnType<typeof getDashboardData>> | null = null;
   let dbError: string | undefined;
 
   try {

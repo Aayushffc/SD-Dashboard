@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ROLE_LABELS } from "@/lib/rbac";
-import type { UserRole } from "@/generated/prisma/enums";
+import type { UserRole } from "@/lib/domain-types";
 
 interface NavItem {
   label: string;

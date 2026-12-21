@@ -1,63 +1,24 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { apiDelete, apiPatch, apiPost } from "@/lib/api-client";
 import { requirePermission } from "@/lib/session";
+import type { DocumentCategory, UserRole } from "@/lib/domain-types";
 
-const docSchema = z.object({
-  title: z.string().trim().min(2).max(160),
-  category: z.enum([
-    "PRODUCT_OVERVIEW",
-    "PLATFORM_ARCHITECTURE",
-    "TECHNOLOGY_STACK",
-    "DATABASE_DESIGN",
-    "API_DOCUMENTATION",
-    "MODULE_SPECIFICATIONS",
-    "INTEGRATION_DOCUMENTATION",
-    "SECURITY_ARCHITECTURE",
-    "DEVELOPMENT_GUIDELINES",
-    "DEPLOYMENT_DOCUMENTATION",
-  ]),
-  content: z.string().trim().min(1),
-  projectId: z.string().optional().nullable(),
-  moduleId: z.string().optional().nullable(),
-});
-
-export async function createDocumentAction(input: z.infer<typeof docSchema>) {
+export async function createDocumentAction(input: {
+  title: string;
+  category: DocumentCategory;
+  content: string;
+  projectId?: string | null;
+  moduleId?: string | null;
+}) {
   try {
     const session = await requirePermission("documentation:write");
-    const parsed = docSchema.safeParse(input);
-    if (!parsed.success) {
-      return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid document" };
-    }
-
-    const slug = `${parsed.data.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 60)}-${Date.now().toString().slice(-4)}`;
-
-    const created = await prisma.document.create({
-      data: {
-        title: parsed.data.title,
-        slug,
-        category: parsed.data.category,
-        content: parsed.data.content,
-        projectId: parsed.data.projectId || null,
-        moduleId: parsed.data.moduleId || null,
-        authorId: session.userId,
-        revisions: {
-          create: {
-            version: 1,
-            content: parsed.data.content,
-            summary: "Initial version",
-            editedById: session.userId,
-          },
-        },
-      },
-    });
-
+    const created = await apiPost<{ id: string }>(
+      "/documentation",
+      input,
+      session.accessToken
+    );
     revalidatePath("/documentation");
     revalidatePath("/dashboard");
     return { ok: true as const, documentId: created.id };
@@ -71,45 +32,17 @@ export async function createDocumentAction(input: z.infer<typeof docSchema>) {
 
 export async function updateDocumentAction(
   documentId: string,
-  input: z.infer<typeof docSchema>
+  input: {
+    title: string;
+    category: DocumentCategory;
+    content: string;
+    projectId?: string | null;
+    moduleId?: string | null;
+  }
 ) {
   try {
     const session = await requirePermission("documentation:write");
-    const parsed = docSchema.safeParse(input);
-    if (!parsed.success) {
-      return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid document" };
-    }
-
-    const existing = await prisma.document.findUnique({
-      where: { id: documentId },
-      select: { version: true },
-    });
-    if (!existing) {
-      return { ok: false as const, error: "Document not found" };
-    }
-
-    const nextVersion = existing.version + 1;
-
-    await prisma.document.update({
-      where: { id: documentId },
-      data: {
-        title: parsed.data.title,
-        category: parsed.data.category,
-        content: parsed.data.content,
-        projectId: parsed.data.projectId || null,
-        moduleId: parsed.data.moduleId || null,
-        version: nextVersion,
-        revisions: {
-          create: {
-            version: nextVersion,
-            content: parsed.data.content,
-            summary: `Revision v${nextVersion}`,
-            editedById: session.userId,
-          },
-        },
-      },
-    });
-
+    await apiPatch(`/documentation/${documentId}`, input, session.accessToken);
     revalidatePath("/documentation");
     return { ok: true as const };
   } catch (err) {
@@ -122,8 +55,8 @@ export async function updateDocumentAction(
 
 export async function deleteDocumentAction(documentId: string) {
   try {
-    await requirePermission("documentation:write");
-    await prisma.document.delete({ where: { id: documentId } });
+    const session = await requirePermission("documentation:write");
+    await apiDelete(`/documentation/${documentId}`, session.accessToken);
     revalidatePath("/documentation");
     return { ok: true as const };
   } catch (err) {
@@ -134,35 +67,14 @@ export async function deleteDocumentAction(documentId: string) {
   }
 }
 
-const settingsSchema = z.object({
-  workspaceName: z.string().trim().min(2).max(120),
-  currentPhase: z.string().trim().min(2).max(120),
-  description: z.string().trim().max(400).optional().nullable(),
-});
-
-export async function updateWorkspaceSettingsAction(input: z.infer<typeof settingsSchema>) {
+export async function updateWorkspaceSettingsAction(input: {
+  workspaceName: string;
+  currentPhase: string;
+  description?: string | null;
+}) {
   try {
-    await requirePermission("settings:manage");
-    const parsed = settingsSchema.safeParse(input);
-    if (!parsed.success) {
-      return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid settings" };
-    }
-
-    await prisma.workspaceSetting.upsert({
-      where: { id: "default" },
-      update: {
-        workspaceName: parsed.data.workspaceName,
-        currentPhase: parsed.data.currentPhase,
-        description: parsed.data.description || null,
-      },
-      create: {
-        id: "default",
-        workspaceName: parsed.data.workspaceName,
-        currentPhase: parsed.data.currentPhase,
-        description: parsed.data.description || null,
-      },
-    });
-
+    const session = await requirePermission("settings:manage");
+    await apiPatch("/settings", input, session.accessToken);
     revalidatePath("/settings");
     revalidatePath("/dashboard");
     return { ok: true as const };
@@ -174,16 +86,10 @@ export async function updateWorkspaceSettingsAction(input: z.infer<typeof settin
   }
 }
 
-export async function updateUserRoleAction(
-  userId: string,
-  role: "ADMIN" | "PROJECT_MANAGER" | "TEAM_MEMBER" | "VIEWER"
-) {
+export async function updateUserRoleAction(userId: string, role: UserRole) {
   try {
-    await requirePermission("team:manage");
-    await prisma.user.update({
-      where: { id: userId },
-      data: { role },
-    });
+    const session = await requirePermission("team:manage");
+    await apiPatch(`/users/${userId}`, { role }, session.accessToken);
     revalidatePath("/settings");
     return { ok: true as const };
   } catch (err) {

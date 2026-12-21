@@ -63,7 +63,7 @@ import {
   formatShortDate,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import type { MilestoneStatus, ModuleStatus, ReleaseStatus } from "@/generated/prisma/enums";
+import type { MilestoneStatus, ModuleStatus, ReleaseStatus } from "@/lib/domain-types";
 
 export interface RoadmapMilestoneItem {
   id: string;

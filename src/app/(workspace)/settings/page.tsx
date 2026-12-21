@@ -11,7 +11,7 @@ async function SettingsContent() {
   const session = await requireAuthSession();
   const admin = isAdmin(session.role);
 
-  let data: Awaited<ReturnType<typeof getSettingsData>> = null;
+  let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
   let dbError: string | undefined;
 
   try {

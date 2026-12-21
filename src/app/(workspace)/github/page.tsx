@@ -11,7 +11,7 @@ async function GitHubContent() {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
 
-  let data: Awaited<ReturnType<typeof getGitHubData>> = null;
+  let data: Awaited<ReturnType<typeof getGitHubData>> | null = null;
   let dbError: string | undefined;
 
   try {

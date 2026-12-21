@@ -15,7 +15,8 @@ interface LoginFormProps {
     github: boolean;
     microsoftEntraId: boolean;
   };
-  databaseConfigured: boolean;
+  backendReachable: boolean;
+  backendUrl: string;
 }
 
 const SEEDED_ACCOUNTS = [
@@ -25,7 +26,11 @@ const SEEDED_ACCOUNTS = [
   { role: "Viewer", email: "viewer@engops.local", password: "EngOps@2026" },
 ] as const;
 
-export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps) {
+export function LoginForm({
+  oauthProviders,
+  backendReachable,
+  backendUrl,
+}: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -52,7 +57,7 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
         router.refresh();
       }
     } catch {
-      setError("Unable to sign in. Verify database connection and try again.");
+      setError(`Unable to sign in. Verify backend API at ${backendUrl} is running.`);
     } finally {
       setIsLoading(false);
     }
@@ -81,7 +86,7 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
             </div>
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Phase 0 Workspace
+                Engineering Operations
               </p>
               <CardTitle className="text-lg font-semibold tracking-tight">
                 Engineering Operations Hub
@@ -94,14 +99,14 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
         </CardHeader>
 
         <CardContent className="space-y-5 pt-5">
-          {!databaseConfigured && (
+          {!backendReachable && (
             <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
-                <p className="font-medium">PostgreSQL not configured</p>
+                <p className="font-medium">Backend API not reachable</p>
                 <p className="mt-0.5 text-muted-foreground">
-                  Set <code className="font-mono">DATABASE_URL</code> in <code className="font-mono">.env</code> and run{" "}
-                  <code className="font-mono">npm run db:push</code> &amp; <code className="font-mono">npm run db:seed</code>.
+                  Start <code className="font-mono">SD-dashboard-BE</code> (<code className="font-mono">npm run start:dev</code>) at{" "}
+                  <code className="font-mono">{backendUrl}</code> to enable authentication.
                 </p>
               </div>
             </div>
@@ -156,7 +161,7 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
             <Button
               type="submit"
               className="h-9 w-full font-medium"
-              disabled={isLoading || !databaseConfigured}
+              disabled={isLoading || !backendReachable}
             >
               {isLoading ? (
                 <>
@@ -216,7 +221,6 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
         </CardContent>
       </Card>
 
-      {/* Seeded Accounts Quick-Fill Panel */}
       <Card className="border-border/90 bg-card shadow-2xs">
         <CardContent className="p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -244,7 +248,7 @@ export function LoginForm({ oauthProviders, databaseConfigured }: LoginFormProps
                   variant="outline"
                   size="sm"
                   className="h-7 shrink-0 px-3 text-[11px] font-medium"
-                  disabled={isLoading || !databaseConfigured}
+                  disabled={isLoading || !backendReachable}
                   onClick={() => handleFillAccount(acc.email, acc.password)}
                 >
                   Fill

@@ -1,7 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 import GitHub from "next-auth/providers/github";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
-import type { UserRole } from "@/generated/prisma/enums";
+import type { UserRole } from "@/lib/domain-types";
 
 export function getEnabledOAuthProviders() {
   return {
@@ -51,7 +51,7 @@ export const authConfig: NextAuthConfig = {
   providers: oauthProviders,
   callbacks: {
     authorized({ auth, request: { nextUrl } }) {
-      const isLoggedIn = Boolean(auth?.user);
+      const isLoggedIn = Boolean(auth?.user && auth?.accessToken);
       const isLoginPage = nextUrl.pathname === "/login";
 
       if (isLoginPage) {
@@ -68,10 +68,12 @@ export const authConfig: NextAuthConfig = {
         token.id = user.id;
         token.role = (user.role ?? "TEAM_MEMBER") as UserRole;
         token.designation = user.designation ?? null;
+        token.accessToken = user.accessToken ?? "";
       }
       return token;
     },
     session({ session, token }) {
+      session.accessToken = (token.accessToken as string) ?? "";
       if (session.user) {
         session.user.id = (token.id as string) ?? "";
         session.user.role = ((token.role as UserRole) ?? "TEAM_MEMBER") as UserRole;

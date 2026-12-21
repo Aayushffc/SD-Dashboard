@@ -20,7 +20,7 @@ import { ModuleStatusBadge, PriorityBadge } from "@/components/shared/status-bad
 import { ModuleFormDialog, type ModuleFormInitialData } from "@/components/modules/module-form-dialog";
 import { updateModuleQuickFieldsAction } from "@/lib/actions/modules";
 import { MODULE_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants";
-import type { ModuleStatus, Priority } from "@/generated/prisma/enums";
+import type { ModuleStatus, Priority } from "@/lib/domain-types";
 
 export interface ModuleListItem {
   id: string;

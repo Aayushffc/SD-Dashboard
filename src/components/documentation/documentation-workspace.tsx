@@ -31,7 +31,7 @@ import {
 } from "@/lib/actions/documentation";
 import { formatShortDate } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import type { DocumentCategory } from "@/generated/prisma/enums";
+import type { DocumentCategory } from "@/lib/domain-types";
 
 const CATEGORY_LABELS: Record<DocumentCategory, string> = {
   PRODUCT_OVERVIEW: "Product Overview",

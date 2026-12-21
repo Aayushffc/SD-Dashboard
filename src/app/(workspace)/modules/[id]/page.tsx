@@ -14,7 +14,7 @@ async function ModuleDetailContent({ params }: { params: Promise<{ id: string }>
   const canEdit = canEditWorkspace(session.role);
   const canDelete = hasPermission(session.role, "module:delete");
 
-  let result: Awaited<ReturnType<typeof getModuleDetail>> = null;
+  let result: Awaited<ReturnType<typeof getModuleDetail>> | null = null;
   let dbError: string | undefined;
 
   try {

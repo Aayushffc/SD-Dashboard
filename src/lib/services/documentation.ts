@@ -1,90 +1,62 @@
-import { connection } from "next/server";
-import { prisma, isDatabaseConfigured } from "@/lib/prisma";
+import { apiGet } from '@/lib/api-client';
+import { requireAuthSession } from '@/lib/session';
+import type { DocumentListItem } from '@/components/documentation/documentation-workspace';
+import type { UserRole } from '@/lib/domain-types';
 
-export async function getDocumentationData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
-
-  const [documents, projects, modules] = await Promise.all([
-    prisma.document.findMany({
-      orderBy: [{ updatedAt: "desc" }],
-      include: {
-        project: { select: { id: true, code: true, name: true } },
-        module: { select: { id: true, code: true, name: true } },
-        author: { select: { id: true, name: true } },
-      },
-    }),
-    prisma.project.findMany({
-      orderBy: { name: "asc" },
-      select: { id: true, code: true, name: true },
-    }),
-    prisma.platformModule.findMany({
-      orderBy: { sortOrder: "asc" },
-      select: { id: true, code: true, name: true },
-    }),
-  ]);
-
-  return { documents, projects, modules };
+export interface DocumentationDataResponse {
+  documents: DocumentListItem[];
+  projects: { id: string; code: string; name: string }[];
+  modules: { id: string; code: string; name: string }[];
 }
 
-export async function getAiWorkspaceContextData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
+export interface AiContextDataResponse {
+  projects: {
+    id: string;
+    code: string;
+    name: string;
+    _count: { repositories: number; azureWorkItems: number; documents: number };
+  }[];
+  reposWithReadme: number;
+  docsCount: number;
+  workItemsCount: number;
+  aiConfigured: boolean;
+}
 
-  const [projects, reposWithReadme, docsCount, workItemsCount] = await Promise.all([
-    prisma.project.findMany({
-      orderBy: { name: "asc" },
-      include: {
-        _count: { select: { repositories: true, azureWorkItems: true, documents: true } },
-      },
-    }),
-    prisma.repositoryConnection.count({ where: { readmeContent: { not: null } } }),
-    prisma.document.count(),
-    prisma.azureWorkItem.count(),
-  ]);
-
-  return {
-    projects,
-    reposWithReadme,
-    docsCount,
-    workItemsCount,
-    aiConfigured: Boolean(process.env.OPENAI_API_KEY || process.env.AWS_BEDROCK_MODEL_ID),
+export interface SettingsDataResponse {
+  workspace: {
+    id: string;
+    workspaceName: string;
+    currentPhase: string;
+    description: string | null;
+    defaultTimezone: string;
+  };
+  users: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    designation: string | null;
+    isActive: boolean;
+  }[];
+  envStatus: {
+    githubToken: boolean;
+    azurePat: boolean;
+    openAiKey: boolean;
+    bedrockConfigured: boolean;
   };
 }
 
-export async function getSettingsData() {
-  await connection();
-  if (!isDatabaseConfigured()) return null;
+export async function getDocumentationData(): Promise<DocumentationDataResponse> {
+  const session = await requireAuthSession();
+  return apiGet<DocumentationDataResponse>('/documentation', session.accessToken);
+}
 
-  const [workspace, users] = await Promise.all([
-    prisma.workspaceSetting.findUnique({ where: { id: "default" } }),
-    prisma.user.findMany({
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        designation: true,
-        isActive: true,
-      },
-    }),
-  ]);
+export async function getAiWorkspaceContextData(): Promise<AiContextDataResponse> {
+  const session = await requireAuthSession();
+  return apiGet<AiContextDataResponse>('/documentation/ai-context', session.accessToken);
+}
 
-  return {
-    workspace: workspace ?? {
-      id: "default",
-      workspaceName: "Engineering Operations Hub",
-      currentPhase: "Operational Hub",
-      description: "",
-      defaultTimezone: "UTC",
-    },
-    users,
-    envStatus: {
-      githubToken: Boolean(process.env.GITHUB_TOKEN),
-      azurePat: Boolean(process.env.AZURE_DEVOPS_PAT),
-      openAiKey: Boolean(process.env.OPENAI_API_KEY),
-      bedrockConfigured: Boolean(process.env.AWS_BEDROCK_MODEL_ID),
-    },
-  };
+export async function getSettingsData(): Promise<SettingsDataResponse> {
+  const session = await requireAuthSession();
+  return apiGet<SettingsDataResponse>('/settings', session.accessToken);
 }

@@ -3,20 +3,35 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getEnabledOAuthProviders } from "@/auth.config";
-import { isDatabaseConfigured } from "@/lib/prisma";
+import { getBackendBaseUrl } from "@/lib/api-client";
 import { LoginForm } from "@/components/auth/login-form";
+
+async function checkBackendHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(`${getBackendBaseUrl()}/api/health`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(2000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 async function LoginContent() {
   await connection();
   const session = await auth();
-  if (session?.user) {
+  if (session?.user && session?.accessToken) {
     redirect("/dashboard");
   }
+
+  const backendReachable = await checkBackendHealth();
 
   return (
     <LoginForm
       oauthProviders={getEnabledOAuthProviders()}
-      databaseConfigured={isDatabaseConfigured()}
+      backendReachable={backendReachable}
+      backendUrl={getBackendBaseUrl()}
     />
   );
 }

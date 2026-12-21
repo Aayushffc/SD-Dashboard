@@ -22,8 +22,8 @@ async function ModulesAndRoadmapContent({
   const canEditModules = canEditWorkspace(session.role);
   const canEditRoadmap = hasPermission(session.role, "roadmap:write");
 
-  let modulesData: Awaited<ReturnType<typeof getModulesList>> = null;
-  let roadmapData: Awaited<ReturnType<typeof getRoadmapData>> = null;
+  let modulesData: Awaited<ReturnType<typeof getModulesList>> | null = null;
+  let roadmapData: Awaited<ReturnType<typeof getRoadmapData>> | null = null;
   let dbError: string | undefined;
 
   try {

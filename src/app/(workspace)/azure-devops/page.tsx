@@ -11,7 +11,7 @@ async function AzureContent() {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
 
-  let data: Awaited<ReturnType<typeof getAzureDevOpsData>> = null;
+  let data: Awaited<ReturnType<typeof getAzureDevOpsData>> | null = null;
   let dbError: string | undefined;
 
   try {

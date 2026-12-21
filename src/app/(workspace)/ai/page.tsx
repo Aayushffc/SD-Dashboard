@@ -12,7 +12,7 @@ import { requireAuthSession } from "@/lib/session";
 async function AiContent() {
   await requireAuthSession();
 
-  let data: Awaited<ReturnType<typeof getAiWorkspaceContextData>> = null;
+  let data: Awaited<ReturnType<typeof getAiWorkspaceContextData>> | null = null;
   let dbError: string | undefined;
 
   try {

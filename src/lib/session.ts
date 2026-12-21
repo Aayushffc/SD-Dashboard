@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { hasPermission, type Permission } from "@/lib/rbac";
-import type { UserRole } from "@/generated/prisma/enums";
+import type { UserRole } from "@/lib/domain-types";
 
 export interface AuthContext {
   userId: string;
@@ -10,12 +10,13 @@ export interface AuthContext {
   email: string;
   role: UserRole;
   designation?: string | null;
+  accessToken: string;
 }
 
 export async function getAuthSession(): Promise<AuthContext | null> {
   await connection();
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session.accessToken) {
     return null;
   }
   return {
@@ -24,6 +25,7 @@ export async function getAuthSession(): Promise<AuthContext | null> {
     email: session.user.email ?? "",
     role: session.user.role,
     designation: session.user.designation,
+    accessToken: session.accessToken,
   };
 }
 
