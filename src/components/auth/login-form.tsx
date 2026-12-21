@@ -161,7 +161,7 @@ export function LoginForm({
             <Button
               type="submit"
               className="h-9 w-full font-medium"
-              disabled={isLoading || !backendReachable}
+              disabled={isLoading}
             >
               {isLoading ? (
                 <>
@@ -248,7 +248,7 @@ export function LoginForm({
                   variant="outline"
                   size="sm"
                   className="h-7 shrink-0 px-3 text-[11px] font-medium"
-                  disabled={isLoading || !backendReachable}
+                  disabled={isLoading}
                   onClick={() => handleFillAccount(acc.email, acc.password)}
                 >
                   Fill

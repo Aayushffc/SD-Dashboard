@@ -1,5 +1,6 @@
 export function getBackendBaseUrl(): string {
-  return (process.env.BACKEND_URL || 'http://localhost:4000').replace(/\/+$/, '');
+  const raw = process.env.BACKEND_URL || 'http://localhost:4000';
+  return raw.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
 }
 
 export class BackendApiError extends Error {
@@ -9,6 +10,21 @@ export class BackendApiError extends Error {
   ) {
     super(message);
     this.name = 'BackendApiError';
+  }
+}
+
+async function fetchWithLocalhostFallback(
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (url.includes('://localhost:')) {
+      const ipv4Url = url.replace('://localhost:', '://127.0.0.1:');
+      return await fetch(ipv4Url, init);
+    }
+    throw err;
   }
 }
 
@@ -35,11 +51,12 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetchWithLocalhostFallback(url, {
       method,
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
     });
   } catch {
     throw new BackendApiError(

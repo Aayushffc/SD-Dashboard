@@ -3,16 +3,13 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getEnabledOAuthProviders } from "@/auth.config";
-import { getBackendBaseUrl } from "@/lib/api-client";
+import { apiGet, getBackendBaseUrl } from "@/lib/api-client";
 import { LoginForm } from "@/components/auth/login-form";
 
 async function checkBackendHealth(): Promise<boolean> {
   try {
-    const res = await fetch(`${getBackendBaseUrl()}/api/health`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(2000),
-    });
-    return res.ok;
+    await apiGet<{ status: string }>("/health");
+    return true;
   } catch {
     return false;
   }
