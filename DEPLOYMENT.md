@@ -14,11 +14,11 @@ This repository is configured for **Vercel** via [`vercel.json`](./vercel.json) 
 
 | Variable | Example / Notes |
 | --- | --- |
-| `BACKEND_URL` | Your Render backend URL, e.g. `https://sd-dashboard-be.onrender.com` (no trailing slash) |
+| `BACKEND_URL` | `https://sd-dashboard-be.onrender.com` (pre-configured in `vercel.json`) |
 | `INTERNAL_API_SECRET` | Must match `INTERNAL_API_SECRET` set on Render (`SD-dashboard-BE`) |
 | `AUTH_SECRET` | Secure random secret (`openssl rand -base64 32`) |
 | `AUTH_TRUST_HOST` | `true` |
-| `AUTH_URL` | Optional on Vercel; set to your production URL (e.g. `https://sd-dashboard.vercel.app`) if using a custom domain |
+| `AUTH_URL` | `https://sd-dashboard-neon.vercel.app` |
 
 ## Optional Auth.js Login Providers
 

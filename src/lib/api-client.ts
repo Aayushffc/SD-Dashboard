@@ -1,5 +1,9 @@
 export function getBackendBaseUrl(): string {
-  const raw = process.env.BACKEND_URL || 'http://localhost:4000';
+  const raw =
+    process.env.BACKEND_URL ||
+    (process.env.VERCEL || process.env.NODE_ENV === 'production'
+      ? 'https://sd-dashboard-be.onrender.com'
+      : 'http://localhost:4000');
   return raw.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
 }
 

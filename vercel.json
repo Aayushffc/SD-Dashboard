@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "buildCommand": "npm run build",
+  "env": {
+    "BACKEND_URL": "https://sd-dashboard-be.onrender.com",
+    "AUTH_TRUST_HOST": "true"
+  },
   "headers": [
     {
       "source": "/(.*)",
