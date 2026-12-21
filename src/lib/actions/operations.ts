@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiDelete, apiPatch, apiPost } from "@/lib/api-client";
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
 import { requirePermission } from "@/lib/session";
 import type { ProjectStatus } from "@/lib/domain-types";
 
@@ -65,6 +65,60 @@ export async function deleteProjectAction(projectId: string) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to delete project",
+    };
+  }
+}
+
+export async function getGitHubOAuthUrlAction() {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiGet<{ url: string }>("/github/oauth/url", session.accessToken);
+    return { ok: true as const, url: res.url };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to start GitHub OAuth",
+    };
+  }
+}
+
+export async function disconnectGitHubOAuthAction() {
+  try {
+    const session = await requirePermission("module:write");
+    await apiDelete("/github/oauth", session.accessToken);
+    revalidatePath("/github");
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to disconnect GitHub",
+    };
+  }
+}
+
+export interface AccessibleGitHubRepo {
+  id: number;
+  fullName: string;
+  owner: string;
+  name: string;
+  description: string | null;
+  isPrivate: boolean;
+  defaultBranch: string;
+  url: string;
+}
+
+export async function fetchAvailableGitHubReposAction() {
+  try {
+    const session = await requirePermission("module:write");
+    const repos = await apiGet<AccessibleGitHubRepo[]>(
+      "/github/available-repos",
+      session.accessToken
+    );
+    return { ok: true as const, repos };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load GitHub repositories",
     };
   }
 }

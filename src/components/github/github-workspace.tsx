@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
@@ -10,10 +10,13 @@ import {
   GitBranch,
   GitPullRequest,
   Loader2,
+  Lock,
   PlayCircle,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
+  Unlink,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,10 +49,15 @@ import {
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import {
+  type AccessibleGitHubRepo,
   connectAndSyncGitHubRepoAction,
   deleteGitHubRepoAction,
+  disconnectGitHubOAuthAction,
+  fetchAvailableGitHubReposAction,
+  getGitHubOAuthUrlAction,
   syncGitHubRepoAction,
 } from "@/lib/actions/operations";
+import type { GitHubOAuthStatus } from "@/lib/services/operations";
 import { formatRelativeTime } from "@/lib/constants";
 
 export interface GitHubRepoItem {
@@ -100,7 +108,9 @@ interface GitHubWorkspaceProps {
   workflowRuns: GitHubRunItem[];
   pullRequests: GitHubPrItem[];
   projects: { id: string; code: string; name: string }[];
-  hasEnvToken: boolean;
+  oauthStatus: GitHubOAuthStatus;
+  initialNotice?: string | null;
+  initialError?: string | null;
   canEdit: boolean;
 }
 
@@ -134,27 +144,83 @@ export function GitHubWorkspace({
   workflowRuns,
   pullRequests,
   projects,
-  hasEnvToken,
+  oauthStatus,
+  initialNotice,
+  initialError,
   canEdit,
 }: GitHubWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [repoInput, setRepoInput] = useState("");
   const [projectId, setProjectId] = useState("NONE");
-  const [token, setToken] = useState("");
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(
+    initialError
+      ? { type: "error", text: initialError }
+      : initialNotice
+      ? { type: "success", text: initialNotice }
+      : null
+  );
 
+  const [availableRepos, setAvailableRepos] = useState<AccessibleGitHubRepo[] | null>(null);
+  const [pickerSearch, setPickerSearch] = useState("");
   const [viewingReadme, setViewingReadme] = useState<GitHubRepoItem | null>(null);
   const [deletingRepo, setDeletingRepo] = useState<GitHubRepoItem | null>(null);
 
-  function handleConnect(e: React.FormEvent) {
-    e.preventDefault();
+  const filteredAvailable = useMemo(() => {
+    if (!availableRepos) return [];
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return availableRepos;
+    return availableRepos.filter(
+      (r) =>
+        r.fullName.toLowerCase().includes(q) ||
+        (r.description ?? "").toLowerCase().includes(q)
+    );
+  }, [availableRepos, pickerSearch]);
+
+  function handleConnectOAuth() {
+    setMessage(null);
+    startTransition(async () => {
+      const res = await getGitHubOAuthUrlAction();
+      if (!res.ok) {
+        setMessage({ type: "error", text: res.error });
+        return;
+      }
+      window.location.href = res.url;
+    });
+  }
+
+  function handleDisconnectOAuth() {
+    setMessage(null);
+    startTransition(async () => {
+      const res = await disconnectGitHubOAuthAction();
+      if (!res.ok) {
+        setMessage({ type: "error", text: res.error });
+        return;
+      }
+      setAvailableRepos(null);
+      setMessage({ type: "success", text: "GitHub account disconnected." });
+      router.refresh();
+    });
+  }
+
+  function handleBrowseRepos() {
+    setMessage(null);
+    startTransition(async () => {
+      const res = await fetchAvailableGitHubReposAction();
+      if (!res.ok) {
+        setMessage({ type: "error", text: res.error });
+        return;
+      }
+      setAvailableRepos(res.repos);
+    });
+  }
+
+  function handleImportRepo(targetRepoInput: string) {
     setMessage(null);
     startTransition(async () => {
       const res = await connectAndSyncGitHubRepoAction({
-        repoInput,
+        repoInput: targetRepoInput,
         projectId: projectId === "NONE" ? null : projectId,
-        token: token || null,
         importReadmeToDocs: true,
       });
       if (!res.ok) {
@@ -170,10 +236,15 @@ export function GitHubWorkspace({
     });
   }
 
+  function handleConnectForm(e: React.FormEvent) {
+    e.preventDefault();
+    handleImportRepo(repoInput);
+  }
+
   function handleResync(repoId: string) {
     setMessage(null);
     startTransition(async () => {
-      const res = await syncGitHubRepoAction(repoId, token || null);
+      const res = await syncGitHubRepoAction(repoId);
       if (!res.ok) {
         setMessage({ type: "error", text: res.error });
         return;
@@ -197,30 +268,173 @@ export function GitHubWorkspace({
 
   return (
     <div className="space-y-6 animate-enter">
-      {/* Connect Repository Bar */}
+      {/* GitHub OAuth Connection Bar */}
+      {canEdit && (
+        <Card className="border-border bg-card shadow-2xs">
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <GitBranch className="h-4 w-4 text-foreground" />
+                <h3 className="text-sm font-semibold text-foreground">GitHub OAuth Connection</h3>
+                {oauthStatus.connected ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Connected{oauthStatus.githubUsername ? ` as @${oauthStatus.githubUsername}` : ""}
+                  </span>
+                ) : (
+                  <span className="rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
+                    Not connected
+                  </span>
+                )}
+              </div>
+              {oauthStatus.oauthConfigured ? (
+                <p className="text-xs text-muted-foreground">
+                  {oauthStatus.connected
+                    ? "Private and organization repositories you have access to can now be imported directly."
+                    : "Authorize GitHub OAuth to import private and organization repositories."}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Add <code className="font-mono text-foreground">GITHUB_CLIENT_ID</code> and{" "}
+                  <code className="font-mono text-foreground">GITHUB_CLIENT_SECRET</code> to{" "}
+                  <code className="font-mono text-foreground">SD-dashboard-BE/.env</code> with callback URL{" "}
+                  <code className="font-mono text-foreground">{oauthStatus.callbackUrl}</code>.
+                </p>
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {oauthStatus.connected ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleBrowseRepos}
+                    disabled={isPending}
+                  >
+                    {isPending ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Search className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Browse My Repos
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={handleDisconnectOAuth}
+                    disabled={isPending}
+                  >
+                    <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                    Disconnect
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleConnectOAuth}
+                  disabled={isPending || !oauthStatus.oauthConfigured}
+                >
+                  {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  Connect GitHub
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* OAuth Accessible Repos Picker */}
+      {availableRepos && (
+        <Card className="border-border bg-card shadow-2xs">
+          <CardHeader className="flex flex-col gap-3 border-b border-border/60 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <CardTitle className="text-sm font-semibold">
+              Your Accessible GitHub Repositories ({filteredAvailable.length})
+            </CardTitle>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                placeholder="Filter your repos..."
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+          </CardHeader>
+          <CardContent className="max-h-72 divide-y divide-border/60 overflow-y-auto p-0">
+            {filteredAvailable.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">
+                No matching repositories found.
+              </p>
+            ) : (
+              filteredAvailable.map((repo) => (
+                <div
+                  key={repo.id}
+                  className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs hover:bg-muted/25"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-mono font-medium text-foreground">
+                        {repo.fullName}
+                      </span>
+                      {repo.isPrivate && (
+                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <Lock className="h-2.5 w-2.5" />
+                          Private
+                        </span>
+                      )}
+                    </div>
+                    {repo.description && (
+                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        {repo.description}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 px-2.5 text-xs"
+                    disabled={isPending}
+                    onClick={() => handleImportRepo(repo.fullName)}
+                  >
+                    Import
+                  </Button>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Manual URL / Slug Import Bar */}
       {canEdit && (
         <Card className="border-border bg-card shadow-2xs">
           <CardHeader className="border-b border-border/60 pb-3.5">
             <CardTitle className="text-sm font-semibold">
-              Connect &amp; Import GitHub Repository
+              Import Repository by URL or Slug
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
-            <form onSubmit={handleConnect} className="grid gap-3 md:grid-cols-12 md:items-end">
-              <div className="space-y-1.5 md:col-span-4">
+            <form onSubmit={handleConnectForm} className="grid gap-3 md:grid-cols-12 md:items-end">
+              <div className="space-y-1.5 md:col-span-6">
                 <Label htmlFor="gh-repo" className="text-xs">
                   Repository (owner/repo or URL)
                 </Label>
                 <Input
                   id="gh-repo"
-                  placeholder="vercel/next.js"
+                  placeholder="Tapsy-LLC-Org/Tapsy-backend-Node"
                   value={repoInput}
                   onChange={(e) => setRepoInput(e.target.value)}
                   className="h-9"
                   required
                 />
               </div>
-              <div className="space-y-1.5 md:col-span-3">
+              <div className="space-y-1.5 md:col-span-4">
                 <Label className="text-xs">Link to Project</Label>
                 <Select value={projectId} onValueChange={setProjectId}>
                   <SelectTrigger className="h-9 text-xs">
@@ -235,19 +449,6 @@ export function GitHubWorkspace({
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-              <div className="space-y-1.5 md:col-span-3">
-                <Label htmlFor="gh-token" className="text-xs">
-                  GitHub Token {hasEnvToken ? "(env configured)" : "(optional for public)"}
-                </Label>
-                <Input
-                  id="gh-token"
-                  type="password"
-                  placeholder={hasEnvToken ? "Using GITHUB_TOKEN" : "ghp_... (private repos)"}
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  className="h-9"
-                />
               </div>
               <div className="md:col-span-2">
                 <Button type="submit" size="sm" className="h-9 w-full" disabled={isPending}>
@@ -289,7 +490,7 @@ export function GitHubWorkspace({
             <EmptyState
               icon={GitBranch}
               title="No repositories connected"
-              description="Import a public or private GitHub repository above to pull its README, PRs, and Actions results."
+              description="Connect GitHub OAuth or import a repository above to pull its README, PRs, and Actions results."
             />
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
@@ -308,6 +509,9 @@ export function GitHubWorkspace({
                             {repo.fullName}
                             <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
                           </a>
+                          {repo.isPrivate && (
+                            <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          )}
                           {repo.project && (
                             <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                               {repo.project.code}

@@ -17,11 +17,19 @@ export interface ProjectsWorkspaceResponse {
   unassignedRepos: { id: string; fullName: string }[];
 }
 
+export interface GitHubOAuthStatus {
+  oauthConfigured: boolean;
+  connected: boolean;
+  githubUsername: string | null;
+  callbackUrl: string;
+}
+
 export interface GitHubWorkspaceResponse {
   repositories: GitHubRepoItem[];
   workflowRuns: GitHubRunItem[];
   pullRequests: GitHubPrItem[];
   projects: { id: string; code: string; name: string }[];
+  oauthStatus: GitHubOAuthStatus;
   hasEnvToken: boolean;
 }
 

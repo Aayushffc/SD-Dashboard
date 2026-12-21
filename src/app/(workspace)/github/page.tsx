@@ -7,9 +7,14 @@ import { getGitHubData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace } from "@/lib/rbac";
 
-async function GitHubContent() {
+async function GitHubContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
+  const params = await searchParams;
 
   let data: Awaited<ReturnType<typeof getGitHubData>> | null = null;
   let dbError: string | undefined;
@@ -24,7 +29,7 @@ async function GitHubContent() {
     <div className="space-y-8">
       <PageHeader
         title="GitHub & Actions"
-        description="Import repository READMEs, pull requests, and GitHub Actions results."
+        description="Connect GitHub OAuth to import repository READMEs, pull requests, and GitHub Actions results."
       />
 
       {!data ? (
@@ -35,7 +40,13 @@ async function GitHubContent() {
           workflowRuns={data.workflowRuns}
           pullRequests={data.pullRequests}
           projects={data.projects}
-          hasEnvToken={data.hasEnvToken}
+          oauthStatus={data.oauthStatus}
+          initialNotice={
+            params.github === "connected"
+              ? "GitHub OAuth connected successfully."
+              : null
+          }
+          initialError={params.github_error ?? null}
           canEdit={canEdit}
         />
       )}
@@ -43,10 +54,14 @@ async function GitHubContent() {
   );
 }
 
-export default function GitHubPage() {
+export default function GitHubPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <GitHubContent />
+      <GitHubContent searchParams={searchParams} />
     </Suspense>
   );
 }
