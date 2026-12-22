@@ -4,13 +4,11 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  Eye,
   ExternalLink,
   History,
-  Lock,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -49,9 +46,7 @@ import {
   deleteChangeAction,
   generateReleaseNotesAction,
   publishReleaseAction,
-  restoreNoteVersionAction,
   retryPublicationAction,
-  rewriteNoteWithAiAction,
   submitReleaseReviewAction,
   updateChangeAction,
   updateReleaseAction,
@@ -59,7 +54,6 @@ import {
 } from "@/lib/actions/releases";
 import type {
   DeploymentState,
-  QaSignOffStatus,
   ReleaseChangeCategory,
   ReleaseDetailRecord,
   ReleaseNoteAudience,
@@ -82,9 +76,9 @@ const CATEGORY_OPTIONS: Array<{ value: ReleaseChangeCategory; label: string }> =
 
 const AUDIENCE_OPTIONS: Array<{ value: ReleaseNoteAudience; label: string }> = [
   { value: "INTERNAL", label: "Internal Engineering" },
-  { value: "TECHNICAL", label: "Technical (Developers)" },
-  { value: "BUSINESS", label: "Business / Stakeholders" },
-  { value: "USER_FACING", label: "User-Facing / Public" },
+  { value: "TECHNICAL", label: "Technical" },
+  { value: "BUSINESS", label: "Stakeholders" },
+  { value: "USER_FACING", label: "Public / Customer" },
   { value: "EXECUTIVE", label: "Executive Summary" },
 ];
 
@@ -113,105 +107,89 @@ export function ReleaseDetailWorkspace({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [activeTab, setActiveTab] = useState("changes");
+  const [activeTab, setActiveTab] = useState("notes");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
   );
 
-  // Manual change modal
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualTitle, setManualTitle] = useState("");
-  const [manualDesc, setManualDesc] = useState("");
-  const [manualCategory, setManualCategory] = useState<ReleaseChangeCategory>("IMPROVEMENTS");
-  const [manualVisibility, setManualVisibility] = useState<ReleaseNoteVisibility>("PUBLIC");
-  const [manualRef, setManualRef] = useState("");
-
-  // Editor state
+  // Notes editor state
   const [selectedAudience, setSelectedAudience] = useState<ReleaseNoteAudience>(
     release.notes[0]?.audience ?? "INTERNAL",
   );
   const currentNote = useMemo(
-    () => release.notes.find((n) => n.audience === selectedAudience) ?? null,
+    () =>
+      release.notes.find((n) => n.audience === selectedAudience) ??
+      release.notes[0] ??
+      null,
     [release.notes, selectedAudience],
   );
-  const [editorTitle, setEditorTitle] = useState(currentNote?.title ?? "");
-  const [editorSummary, setEditorSummary] = useState(currentNote?.summary ?? "");
-  const [editorMarkdown, setEditorMarkdown] = useState(currentNote?.markdownContent ?? "");
-  const [previewMode, setPreviewMode] = useState(false);
-  const [changeSummary, setChangeSummary] = useState("");
-  const currentNoteKey = `${currentNote?.id ?? "none"}:${currentNote?.versionNumber ?? 0}`;
-  const [syncedNoteKey, setSyncedNoteKey] = useState(currentNoteKey);
 
-  if (syncedNoteKey !== currentNoteKey) {
-    setSyncedNoteKey(currentNoteKey);
-    setEditorTitle(currentNote?.title ?? `${release.project.name} ${release.version}`);
-    setEditorSummary(currentNote?.summary ?? "");
-    setEditorMarkdown(currentNote?.markdownContent ?? "");
-  }
+  const [noteTitle, setNoteTitle] = useState(currentNote?.title ?? "");
+  const [noteSummary, setNoteSummary] = useState(currentNote?.summary ?? "");
+  const [noteMarkdown, setNoteMarkdown] = useState(currentNote?.markdownContent ?? "");
+  const [customInstructions, setCustomInstructions] = useState("");
 
-  // Approval state
+  // Manual change dialog
+  const [manualOpen, setManualOpen] = useState(false);
+  const [chgTitle, setChgTitle] = useState("");
+  const [chgDesc, setChgDesc] = useState("");
+  const [chgCat, setChgCat] = useState<ReleaseChangeCategory>("IMPROVEMENTS");
+  const [chgVis, setChgVis] = useState<ReleaseNoteVisibility>("INTERNAL_ONLY");
+
+  // Publish state
+  const [pubChangelog, setPubChangelog] = useState(true);
+  const [pubGitHub, setPubGitHub] = useState(Boolean(release.repository));
+  const [pubDestIds, setPubDestIds] = useState<string[]>([]);
   const [approvalComment, setApprovalComment] = useState("");
 
-  // Publishing state
-  const [publishToChangelog, setPublishToChangelog] = useState(true);
-  const [publishToGitHub, setPublishToGitHub] = useState(Boolean(release.repository));
-  const [githubDraft, setGithubDraft] = useState(false);
-  const [githubPrerelease, setGithubPrerelease] = useState(release.releaseType === "BETA");
-  const [selectedDestIds, setSelectedDestIds] = useState<string[]>(() =>
-    workspace.destinations
-      .filter((d) => d.project?.id === release.project.id)
-      .map((d) => d.id),
+  const projectDestinations = useMemo(
+    () =>
+      workspace.destinations.filter(
+        (d) => !d.project || d.project.id === release.project.id,
+      ),
+    [workspace.destinations, release.project.id],
   );
-  const [scheduledFor, setScheduledFor] = useState("");
 
-  function syncEditorFromAudience(aud: ReleaseNoteAudience) {
-    setSelectedAudience(aud);
-    const match = release.notes.find((n) => n.audience === aud);
-    setEditorTitle(match?.title ?? `${release.project.name} ${release.version}`);
-    setEditorSummary(match?.summary ?? "");
-    setEditorMarkdown(match?.markdownContent ?? "");
+  function syncNoteFields(note: ReleaseDetailRecord["notes"][number] | null) {
+    setNoteTitle(note?.title ?? "");
+    setNoteSummary(note?.summary ?? "");
+    setNoteMarkdown(note?.markdownContent ?? "");
   }
 
-  function runAction(
-    fn: () => Promise<{ success: boolean; error?: string }>,
-    successMsg: string,
-    nextTab?: string,
-  ) {
+  function handleCollectChanges() {
     setFeedback(null);
     startTransition(async () => {
-      const res = await fn();
+      const res = await collectChangesAction(release.id, {
+        headRef: release.sourceBranch,
+        includeGitHub: true,
+        includeAzure: true,
+      });
       if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Action failed" });
+        setFeedback({ type: "error", message: res.error ?? "Collection failed." });
         return;
       }
-      setFeedback({ type: "success", message: successMsg });
-      if (nextTab) setActiveTab(nextTab);
+      setFeedback({ type: "success", message: "Collected changes from GitHub & Azure Boards." });
       router.refresh();
     });
   }
 
-  function handleAddManualChange() {
-    if (!manualTitle.trim()) {
-      setFeedback({ type: "error", message: "Change title is required." });
-      return;
-    }
+  function handleAddManualChange(e: React.FormEvent) {
+    e.preventDefault();
+    if (!chgTitle.trim()) return;
     startTransition(async () => {
       const res = await addManualChangeAction(release.id, {
-        title: manualTitle.trim(),
-        description: manualDesc.trim() || null,
-        category: manualCategory,
-        visibility: manualVisibility,
-        externalRef: manualRef.trim() || null,
+        title: chgTitle.trim(),
+        description: chgDesc.trim() || null,
+        category: chgCat,
+        visibility: chgVis,
       });
       if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to add change" });
+        setFeedback({ type: "error", message: res.error ?? "Failed to add change." });
         return;
       }
       setManualOpen(false);
-      setManualTitle("");
-      setManualDesc("");
-      setManualRef("");
-      setFeedback({ type: "success", message: "Manual change added." });
+      setChgTitle("");
+      setChgDesc("");
       router.refresh();
     });
   }
@@ -221,137 +199,129 @@ export function ReleaseDetailWorkspace({
     startTransition(async () => {
       const res = await generateReleaseNotesAction(release.id, {
         audience: selectedAudience,
+        customInstructions: customInstructions.trim() || null,
       });
       if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Note generation failed" });
+        setFeedback({ type: "error", message: res.error ?? "Failed to generate notes." });
         return;
       }
-      setFeedback({ type: "success", message: `Generated ${selectedAudience} release notes.` });
+      setFeedback({ type: "success", message: "Release notes generated." });
+      router.refresh();
+    });
+  }
+
+  function handleSaveNote() {
+    if (!currentNote || !noteMarkdown.trim()) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await updateReleaseNoteAction(release.id, currentNote.id, {
+        title: noteTitle.trim() || currentNote.title,
+        summary: noteSummary.trim(),
+        markdownContent: noteMarkdown,
+      });
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to save note." });
+        return;
+      }
+      setFeedback({ type: "success", message: "Saved release notes." });
+      router.refresh();
+    });
+  }
+
+  function handlePublish() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await publishReleaseAction(release.id, {
+        audience: currentNote?.audience ?? selectedAudience,
+        publishToChangelog: pubChangelog,
+        publishToGitHub: pubGitHub,
+        destinationIds: pubDestIds,
+      });
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Publishing failed." });
+        return;
+      }
+      setFeedback({ type: "success", message: "Publishing triggered across selected destinations." });
+      router.refresh();
+    });
+  }
+
+  function handleDecideApproval(decision: "APPROVED" | "CHANGES_REQUESTED") {
+    startTransition(async () => {
+      const res = await decideReleaseApprovalAction(release.id, {
+        decision,
+        comment: approvalComment.trim() || null,
+        noteId: currentNote?.id ?? null,
+      });
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to record decision." });
+        return;
+      }
+      setApprovalComment("");
+      setFeedback({ type: "success", message: `Decision recorded: ${decision}.` });
       router.refresh();
     });
   }
 
   return (
     <div className="space-y-6">
-      {/* Header & Breadcrumb */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1.5">
-          <Link
-            href="/releases"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All Releases
-          </Link>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              {release.project.name} · {release.version}
-            </h1>
-            <Badge variant="outline">{release.releaseType}</Badge>
-            <Badge variant="outline">{release.environment}</Badge>
-            <Badge variant="secondary">{release.status.replace(/_/g, " ")}</Badge>
-            {release.isChangesLocked && (
-              <Badge variant="outline" className="gap-1">
-                <Lock className="h-3 w-3" />
-                Snapshot Locked
-              </Badge>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {release.name}
-            {release.repository ? ` · ${release.repository.fullName}` : ""}
-            {release.previousVersion ? ` · Diff from ${release.previousVersion}` : ""}
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/releases">
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+              All Releases
+            </Link>
+          </Button>
+          <Badge variant="outline" className="font-mono">
+            {release.project.code} · {release.version}
+          </Badge>
+          <Badge variant="secondary">{release.environment}</Badge>
+          <Badge variant="outline">{release.status.replace(/_/g, " ")}</Badge>
+          {release.sourceBranch && (
+            <span className="font-mono">branch: {release.sourceBranch}</span>
+          )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <div className="w-40">
+        {canEdit && (
+          <div className="flex items-center gap-2">
             <Select
               value={release.deploymentStatus}
-              disabled={!canEdit || isPending}
               onValueChange={(v) =>
-                runAction(
-                  () =>
-                    updateReleaseAction(release.id, {
-                      deploymentStatus: v as DeploymentState,
-                    }),
-                  `Deployment state set to ${v}.`,
-                )
+                startTransition(async () => {
+                  await updateReleaseAction(release.id, {
+                    deploymentStatus: v as DeploymentState,
+                  });
+                  router.refresh();
+                })
               }
             >
-              <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
+              <SelectTrigger className="w-40 min-w-0 [&>span]:truncate">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="NOT_DEPLOYED">Not Deployed</SelectItem>
                 <SelectItem value="DEPLOYING">Deploying</SelectItem>
                 <SelectItem value="DEPLOYED">Deployed</SelectItem>
-                <SelectItem value="FAILED">Deployment Failed</SelectItem>
+                <SelectItem value="FAILED">Deploy Failed</SelectItem>
               </SelectContent>
             </Select>
           </div>
-          <div className="w-36">
-            <Select
-              value={release.qaSignOffStatus ?? "NOT_REQUESTED"}
-              disabled={!canEdit || isPending}
-              onValueChange={(v) =>
-                runAction(
-                  () =>
-                    updateReleaseAction(release.id, {
-                      qaSignOffStatus: v as QaSignOffStatus,
-                    }),
-                  `QA sign-off set to ${v}.`,
-                )
-              }
-            >
-              <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="NOT_REQUESTED">QA: Not Req</SelectItem>
-                <SelectItem value="PENDING">QA: Pending</SelectItem>
-                <SelectItem value="PASSED">QA: Passed</SelectItem>
-                <SelectItem value="FAILED">QA: Failed</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {canEdit && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={isPending}
-              onClick={() =>
-                runAction(
-                  () =>
-                    collectChangesAction(release.id, {
-                      includeGitHub: true,
-                      includeAzure: true,
-                      forceRefresh: release.isChangesLocked,
-                    }),
-                  "Collected latest GitHub & Azure changes.",
-                )
-              }
-            >
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              {release.isChangesLocked ? "Force Refresh Changes" : "Collect Changes"}
-            </Button>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Feedback Banner */}
       {feedback && (
         <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2 text-xs ${
+          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
             feedback.type === "error"
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+              ? "border-destructive/40 bg-destructive/10 text-destructive"
+              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
           }`}
         >
           <span>{feedback.message}</span>
           <button
             type="button"
-            className="ml-4 cursor-pointer font-medium opacity-75 hover:opacity-100"
+            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
             onClick={() => setFeedback(null)}
           >
             Dismiss
@@ -359,184 +329,265 @@ export function ReleaseDetailWorkspace({
         </div>
       )}
 
-      {/* Completeness Warnings */}
-      {release.completenessWarnings.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 text-xs">
-          {release.completenessWarnings.map((w, idx) => (
-            <div
-              key={idx}
-              className="flex items-center gap-2 text-amber-700 dark:text-amber-300"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{w.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList>
+          <TabsTrigger value="notes">Release Notes</TabsTrigger>
           <TabsTrigger value="changes">Changes</TabsTrigger>
-          <TabsTrigger value="editor">Release Notes Editor</TabsTrigger>
-          <TabsTrigger value="approvals">Approvals &amp; Activity</TabsTrigger>
-          <TabsTrigger value="publish">Publishing Center</TabsTrigger>
+          <TabsTrigger value="publish">Publish</TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
 
-        {/* 1. CHANGES */}
+        {/* TAB 1: Release Notes Editor & AI Generator */}
+        <TabsContent value="notes" className="space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-border bg-card p-4">
+            <div className="grid flex-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Audience</Label>
+                <Select
+                  value={selectedAudience}
+                  onValueChange={(v) => {
+                    const aud = v as ReleaseNoteAudience;
+                    setSelectedAudience(aud);
+                    const matched = release.notes.find((n) => n.audience === aud) ?? null;
+                    syncNoteFields(matched);
+                  }}
+                >
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AUDIENCE_OPTIONS.map((a) => (
+                      <SelectItem key={a.value} value={a.value}>
+                        {a.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">AI Instructions (optional)</Label>
+                <Input
+                  value={customInstructions}
+                  onChange={(e) => setCustomInstructions(e.target.value)}
+                  placeholder="e.g. Highlight breaking API changes..."
+                />
+              </div>
+            </div>
+            {canEdit && (
+              <Button size="sm" disabled={isPending} onClick={handleGenerateNotes}>
+                {isPending ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                {currentNote ? "Regenerate with AI" : "Generate Release Notes"}
+              </Button>
+            )}
+          </div>
+
+          {!currentNote ? (
+            <EmptySection
+              icon={Sparkles}
+              title="No release notes generated yet"
+              description="Collect changes or click Generate Release Notes above to produce structured Markdown notes."
+              action={
+                canEdit ? (
+                  <Button size="sm" disabled={isPending} onClick={handleGenerateNotes}>
+                    Generate Release Notes
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="space-y-4 rounded-lg border border-border bg-card p-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Title</Label>
+                  <Input
+                    value={noteTitle}
+                    onChange={(e) => setNoteTitle(e.target.value)}
+                    disabled={!canEdit}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Summary</Label>
+                  <Input
+                    value={noteSummary}
+                    onChange={(e) => setNoteSummary(e.target.value)}
+                    disabled={!canEdit}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs">
+                    Markdown Release Notes (v{currentNote.versionNumber})
+                  </Label>
+                  {currentNote.isApproved && (
+                    <Badge variant="outline" className="text-[10px] text-emerald-600">
+                      Approved
+                    </Badge>
+                  )}
+                </div>
+                <Textarea
+                  rows={16}
+                  value={noteMarkdown}
+                  onChange={(e) => setNoteMarkdown(e.target.value)}
+                  className="font-mono text-xs"
+                  disabled={!canEdit}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {canEdit && (
+                    <Button size="sm" disabled={isPending} onClick={handleSaveNote}>
+                      <Save className="mr-1.5 h-3.5 w-3.5" />
+                      Save Changes
+                    </Button>
+                  )}
+                  {canEdit && release.status !== "UNDER_REVIEW" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          await submitReleaseReviewAction(release.id);
+                          router.refresh();
+                        })
+                      }
+                    >
+                      Submit for Review
+                    </Button>
+                  )}
+                </div>
+
+                {canApprove && (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={approvalComment}
+                      onChange={(e) => setApprovalComment(e.target.value)}
+                      placeholder="Review note..."
+                      className="h-8 w-44 text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() => handleDecideApproval("APPROVED")}
+                    >
+                      <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
+                      Approve
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TAB 2: Collected Changes */}
         <TabsContent value="changes" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">
-              Review collected PRs, commits, and Azure Boards work items. Adjust categories or mark
-              entries Internal Only before generating notes.
+            <p className="text-xs text-muted-foreground">
+              {release.changes.length} collected change(s) included in this release.
             </p>
-            <div className="flex items-center gap-2">
-              {canEdit && (
-                <Button size="sm" variant="outline" onClick={() => setManualOpen(true)}>
+            {canEdit && (
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" disabled={isPending} onClick={handleCollectChanges}>
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  Collect GitHub &amp; Azure Changes
+                </Button>
+                <Button size="sm" onClick={() => setManualOpen(true)}>
                   <Plus className="mr-1.5 h-3.5 w-3.5" />
                   Add Manual Change
                 </Button>
-              )}
-              {canEdit && release.changes.length > 0 && (
-                <Button
-                  size="sm"
-                  disabled={isPending}
-                  onClick={() => {
-                    handleGenerateNotes();
-                    setActiveTab("editor");
-                  }}
-                >
-                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                  Generate Notes
-                </Button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {release.changes.length === 0 ? (
             <EmptySection
-              icon={Sparkles}
+              icon={RefreshCw}
               title="No changes collected yet"
-              description="Click Collect Changes to fetch GitHub PRs, commits, and Azure work items, or add a manual change."
+              description="Collect merged PRs, commits, and Azure work items or add manual entries."
             />
           ) : (
             <HairlineList>
               {release.changes.map((chg) => (
                 <div
                   key={chg.id}
-                  className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+                  className={`flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${
                     chg.isExcluded ? "opacity-50" : ""
                   }`}
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="text-[10px]">
-                        {chg.sourceType.replace(/_/g, " ")}
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {chg.externalRef || chg.sourceType}
                       </Badge>
-                      {chg.externalRef &&
-                        (chg.externalUrl ? (
-                          <a
-                            href={chg.externalUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline"
-                          >
-                            {chg.externalRef}
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        ) : (
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {chg.externalRef}
-                          </span>
-                        ))}
-                      <span className="text-sm font-medium text-foreground">{chg.title}</span>
+                      <span className="font-medium text-foreground">{chg.title}</span>
                     </div>
                     {chg.description && (
-                      <p className="line-clamp-2 text-xs text-muted-foreground">
+                      <p className="line-clamp-2 text-[11px] text-muted-foreground">
                         {chg.description}
                       </p>
                     )}
                   </div>
-
                   {canEdit && (
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <div className="w-40">
-                        <Select
-                          value={chg.category}
-                          disabled={isPending}
-                          onValueChange={(v) =>
-                            runAction(
-                              () =>
-                                updateChangeAction(release.id, chg.id, {
-                                  category: v as ReleaseChangeCategory,
-                                }),
-                              "Category updated.",
-                            )
-                          }
-                        >
-                          <SelectTrigger className="h-7 w-full min-w-0 text-xs [&>span]:truncate">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {CATEGORY_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-[11px]"
-                        disabled={isPending}
-                        onClick={() =>
-                          runAction(
-                            () =>
-                              updateChangeAction(release.id, chg.id, {
-                                visibility:
-                                  chg.visibility === "PUBLIC" ? "INTERNAL_ONLY" : "PUBLIC",
-                              }),
-                            "Visibility updated.",
-                          )
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Select
+                        value={chg.category}
+                        onValueChange={(v) =>
+                          startTransition(async () => {
+                            await updateChangeAction(release.id, chg.id, {
+                              category: v as ReleaseChangeCategory,
+                            });
+                            router.refresh();
+                          })
                         }
                       >
-                        {chg.visibility === "PUBLIC" ? "Public" : "Internal Only"}
-                      </Button>
+                        <SelectTrigger className="h-7 w-36 min-w-0 text-[11px] [&>span]:truncate">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CATEGORY_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <Button
                         size="sm"
                         variant="ghost"
                         className="h-7 px-2 text-[11px]"
-                        disabled={isPending}
                         onClick={() =>
-                          runAction(
-                            () =>
-                              updateChangeAction(release.id, chg.id, {
-                                isExcluded: !chg.isExcluded,
-                              }),
-                            chg.isExcluded ? "Included in release." : "Excluded from release.",
-                          )
+                          startTransition(async () => {
+                            await updateChangeAction(release.id, chg.id, {
+                              isExcluded: !chg.isExcluded,
+                            });
+                            router.refresh();
+                          })
                         }
                       >
                         {chg.isExcluded ? "Include" : "Exclude"}
                       </Button>
-                      {chg.isManual && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-1.5 text-rose-600"
-                          disabled={isPending}
-                          onClick={() =>
-                            runAction(
-                              () => deleteChangeAction(release.id, chg.id),
-                              "Manual change deleted.",
-                            )
-                          }
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 text-destructive"
+                        onClick={() =>
+                          startTransition(async () => {
+                            await deleteChangeAction(release.id, chg.id);
+                            router.refresh();
+                          })
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -545,545 +596,144 @@ export function ReleaseDetailWorkspace({
           )}
         </TabsContent>
 
-        {/* 2. RELEASE NOTES EDITOR */}
-        <TabsContent value="editor" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-52">
-                <Select
-                  value={selectedAudience}
-                  onValueChange={(v) => syncEditorFromAudience(v as ReleaseNoteAudience)}
-                >
-                  <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {AUDIENCE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              {currentNote && (
-                <Badge variant={currentNote.isApproved ? "default" : "outline"} className="text-xs">
-                  v{currentNote.versionNumber} ·{" "}
-                  {currentNote.isApproved ? "Approved" : "Draft / Unapproved"}
-                </Badge>
-              )}
-            </div>
+        {/* TAB 3: Publish */}
+        <TabsContent value="publish" className="space-y-5">
+          {canApprove && (
+            <div className="space-y-4 rounded-lg border border-border bg-card p-5 text-xs">
+              <h3 className="text-sm font-semibold">Publish Release Notes</h3>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {canEdit && (
-                <Button size="sm" variant="outline" disabled={isPending} onClick={handleGenerateNotes}>
-                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                  {currentNote ? "Regenerate AI Notes" : "Generate AI Notes"}
-                </Button>
-              )}
-              {currentNote && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setPreviewMode((p) => !p)}
-                >
-                  <Eye className="mr-1.5 h-3.5 w-3.5" />
-                  {previewMode ? "Edit Markdown" : "Preview"}
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {!currentNote ? (
-            <EmptySection
-              icon={Sparkles}
-              title={`No ${selectedAudience.toLowerCase()} release note generated yet`}
-              description="Generate a structured draft grounded in your collected changes."
-              action={
-                canEdit ? (
-                  <Button size="sm" disabled={isPending} onClick={handleGenerateNotes}>
-                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                    Generate {selectedAudience} Notes
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <div className="grid gap-6 lg:grid-cols-3">
-              <div className="space-y-3 lg:col-span-2">
-                {canEdit && workspace.groqConfigured && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="text-muted-foreground">AI Rewrite:</span>
-                    {(
-                      [
-                        { mode: "make_technical", label: "More Technical" },
-                        { mode: "make_user_friendly", label: "User-Friendly" },
-                        { mode: "shorten", label: "Shorten" },
-                        { mode: "executive_summary", label: "Executive Summary" },
-                      ] as const
-                    ).map((btn) => (
-                      <Button
-                        key={btn.mode}
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs"
-                        disabled={isPending}
-                        onClick={() =>
-                          runAction(
-                            () =>
-                              rewriteNoteWithAiAction(release.id, currentNote.id, {
-                                mode: btn.mode,
-                              }),
-                            `Rewritten (${btn.label}).`,
-                          )
-                        }
-                      >
-                        {btn.label}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="space-y-3 rounded-lg border border-border/60 bg-background p-4">
-                  <Input
-                    value={editorTitle}
-                    onChange={(e) => setEditorTitle(e.target.value)}
-                    disabled={!canEdit || previewMode}
-                    placeholder="Release note title"
-                    className="font-semibold"
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pubChangelog}
+                    onChange={(e) => setPubChangelog(e.target.checked)}
                   />
-                  <Input
-                    value={editorSummary}
-                    onChange={(e) => setEditorSummary(e.target.value)}
-                    disabled={!canEdit || previewMode}
-                    placeholder="Short release summary"
-                    className="text-xs"
-                  />
-                  {previewMode ? (
-                    <pre className="min-h-80 whitespace-pre-wrap rounded-md border border-border/60 bg-muted/20 p-4 font-sans text-xs leading-relaxed">
-                      {editorMarkdown}
-                    </pre>
-                  ) : (
-                    <Textarea
-                      rows={16}
-                      value={editorMarkdown}
-                      onChange={(e) => setEditorMarkdown(e.target.value)}
-                      disabled={!canEdit}
-                      className="font-mono text-xs leading-relaxed"
+                  <span>Publish to Internal Engineering Changelog</span>
+                </label>
+
+                {release.repository && (
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pubGitHub}
+                      onChange={(e) => setPubGitHub(e.target.checked)}
                     />
-                  )}
-                  {canEdit && !previewMode && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                      <Input
-                        value={changeSummary}
-                        onChange={(e) => setChangeSummary(e.target.value)}
-                        placeholder="Revision note (optional, e.g. Clarified breaking change)"
-                        className="h-8 w-full text-xs sm:w-72"
-                      />
-                      <Button
-                        size="sm"
-                        disabled={isPending}
-                        onClick={() =>
-                          runAction(
-                            () =>
-                              updateReleaseNoteAction(release.id, currentNote.id, {
-                                title: editorTitle.trim(),
-                                summary: editorSummary.trim(),
-                                markdownContent: editorMarkdown,
-                                changeSummary: changeSummary.trim() || null,
-                              }),
-                            "Saved new release note revision.",
-                          )
-                        }
-                      >
-                        <Save className="mr-1.5 h-3.5 w-3.5" />
-                        Save Revision
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                    <span>
+                      Publish GitHub Release ({release.repository.fullName} · tag{" "}
+                      <span className="font-mono">
+                        {release.targetTag || `v${release.version}`}
+                      </span>
+                      )
+                    </span>
+                  </label>
+                )}
               </div>
 
-              {/* Version History Sidebar */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  <History className="h-3.5 w-3.5" />
-                  Version History
+              {projectDestinations.length > 0 && (
+                <div className="space-y-2">
+                  <p className="font-medium">Project Delivery Channels (Teams / Email):</p>
+                  <div className="flex flex-wrap gap-2">
+                    {projectDestinations.map((dest) => {
+                      const active = pubDestIds.includes(dest.id);
+                      return (
+                        <button
+                          key={dest.id}
+                          type="button"
+                          onClick={() =>
+                            setPubDestIds((prev) =>
+                              prev.includes(dest.id)
+                                ? prev.filter((x) => x !== dest.id)
+                                : [...prev, dest.id],
+                            )
+                          }
+                          className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] transition-colors ${
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {dest.name} ({dest.channelType})
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <HairlineList>
-                  {currentNote.versions.map((ver) => (
-                    <div key={ver.id} className="space-y-1 px-3.5 py-2.5 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-foreground">v{ver.versionNumber}</span>
-                        {canEdit && ver.versionNumber !== currentNote.versionNumber && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-[11px]"
-                            disabled={isPending}
-                            onClick={() =>
-                              runAction(
-                                () =>
-                                  restoreNoteVersionAction(release.id, currentNote.id, ver.id),
-                                `Restored v${ver.versionNumber}.`,
-                              )
-                            }
-                          >
-                            <RotateCcw className="mr-1 h-3 w-3" />
-                            Restore
-                          </Button>
-                        )}
-                      </div>
-                      <p className="text-muted-foreground">
-                        {ver.changeSummary ?? "Saved revision"}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {ver.createdBy?.name ?? "System"} · {formatDateTime(ver.createdAt)}
-                      </p>
-                    </div>
-                  ))}
-                </HairlineList>
+              )}
+
+              <div>
+                <Button size="sm" disabled={isPending || !currentNote} onClick={handlePublish}>
+                  {isPending ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Publish Now
+                </Button>
               </div>
             </div>
           )}
-        </TabsContent>
-
-        {/* 3. APPROVALS & ACTIVITY */}
-        <TabsContent value="approvals" className="space-y-6">
-          <div className="rounded-lg border border-border/60 bg-background p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">Review &amp; Approval</h2>
-                <p className="text-xs text-muted-foreground">
-                  Approving locks the current changes snapshot so late PRs cannot silently alter
-                  approved notes.
-                </p>
-              </div>
-              {canEdit && release.notes.length > 0 && release.status !== "APPROVED" && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={() =>
-                    runAction(
-                      () => submitReleaseReviewAction(release.id),
-                      "Submitted release notes for review.",
-                    )
-                  }
-                >
-                  Submit for Review
-                </Button>
-              )}
-            </div>
-
-            {canApprove && release.notes.length > 0 && (
-              <div className="space-y-3 border-t border-border/60 pt-4">
-                <Textarea
-                  rows={2}
-                  value={approvalComment}
-                  onChange={(e) => setApprovalComment(e.target.value)}
-                  placeholder="Optional review comment..."
-                  className="text-xs"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    disabled={isPending}
-                    onClick={() =>
-                      runAction(
-                        () =>
-                          decideReleaseApprovalAction(release.id, {
-                            decision: "APPROVED",
-                            comment: approvalComment.trim() || null,
-                            noteId: currentNote?.id ?? null,
-                          }),
-                        "Release notes approved.",
-                      )
-                    }
-                  >
-                    <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-                    Approve Release Notes
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() =>
-                      runAction(
-                        () =>
-                          decideReleaseApprovalAction(release.id, {
-                            decision: "CHANGES_REQUESTED",
-                            comment: approvalComment.trim() || null,
-                            noteId: currentNote?.id ?? null,
-                          }),
-                        "Requested changes.",
-                      )
-                    }
-                  >
-                    Request Changes
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-foreground">Approval Records</h3>
-              <HairlineList>
-                {release.approvals.length === 0 ? (
-                  <p className="p-4 text-xs text-muted-foreground">No approval records yet.</p>
-                ) : (
-                  release.approvals.map((app) => (
-                    <div key={app.id} className="space-y-1 px-4 py-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <Badge variant="outline">{app.decision.replace(/_/g, " ")}</Badge>
-                        <span className="text-muted-foreground">Note v{app.noteVersion}</span>
-                      </div>
-                      {app.comment && <p className="text-foreground">{app.comment}</p>}
-                      <p className="text-muted-foreground">
-                        {app.reviewer?.name ?? "Pending"} · {formatDateTime(app.decidedAt ?? app.createdAt)}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </HairlineList>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-foreground">Release Activity Timeline</h3>
-              <HairlineList>
-                {release.activities.map((act) => (
-                  <div key={act.id} className="space-y-0.5 px-4 py-2.5 text-xs">
-                    <p className="font-medium text-foreground">{act.summary}</p>
-                    <p className="text-muted-foreground">
-                      {act.actor?.name ?? "System"} · {formatDateTime(act.createdAt)}
-                    </p>
-                  </div>
-                ))}
-              </HairlineList>
-            </div>
-          </div>
-        </TabsContent>
-
-        {/* 4. PUBLISHING CENTER */}
-        <TabsContent value="publish" className="space-y-6">
-          <div className="rounded-lg border border-border/60 bg-background p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">Publish Release Notes</h2>
-              <p className="text-xs text-muted-foreground">
-                Publish to GitHub Releases, the Internal Changelog, and Email/Microsoft Teams
-                channels (powered by the shared Scheduler engine).
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Note Variant</Label>
-                <Select
-                  value={selectedAudience}
-                  onValueChange={(v) => setSelectedAudience(v as ReleaseNoteAudience)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {AUDIENCE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">
-                  Schedule Email/Teams Announcement (optional)
-                </Label>
-                <Input
-                  type="datetime-local"
-                  value={scheduledFor}
-                  onChange={(e) => setScheduledFor(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={publishToChangelog}
-                  onChange={(e) => setPublishToChangelog(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                Publish to searchable Internal Changelog
-              </label>
-
-              {release.repository && (
-                <div className="space-y-1.5">
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={publishToGitHub}
-                      onChange={(e) => setPublishToGitHub(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    Publish GitHub Release to {release.repository.fullName}
-                  </label>
-                  {publishToGitHub && (
-                    <div className="flex flex-wrap gap-4 pl-5 text-muted-foreground">
-                      <label className="flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={githubDraft}
-                          onChange={(e) => setGithubDraft(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-primary"
-                        />
-                        Save as GitHub Draft
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={githubPrerelease}
-                          onChange={(e) => setGithubPrerelease(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-primary"
-                        />
-                        Mark as Pre-release
-                      </label>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">
-                Email &amp; Microsoft Teams Destinations
-              </Label>
-              <div className="flex flex-wrap gap-2">
-                {workspace.destinations.map((dest) => {
-                  const selected = selectedDestIds.includes(dest.id);
-                  return (
-                    <button
-                      key={dest.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedDestIds((prev) =>
-                          prev.includes(dest.id)
-                            ? prev.filter((x) => x !== dest.id)
-                            : [...prev, dest.id],
-                        )
-                      }
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
-                        selected
-                          ? "border-primary bg-primary/10 font-medium text-foreground"
-                          : "border-border text-muted-foreground"
-                      }`}
-                    >
-                      <span>{dest.name}</span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {dest.channelType}
-                      </Badge>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {canApprove && (
-              <div className="flex justify-end pt-2">
-                <Button
-                  size="sm"
-                  disabled={isPending}
-                  onClick={() =>
-                    runAction(
-                      () =>
-                        publishReleaseAction(release.id, {
-                          audience: selectedAudience,
-                          publishToChangelog,
-                          publishToGitHub,
-                          githubDraft,
-                          githubPrerelease,
-                          destinationIds: selectedDestIds,
-                          scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : null,
-                        }),
-                      "Publishing workflow executed.",
-                    )
-                  }
-                >
-                  <Send className="mr-1.5 h-3.5 w-3.5" />
-                  Publish Release Notes
-                </Button>
-              </div>
-            )}
-          </div>
 
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold text-foreground">Destination Publication Status</h3>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Publication Status
+            </h4>
             {release.publications.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No publications triggered yet.</p>
+              <EmptySection
+                icon={Send}
+                title="Not published yet"
+                description="Select destinations above and click Publish Now."
+              />
             ) : (
               <HairlineList>
                 {release.publications.map((pub) => (
                   <div
                     key={pub.id}
-                    className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-foreground">{pub.targetName}</span>
-                        <Badge
-                          variant="outline"
-                          className={
-                            pub.status === "PUBLISHED"
-                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                              : pub.status === "FAILED"
-                                ? "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                                : ""
-                          }
-                        >
-                          {pub.status}
-                        </Badge>
-                        <span className="text-muted-foreground">
-                          v{pub.noteVersion} · Attempt #{pub.attemptCount}
-                        </span>
-                      </div>
-                      {pub.providerResponse && (
-                        <p className="text-emerald-600 dark:text-emerald-400">
-                          {pub.providerResponse}
-                        </p>
-                      )}
-                      {pub.errorMessage && (
-                        <p className="text-rose-600 dark:text-rose-400">{pub.errorMessage}</p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {pub.externalUrl && (
-                        <Button size="sm" variant="outline" asChild>
-                          <a href={pub.externalUrl} target="_blank" rel="noreferrer">
-                            <ExternalLink className="mr-1 h-3 w-3" />
-                            View
+                        <span className="font-medium">{pub.targetName}</span>
+                        {pub.externalUrl && (
+                          <a
+                            href={pub.externalUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            View <ExternalLink className="h-3 w-3" />
                           </a>
-                        </Button>
-                      )}
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {pub.errorMessage || pub.providerResponse || pub.targetType}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={pub.status === "PUBLISHED" ? "default" : "destructive"}
+                        className="text-[10px]"
+                      >
+                        {pub.status === "PUBLISHED" && (
+                          <CheckCircle2 className="mr-1 h-3 w-3" />
+                        )}
+                        {pub.status}
+                      </Badge>
                       {pub.status === "FAILED" && canEdit && (
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={isPending}
                           onClick={() =>
-                            runAction(
-                              () => retryPublicationAction(release.id, pub.id),
-                              "Retried failed publication.",
-                            )
+                            startTransition(async () => {
+                              await retryPublicationAction(release.id, pub.id);
+                              router.refresh();
+                            })
                           }
                         >
-                          <RefreshCw className="mr-1 h-3 w-3" />
+                          <RotateCcw className="mr-1 h-3 w-3" />
                           Retry
                         </Button>
-                      )}
-                      {pub.status === "PUBLISHED" && (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                       )}
                     </div>
                   </div>
@@ -1092,82 +742,106 @@ export function ReleaseDetailWorkspace({
             )}
           </div>
         </TabsContent>
+
+        {/* TAB 4: Activity History */}
+        <TabsContent value="history">
+          {release.activities.length === 0 ? (
+            <EmptySection
+              icon={History}
+              title="No activity yet"
+              description="Release actions appear here."
+            />
+          ) : (
+            <HairlineList>
+              {release.activities.map((act) => (
+                <div
+                  key={act.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                >
+                  <div>
+                    <p className="font-medium">{act.summary}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {act.actor?.name ?? "System"} · {act.action}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {formatDateTime(act.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </HairlineList>
+          )}
+        </TabsContent>
       </Tabs>
 
-      {/* ADD MANUAL CHANGE MODAL */}
+      {/* Add Manual Change Dialog */}
       <Dialog open={manualOpen} onOpenChange={setManualOpen}>
-        <DialogContent className="w-full sm:max-w-lg">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add Manual Change</DialogTitle>
-            <DialogDescription>
-              Document a feature, fix, breaking change, or known issue not captured by a PR or
-              ticket.
-            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Title</Label>
+          <form onSubmit={handleAddManualChange} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Title</Label>
               <Input
-                value={manualTitle}
-                onChange={(e) => setManualTitle(e.target.value)}
-                placeholder="e.g., Added rate limiting on public webhook receiver"
+                value={chgTitle}
+                onChange={(e) => setChgTitle(e.target.value)}
+                placeholder="Updated production environment configuration"
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Description</Label>
+              <Textarea
+                rows={2}
+                value={chgDesc}
+                onChange={(e) => setChgDesc(e.target.value)}
               />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Category</Label>
+              <div className="space-y-1.5">
+                <Label>Category</Label>
                 <Select
-                  value={manualCategory}
-                  onValueChange={(v) => setManualCategory(v as ReleaseChangeCategory)}
+                  value={chgCat}
+                  onValueChange={(v) => setChgCat(v as ReleaseChangeCategory)}
                 >
                   <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
+                    {CATEGORY_OPTIONS.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Visibility</Label>
+              <div className="space-y-1.5">
+                <Label>Visibility</Label>
                 <Select
-                  value={manualVisibility}
-                  onValueChange={(v) => setManualVisibility(v as ReleaseNoteVisibility)}
+                  value={chgVis}
+                  onValueChange={(v) => setChgVis(v as ReleaseNoteVisibility)}
                 >
                   <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="PUBLIC">Public</SelectItem>
                     <SelectItem value="INTERNAL_ONLY">Internal Only</SelectItem>
+                    <SelectItem value="PUBLIC">Public</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-            <Input
-              value={manualRef}
-              onChange={(e) => setManualRef(e.target.value)}
-              placeholder="Reference ID (optional, e.g. AB#13801)"
-            />
-            <Textarea
-              rows={3}
-              value={manualDesc}
-              onChange={(e) => setManualDesc(e.target.value)}
-              placeholder="Details (optional)"
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setManualOpen(false)}>
-              Cancel
-            </Button>
-            <Button disabled={isPending} onClick={handleAddManualChange}>
-              Add Change
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setManualOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                Add Change
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

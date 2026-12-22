@@ -1,0 +1,93 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { DbSetupNotice } from "@/components/shared/db-setup-notice";
+import { Button } from "@/components/ui/button";
+import { ProjectDetailWorkspace } from "@/components/projects/project-detail-workspace";
+import {
+  getAzureDevOpsData,
+  getGitHubData,
+  getProjectDetailData,
+} from "@/lib/services/operations";
+import { requireAuthSession } from "@/lib/session";
+import { canEditWorkspace } from "@/lib/rbac";
+
+async function ProjectDetailContent({ id }: { id: string }) {
+  const session = await requireAuthSession();
+  const canEdit = canEditWorkspace(session.role);
+
+  let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
+  let hasGitHubAuth = false;
+  let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
+    defaultOrganization: "",
+    hasEnvPat: false,
+  };
+  let dbError: string | undefined;
+
+  try {
+    const [res, ghRes, azRes] = await Promise.all([
+      getProjectDetailData(id),
+      getGitHubData().catch(() => null),
+      getAzureDevOpsData().catch(() => null),
+    ]);
+    detail = res;
+    hasGitHubAuth = Boolean(
+      ghRes?.oauthStatus?.connected || ghRes?.oauthStatus?.patConfigured,
+    );
+    if (azRes) {
+      azureDefaults = {
+        defaultOrganization: azRes.defaultOrganization ?? "",
+        hasEnvPat: azRes.hasEnvPat,
+      };
+    }
+  } catch (err) {
+    dbError = err instanceof Error ? err.message : "Failed to load project.";
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageHeader
+          title={detail ? `${detail.project.name}` : "Project Hub"}
+          description={
+            detail
+              ? `${detail.project.code}${detail.project.techStack ? ` · ${detail.project.techStack}` : ""}`
+              : "Project workspace"
+          }
+        />
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/projects">
+            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+            All Projects
+          </Link>
+        </Button>
+      </div>
+
+      {!detail ? (
+        <DbSetupNotice errorMessage={dbError} />
+      ) : (
+        <ProjectDetailWorkspace
+          project={detail.project}
+          hasGitHubAuth={hasGitHubAuth}
+          azureDefaults={azureDefaults}
+          canEdit={canEdit}
+        />
+      )}
+    </div>
+  );
+}
+
+export default async function ProjectDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <ProjectDetailContent id={id} />
+    </Suspense>
+  );
+}

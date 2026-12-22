@@ -4,16 +4,15 @@ import { revalidatePath } from "next/cache";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
 import { requireAuthSession } from "@/lib/session";
 import type {
-  DeploymentState,
+  LatestMergedPrResponse,
   ProjectReleaseEnvironment,
   ProjectReleaseStatus,
   ProjectReleaseType,
-  QaSignOffStatus,
   ReleaseChangeCategory,
-  ReleaseComparisonResponse,
   ReleaseNoteAudience,
   ReleaseNoteVisibility,
   ReleaseSummaryItem,
+  RepositoryRefsResponse,
 } from "@/lib/services/releases";
 
 export interface ReleaseActionResult<T = unknown> {
@@ -43,6 +42,25 @@ export async function createReleaseAction(input: {
     const session = await requireAuthSession();
     const data = await apiPost<{ id: string }>("/releases", input, session.accessToken);
     revalidatePath("/releases");
+    revalidatePath(`/projects/${input.projectId}`);
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function createReleaseFromPrAction(input: {
+  repositoryId: string;
+  branch: string;
+  prNumber?: number | null;
+  version?: string | null;
+  name?: string | null;
+  environment?: ProjectReleaseEnvironment | null;
+}): Promise<ReleaseActionResult<{ id: string }>> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiPost<{ id: string }>("/releases/from-pr", input, session.accessToken);
+    revalidatePath("/releases");
     return { success: true, data };
   } catch (err) {
     return { success: false, error: toMessage(err) };
@@ -54,24 +72,22 @@ export async function updateReleaseAction(
   input: {
     name?: string;
     version?: string;
-    releaseType?: ProjectReleaseType;
-    environment?: ProjectReleaseEnvironment;
     status?: ProjectReleaseStatus;
-    deploymentStatus?: DeploymentState;
-    qaSignOffStatus?: QaSignOffStatus;
+    deploymentStatus?: "NOT_DEPLOYED" | "DEPLOYING" | "DEPLOYED" | "FAILED";
+    qaSignOffStatus?: "NOT_REQUESTED" | "PENDING" | "PASSED" | "FAILED";
     qaSummary?: string | null;
-    linkedRequirements?: string[];
-    previousVersion?: string | null;
-    targetTag?: string | null;
+    environment?: ProjectReleaseEnvironment;
+    releaseType?: ProjectReleaseType;
     buildNumber?: string | null;
     deploymentUrl?: string | null;
+    sourceBranch?: string | null;
   },
 ): Promise<ReleaseActionResult> {
   try {
     const session = await requireAuthSession();
     const data = await apiPatch(`/releases/${id}`, input, session.accessToken);
-    revalidatePath("/releases");
     revalidatePath(`/releases/${id}`);
+    revalidatePath("/releases");
     return { success: true, data };
   } catch (err) {
     return { success: false, error: toMessage(err) };
@@ -96,7 +112,6 @@ export async function collectChangesAction(
     headRef?: string | null;
     includeGitHub?: boolean;
     includeAzure?: boolean;
-    forceRefresh?: boolean;
   },
 ): Promise<ReleaseActionResult> {
   try {
@@ -212,47 +227,6 @@ export async function updateReleaseNoteAction(
   }
 }
 
-export async function restoreNoteVersionAction(
-  releaseId: string,
-  noteId: string,
-  versionId: string,
-): Promise<ReleaseActionResult> {
-  try {
-    const session = await requireAuthSession();
-    const data = await apiPost(
-      `/releases/${releaseId}/notes/${noteId}/versions/${versionId}/restore`,
-      {},
-      session.accessToken,
-    );
-    revalidatePath(`/releases/${releaseId}`);
-    return { success: true, data };
-  } catch (err) {
-    return { success: false, error: toMessage(err) };
-  }
-}
-
-export async function rewriteNoteWithAiAction(
-  releaseId: string,
-  noteId: string,
-  input: {
-    mode: "make_technical" | "make_user_friendly" | "shorten" | "expand" | "executive_summary";
-    selectedText?: string | null;
-  },
-): Promise<ReleaseActionResult> {
-  try {
-    const session = await requireAuthSession();
-    const data = await apiPost(
-      `/releases/${releaseId}/notes/${noteId}/rewrite`,
-      input,
-      session.accessToken,
-    );
-    revalidatePath(`/releases/${releaseId}`);
-    return { success: true, data };
-  } catch (err) {
-    return { success: false, error: toMessage(err) };
-  }
-}
-
 export async function submitReleaseReviewAction(
   releaseId: string,
 ): Promise<ReleaseActionResult> {
@@ -330,22 +304,6 @@ export async function retryPublicationAction(
   }
 }
 
-export async function compareReleasesAction(
-  baseId: string,
-  targetId: string,
-): Promise<ReleaseActionResult<ReleaseComparisonResponse>> {
-  try {
-    const session = await requireAuthSession();
-    const data = await apiGet<ReleaseComparisonResponse>(
-      `/releases/${baseId}/compare/${targetId}`,
-      session.accessToken,
-    );
-    return { success: true, data };
-  } catch (err) {
-    return { success: false, error: toMessage(err) };
-  }
-}
-
 export async function searchChangelogAction(params: {
   q?: string;
   projectId?: string;
@@ -402,11 +360,16 @@ export async function deleteReleaseTemplateAction(id: string): Promise<ReleaseAc
 
 export async function updateRepoAutomationAction(
   repoId: string,
-  input: { autoReleaseOnPush: boolean; autoReleaseBranches: string[] },
-): Promise<ReleaseActionResult> {
+  input: {
+    autoReleaseOnPush: boolean;
+    autoReleaseBranches: string[];
+    autoPublishToGitHub?: boolean;
+    autoReleaseNotify?: boolean;
+  },
+): Promise<ReleaseActionResult<{ webhookNotice?: string | null }>> {
   try {
     const session = await requireAuthSession();
-    const data = await apiPatch(
+    const data = await apiPatch<{ webhookNotice?: string | null }>(
       `/releases/repositories/${repoId}/automation`,
       input,
       session.accessToken,
@@ -418,21 +381,36 @@ export async function updateRepoAutomationAction(
   }
 }
 
-export async function simulatePushAutoReleaseAction(input: {
-  repositoryId: string;
-  branch: string;
-  commitMessage: string;
-  author?: string;
-}): Promise<ReleaseActionResult<{ id: string }>> {
+export async function fetchRepoRefsAction(
+  repoId: string,
+): Promise<ReleaseActionResult<RepositoryRefsResponse>> {
   try {
     const session = await requireAuthSession();
-    const data = await apiPost<{ id: string }>(
-      "/releases/auto-push/simulate",
-      input,
+    const data = await apiGet<RepositoryRefsResponse>(
+      `/releases/repositories/${repoId}/refs`,
       session.accessToken,
     );
-    revalidatePath("/releases");
-    revalidatePath("/scheduler");
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function fetchLatestMergedPrAction(
+  repoId: string,
+  branch?: string | null,
+  prNumber?: number | null,
+): Promise<ReleaseActionResult<LatestMergedPrResponse>> {
+  try {
+    const session = await requireAuthSession();
+    const qs = new URLSearchParams();
+    if (branch) qs.set("branch", branch);
+    if (prNumber) qs.set("prNumber", String(prNumber));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const data = await apiGet<LatestMergedPrResponse>(
+      `/releases/repositories/${repoId}/latest-pr${suffix}`,
+      session.accessToken,
+    );
     return { success: true, data };
   } catch (err) {
     return { success: false, error: toMessage(err) };

@@ -28,7 +28,6 @@ export type ProjectReleaseStatus =
   | "ARCHIVED";
 
 export type DeploymentState = "NOT_DEPLOYED" | "DEPLOYING" | "DEPLOYED" | "FAILED";
-
 export type QaSignOffStatus = "NOT_REQUESTED" | "PENDING" | "PASSED" | "FAILED";
 
 export type ReleaseChangeCategory =
@@ -99,7 +98,6 @@ export interface ReleaseSummaryItem {
   plannedDate: string | null;
   deployedAt: string | null;
   publishedAt: string | null;
-  isChangesLocked: boolean;
   createdAt: string;
   updatedAt: string;
   project: { id: string; code: string; name: string };
@@ -184,10 +182,6 @@ export interface ReleaseNoteRecord {
   title: string;
   summary: string;
   markdownContent: string;
-  sectionsJson: Array<{
-    category: string;
-    entries: Array<{ text: string; refs: string[] }>;
-  }> | null;
   versionNumber: number;
   isApproved: boolean;
   approvedVersion: number | null;
@@ -228,12 +222,12 @@ export interface ReleasePublicationRecord {
   publishedBy: { id: string; name: string } | null;
 }
 
-export interface ReleaseDetailRecord extends Omit<ReleaseSummaryItem, "notes" | "publications" | "_count"> {
+export interface ReleaseDetailRecord
+  extends Omit<ReleaseSummaryItem, "notes" | "publications" | "_count"> {
   commitRange: string | null;
   buildNumber: string | null;
   deploymentUrl: string | null;
   changesSnapshotAt: string | null;
-  completenessWarnings: Array<{ severity: "warning" | "blocker"; message: string }>;
   previousRelease: { id: string; name: string; version: string; targetTag: string | null } | null;
   changes: ReleaseChangeRecord[];
   notes: ReleaseNoteRecord[];
@@ -270,51 +264,73 @@ export interface ReleasesWorkspaceData {
     id: string;
     fullName: string;
     defaultBranch: string;
-    projectId: string | null;
+    projectId: string;
+    project?: { id: string; code: string; name: string };
     autoReleaseOnPush?: boolean;
     autoReleaseBranches?: string[];
+    autoPublishToGitHub?: boolean;
+    autoReleaseNotify?: boolean;
+    githubWebhookId?: string | null;
   }>;
   destinations: ReleaseDestinationRef[];
-  recentPublications: Array<{
-    id: string;
-    targetType: ReleasePublishTarget;
-    targetName: string;
-    status: ReleasePublicationStatus;
-    createdAt: string;
-    release: {
-      id: string;
-      name: string;
-      version: string;
-      project: { code: string; name: string };
-    };
-  }>;
 }
 
-export interface ReleaseComparisonResponse {
-  base: {
-    id: string;
-    name: string;
-    version: string;
-    environment: ProjectReleaseEnvironment;
-    project: { name: string; code: string };
-    changeCount: number;
-  };
-  target: {
-    id: string;
-    name: string;
-    version: string;
-    environment: ProjectReleaseEnvironment;
-    project: { name: string; code: string };
-    changeCount: number;
-  };
-  summary: {
-    addedCount: number;
-    removedCount: number;
-    sharedCount: number;
-    byCategory: Record<string, number>;
-  };
-  added: ReleaseChangeRecord[];
-  removed: ReleaseChangeRecord[];
+export interface RepositoryRefsResponse {
+  repositoryId: string;
+  fullName: string;
+  defaultBranch: string;
+  branches: string[];
+  tags: string[];
+}
+
+export interface LatestMergedPrResponse {
+  repositoryId: string;
+  projectId: string;
+  fullName: string;
+  defaultBranch: string;
+  branches: string[];
+  tags: string[];
+  selectedBranch: string;
+  latestPr: {
+    number: number;
+    title: string;
+    body: string;
+    author: string;
+    labels: string[];
+    htmlUrl: string;
+    headBranch: string;
+    baseBranch: string;
+    mergedAt: string | null;
+    mergeCommitSha: string | null;
+    commits: Array<{ sha: string; message: string; author: string; htmlUrl: string }>;
+  } | null;
+  recentMergedPrs: Array<{
+    number: number;
+    title: string;
+    author: string;
+    headBranch: string;
+    baseBranch: string;
+    mergedAt: string | null;
+    mergeCommitSha: string | null;
+    htmlUrl: string;
+  }>;
+  recentCommits: Array<{
+    sha: string;
+    shortSha: string;
+    message: string;
+    fullMessage: string;
+    author: string;
+    date: string | null;
+    htmlUrl: string;
+  }>;
+  linkedWorkItems: Array<{
+    externalId: number;
+    title: string;
+    workItemType: string;
+    state: string;
+    assignedTo: string | null;
+    url: string | null;
+  }>;
 }
 
 export async function getReleasesWorkspaceData(): Promise<ReleasesWorkspaceData> {

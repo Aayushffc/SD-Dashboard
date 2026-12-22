@@ -3,19 +3,45 @@ import { PageHeader } from "@/components/shared/page-header";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ProjectsWorkspace } from "@/components/projects/projects-workspace";
-import { getProjectsData } from "@/lib/services/operations";
+import {
+  getAzureDevOpsData,
+  getGitHubData,
+  getProjectsData,
+} from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace } from "@/lib/rbac";
 
-async function ProjectsContent() {
+async function ProjectsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
+  const params = await searchParams;
 
-  let data: Awaited<ReturnType<typeof getProjectsData>> | null = null;
+  let projectsData: Awaited<ReturnType<typeof getProjectsData>> | null = null;
+  let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
+  let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
+    defaultOrganization: "",
+    hasEnvPat: false,
+  };
   let dbError: string | undefined;
 
   try {
-    data = await getProjectsData();
+    const [projRes, ghRes, azRes] = await Promise.all([
+      getProjectsData(),
+      getGitHubData().catch(() => null),
+      getAzureDevOpsData().catch(() => null),
+    ]);
+    projectsData = projRes;
+    githubOAuth = ghRes?.oauthStatus ?? null;
+    if (azRes) {
+      azureDefaults = {
+        defaultOrganization: azRes.defaultOrganization ?? "",
+        hasEnvPat: azRes.hasEnvPat,
+      };
+    }
   } catch (err) {
     dbError = err instanceof Error ? err.message : "Database query failed.";
   }
@@ -24,15 +50,23 @@ async function ProjectsContent() {
     <div className="space-y-8">
       <PageHeader
         title="Projects"
-        description="Software projects linked to GitHub repositories and Azure DevOps boards."
+        description="Central hub for every software project — connect GitHub repositories, Azure Boards, Release Notes, and delivery channels."
       />
 
-      {!data ? (
+      {!projectsData ? (
         <DbSetupNotice errorMessage={dbError} />
       ) : (
         <ProjectsWorkspace
-          projects={data.projects}
-          users={data.users}
+          projects={projectsData.projects}
+          users={projectsData.users}
+          githubOAuth={githubOAuth}
+          azureDefaults={azureDefaults}
+          initialNotice={
+            params.github === "connected"
+              ? "GitHub OAuth connected successfully."
+              : null
+          }
+          initialError={params.github_error ?? null}
           canEdit={canEdit}
         />
       )}
@@ -40,10 +74,14 @@ async function ProjectsContent() {
   );
 }
 
-export default function ProjectsPage() {
+export default function ProjectsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <ProjectsContent />
+      <ProjectsContent searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -1,0 +1,1361 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Bell,
+  BookOpen,
+  ExternalLink,
+  GitBranch,
+  GitPullRequest,
+  Kanban,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { MetricStrip } from "@/components/shared/metric-strip";
+import {
+  type AccessibleGitHubRepo,
+  connectAndSyncAzureDevOpsAction,
+  connectAndSyncGitHubRepoAction,
+  deleteAzureConnectionAction,
+  deleteGitHubRepoAction,
+  discoverAzureProjectsAction,
+  dispatchGitHubWorkflowAction,
+  fetchAvailableGitHubReposAction,
+  fetchGitHubRepoDetailsAction,
+  importGitHubRepoDocsAction,
+  rerunGitHubWorkflowRunAction,
+  syncGitHubRepoAction,
+} from "@/lib/actions/operations";
+import {
+  createDestinationAction,
+  deleteDestinationAction,
+} from "@/lib/actions/scheduler";
+import { formatRelativeTime } from "@/lib/constants";
+import type {
+  DiscoveredAzureProject,
+  GitHubRepoDetails,
+  GitHubWorkflowDef,
+  ProjectDetailResponse,
+} from "@/lib/services/operations";
+import type { DeliveryChannelType } from "@/lib/services/scheduler";
+
+interface ProjectDetailWorkspaceProps {
+  project: ProjectDetailResponse["project"];
+  hasGitHubAuth: boolean;
+  azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
+  canEdit: boolean;
+}
+
+export function ProjectDetailWorkspace({
+  project,
+  hasGitHubAuth,
+  azureDefaults,
+  canEdit,
+}: ProjectDetailWorkspaceProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [activeTab, setActiveTab] = useState("overview");
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
+    null,
+  );
+
+  // Connect GitHub Repo dialog
+  const [connectRepoOpen, setConnectRepoOpen] = useState(false);
+  const [repoInput, setRepoInput] = useState("");
+  const [availableRepos, setAvailableRepos] = useState<AccessibleGitHubRepo[]>([]);
+  const [loadingAvailable, setLoadingAvailable] = useState(false);
+  const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
+
+  // Repo Actions & Dispatch dialog
+  const [inspectRepoDetails, setInspectRepoDetails] = useState<GitHubRepoDetails | null>(null);
+  const [inspectOpen, setInspectOpen] = useState(false);
+  const [dispatchWf, setDispatchWf] = useState<GitHubWorkflowDef | null>(null);
+  const [dispatchBranch, setDispatchBranch] = useState("");
+  const [dispatchInputs, setDispatchInputs] = useState<Record<string, string>>({});
+
+  // Azure Board connect / filter state
+  const [azureConnectOpen, setAzureConnectOpen] = useState(false);
+  const [azOrg, setAzOrg] = useState(
+    project.azureConnection?.organization ?? azureDefaults.defaultOrganization,
+  );
+  const [azPat, setAzPat] = useState("");
+  const [discoveredAz, setDiscoveredAz] = useState<DiscoveredAzureProject[]>([]);
+  const [azProjectName, setAzProjectName] = useState(
+    project.azureConnection?.azureProject ?? "",
+  );
+  const [discoveringAz, setDiscoveringAz] = useState(false);
+  const [deletingAzureOpen, setDeletingAzureOpen] = useState(false);
+
+  const [azViewMode, setAzViewMode] = useState<"table" | "board">("table");
+  const [azSearch, setAzSearch] = useState("");
+  const [azTypeFilter, setAzTypeFilter] = useState("ALL");
+  const [azStateFilter, setAzStateFilter] = useState("ALL");
+
+  // Delivery Channel modal
+  const [channelOpen, setChannelOpen] = useState(false);
+  const [channelType, setChannelType] = useState<DeliveryChannelType>("MICROSOFT_TEAMS");
+  const [channelName, setChannelName] = useState("");
+  const [channelWebhookUrl, setChannelWebhookUrl] = useState("");
+  const [channelEmails, setChannelEmails] = useState("");
+
+  const allRuns = useMemo(
+    () =>
+      project.repositories.flatMap((repo) =>
+        repo.workflowRuns.map((run) => ({
+          ...run,
+          repoFullName: repo.fullName,
+          repoId: repo.id,
+        })),
+      ),
+    [project.repositories],
+  );
+
+  const allPrs = useMemo(
+    () =>
+      project.repositories.flatMap((repo) =>
+        repo.pullRequests.map((pr) => ({
+          ...pr,
+          repoFullName: repo.fullName,
+        })),
+      ),
+    [project.repositories],
+  );
+
+  const azTypes = useMemo(
+    () => Array.from(new Set(project.azureWorkItems.map((w) => w.workItemType))).sort(),
+    [project.azureWorkItems],
+  );
+  const azStates = useMemo(
+    () => Array.from(new Set(project.azureWorkItems.map((w) => w.state))).sort(),
+    [project.azureWorkItems],
+  );
+
+  const filteredWorkItems = useMemo(() => {
+    const q = azSearch.trim().toLowerCase();
+    return project.azureWorkItems.filter((item) => {
+      if (azTypeFilter !== "ALL" && item.workItemType !== azTypeFilter) return false;
+      if (azStateFilter !== "ALL" && item.state !== azStateFilter) return false;
+      if (q) {
+        const hay = `${item.externalId} ${item.title} ${item.assignedTo ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [project.azureWorkItems, azSearch, azTypeFilter, azStateFilter]);
+
+  const boardColumns = useMemo(() => {
+    const cols = new Map<string, typeof filteredWorkItems>();
+    for (const item of filteredWorkItems) {
+      const list = cols.get(item.state) ?? [];
+      list.push(item);
+      cols.set(item.state, list);
+    }
+    return Array.from(cols.entries());
+  }, [filteredWorkItems]);
+
+  async function handleLoadAvailableRepos() {
+    setLoadingAvailable(true);
+    const res = await fetchAvailableGitHubReposAction();
+    setLoadingAvailable(false);
+    if (!res.ok) {
+      setFeedback({ type: "error", message: res.error });
+      return;
+    }
+    setAvailableRepos(res.repos);
+  }
+
+  function handleConnectRepo(targetRepo?: string) {
+    const value = (targetRepo ?? repoInput).trim();
+    if (!value) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await connectAndSyncGitHubRepoAction({
+        repoInput: value,
+        projectId: project.id,
+        importReadmeToDocs: true,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setRepoInput("");
+      setConnectRepoOpen(false);
+      setFeedback({
+        type: "success",
+        message: `Connected ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs).`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleSyncRepo(repoId: string) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await syncGitHubRepoAction(repoId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs).`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleInspectRepo(repoId: string) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await fetchGitHubRepoDetailsAction(repoId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setInspectRepoDetails(res.details);
+      setDispatchBranch(res.details.repository.defaultBranch);
+      setDispatchWf(null);
+      setInspectOpen(true);
+    });
+  }
+
+  function handleImportRepoDocs(repoId: string) {
+    startTransition(async () => {
+      const res = await importGitHubRepoDocsAction(repoId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message: `Imported ${res.importedCount} markdown document(s) into this project.`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleDispatchWorkflow() {
+    if (!inspectRepoDetails || !dispatchWf) return;
+    startTransition(async () => {
+      const res = await dispatchGitHubWorkflowAction(
+        inspectRepoDetails.repository.id,
+        dispatchWf.id,
+        dispatchBranch || inspectRepoDetails.repository.defaultBranch,
+        dispatchInputs,
+      );
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setDispatchWf(null);
+      setFeedback({
+        type: "success",
+        message: `Dispatched ${dispatchWf.name} on ${dispatchBranch}.`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleRerun(repoId: string, githubRunId: string) {
+    startTransition(async () => {
+      const res = await rerunGitHubWorkflowRunAction(repoId, githubRunId, false);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Re-run requested for #${githubRunId}.` });
+      router.refresh();
+    });
+  }
+
+  function handleRemoveRepo() {
+    if (!deletingRepoId) return;
+    startTransition(async () => {
+      const res = await deleteGitHubRepoAction(deletingRepoId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+      } else {
+        setFeedback({ type: "success", message: "Repository disconnected from project." });
+      }
+      setDeletingRepoId(null);
+      router.refresh();
+    });
+  }
+
+  async function handleDiscoverAzure() {
+    if (!azOrg.trim()) return;
+    setDiscoveringAz(true);
+    const res = await discoverAzureProjectsAction({
+      organization: azOrg.trim(),
+      pat: azPat.trim() || null,
+    });
+    setDiscoveringAz(false);
+    if (!res.ok) {
+      setFeedback({ type: "error", message: res.error });
+      return;
+    }
+    setDiscoveredAz(res.projects);
+    if (res.projects.length > 0 && !azProjectName) {
+      setAzProjectName(res.projects[0].name);
+    }
+  }
+
+  function handleConnectAzure(explicitProjectName?: string) {
+    const targetProject = (explicitProjectName ?? azProjectName).trim();
+    if (!azOrg.trim() || !targetProject) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await connectAndSyncAzureDevOpsAction({
+        projectId: project.id,
+        organization: azOrg.trim(),
+        azureProject: targetProject,
+        pat: azPat.trim() || null,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setAzureConnectOpen(false);
+      setFeedback({
+        type: "success",
+        message: `Synced ${res.syncedCount} work item(s) from ${azOrg.trim()}/${targetProject}.`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleDisconnectAzure() {
+    if (!project.azureConnection) return;
+    const connId = project.azureConnection.id;
+    startTransition(async () => {
+      const res = await deleteAzureConnectionAction(connId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+      } else {
+        setFeedback({
+          type: "success",
+          message: "Azure DevOps board unlinked and its work items removed.",
+        });
+      }
+      setDeletingAzureOpen(false);
+      router.refresh();
+    });
+  }
+
+  function handleCreateChannel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!channelName.trim()) return;
+    const emails = channelEmails
+      .split(/[,;\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    startTransition(async () => {
+      const res = await createDestinationAction({
+        name: channelName.trim(),
+        channelType,
+        projectId: project.id,
+        isActive: true,
+        teamsWebhookUrl:
+          channelType === "MICROSOFT_TEAMS" ? channelWebhookUrl.trim() || null : null,
+        emailRecipients: channelType === "EMAIL" ? emails : [],
+      });
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to create channel." });
+        return;
+      }
+      setChannelOpen(false);
+      setChannelName("");
+      setChannelWebhookUrl("");
+      setChannelEmails("");
+      setFeedback({ type: "success", message: "Channel added to project." });
+      router.refresh();
+    });
+  }
+
+  function handleDeleteChannel(destId: string) {
+    startTransition(async () => {
+      const res = await deleteDestinationAction(destId);
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to remove channel." });
+      } else {
+        setFeedback({ type: "success", message: "Channel removed." });
+      }
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="space-y-8">
+      <MetricStrip
+        items={[
+          { label: "GitHub Repos", value: project.repositories.length },
+          { label: "Azure Work Items", value: project.azureWorkItems.length },
+          { label: "Releases", value: project.projectReleases.length },
+          { label: "Channels", value: project.destinations.length },
+        ]}
+      />
+
+      {feedback && (
+        <div
+          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
+            feedback.type === "error"
+              ? "border-destructive/40 bg-destructive/10 text-destructive"
+              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          }`}
+        >
+          <span>{feedback.message}</span>
+          <button
+            type="button"
+            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
+            onClick={() => setFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="repositories">Repositories &amp; Actions</TabsTrigger>
+          <TabsTrigger value="board">Azure Board</TabsTrigger>
+          <TabsTrigger value="releases">Release Notes</TabsTrigger>
+          <TabsTrigger value="channels">Channels</TabsTrigger>
+        </TabsList>
+
+        {/* TAB 1: Overview */}
+        <TabsContent value="overview" className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Project Profile</h3>
+                <Badge variant="outline">{project.status}</Badge>
+              </div>
+              <div className="divide-y divide-border/70 rounded-lg border border-border bg-card text-xs">
+                <div className="flex justify-between px-4 py-2.5">
+                  <span className="text-muted-foreground">Owner</span>
+                  <span className="font-medium">{project.owner?.name ?? "Unassigned"}</span>
+                </div>
+                <div className="flex justify-between px-4 py-2.5">
+                  <span className="text-muted-foreground">Tech Stack</span>
+                  <span className="font-medium">{project.techStack || "Not specified"}</span>
+                </div>
+                <div className="flex justify-between px-4 py-2.5">
+                  <span className="text-muted-foreground">Azure DevOps</span>
+                  <span className="font-medium">
+                    {project.azureConnection
+                      ? `${project.azureConnection.organization}/${project.azureConnection.azureProject}`
+                      : "Not linked"}
+                  </span>
+                </div>
+                {project.description && (
+                  <div className="px-4 py-3 text-muted-foreground">{project.description}</div>
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Synced Project Documents</h3>
+                <Link href="/documentation" className="text-xs text-primary hover:underline">
+                  Open Docs
+                </Link>
+              </div>
+              {project.documents.length === 0 ? (
+                <EmptySection
+                  icon={BookOpen}
+                  title="No documents synced yet"
+                  description="Sync a GitHub repository README or docs folder to store project architecture knowledge."
+                />
+              ) : (
+                <HairlineList>
+                  {project.documents.slice(0, 6).map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex items-center justify-between px-4 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground">{doc.title}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {doc.category} · v{doc.version}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                        {formatRelativeTime(doc.updatedAt)}
+                      </span>
+                    </div>
+                  ))}
+                </HairlineList>
+              )}
+            </section>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: Repositories & Actions */}
+        <TabsContent value="repositories" className="space-y-6">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">
+              Repositories connected directly to {project.name}.
+            </p>
+            {canEdit && (
+              <Button size="sm" onClick={() => setConnectRepoOpen(true)}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                Connect Repository
+              </Button>
+            )}
+          </div>
+
+          {project.repositories.length === 0 ? (
+            <EmptySection
+              icon={GitBranch}
+              title="No GitHub repositories linked"
+              description="Connect one or more repositories (e.g. backend and frontend) inside this project."
+              action={
+                canEdit ? (
+                  <Button size="sm" onClick={() => setConnectRepoOpen(true)}>
+                    Connect Repository
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <HairlineList>
+              {project.repositories.map((repo) => (
+                <div
+                  key={repo.id}
+                  className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={repo.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground hover:underline"
+                      >
+                        {repo.fullName}
+                        <ExternalLink className="h-3 w-3 text-muted-foreground" />
+                      </a>
+                      <Badge variant="outline" className="text-[10px]">
+                        {repo.defaultBranch}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {repo._count.workflowRuns} workflow runs · {repo.openPrCount} open PRs
+                      {repo.lastSyncedAt ? ` · synced ${formatRelativeTime(repo.lastSyncedAt)}` : ""}
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => handleSyncRepo(repo.id)}
+                      >
+                        <RefreshCw className="mr-1 h-3 w-3" />
+                        Sync
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => handleInspectRepo(repo.id)}
+                      >
+                        <Play className="mr-1 h-3 w-3" />
+                        Actions &amp; Docs
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        onClick={() => setDeletingRepoId(repo.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </HairlineList>
+          )}
+
+          {allPrs.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Recent Pull Requests
+              </h4>
+              <HairlineList>
+                {allPrs.slice(0, 12).map((pr) => (
+                  <div
+                    key={pr.id}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <a
+                        href={pr.htmlUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-medium hover:underline"
+                      >
+                        <GitPullRequest className="h-3.5 w-3.5 text-muted-foreground" />#
+                        {pr.prNumber} {pr.title}
+                      </a>
+                      <p className="text-[11px] text-muted-foreground">
+                        {pr.repoFullName} · {pr.sourceBranch} → {pr.targetBranch}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] uppercase">
+                      {pr.state}
+                    </Badge>
+                  </div>
+                ))}
+              </HairlineList>
+            </div>
+          )}
+
+          {allRuns.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Recent GitHub Actions Runs
+              </h4>
+              <HairlineList>
+                {allRuns.slice(0, 12).map((run) => (
+                  <div
+                    key={run.id}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <a
+                        href={run.htmlUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium hover:underline"
+                      >
+                        {run.name} {run.runNumber ? `#${run.runNumber}` : ""}
+                      </a>
+                      <p className="text-[11px] text-muted-foreground">
+                        {run.repoFullName} · {run.branch ?? "branch"} ·{" "}
+                        {run.conclusion ?? run.status}
+                      </p>
+                    </div>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isPending}
+                        onClick={() => handleRerun(run.repoId, run.githubRunId)}
+                      >
+                        <RotateCcw className="mr-1 h-3 w-3" />
+                        Re-run
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TAB 3: Azure Board */}
+        <TabsContent value="board" className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-muted-foreground">
+              {project.azureConnection ? (
+                <span>
+                  Connected to{" "}
+                  <strong className="text-foreground">
+                    {project.azureConnection.organization}/{project.azureConnection.azureProject}
+                  </strong>
+                  {project.azureConnection.lastSyncedAt &&
+                    ` · synced ${formatRelativeTime(project.azureConnection.lastSyncedAt)}`}
+                </span>
+              ) : (
+                <span>No Azure DevOps board linked to this project yet.</span>
+              )}
+            </div>
+            {canEdit && (
+              <div className="flex items-center gap-2">
+                {project.azureConnection && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() =>
+                        handleConnectAzure(project.azureConnection?.azureProject)
+                      }
+                    >
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                      Sync Board
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      onClick={() => setDeletingAzureOpen(true)}
+                    >
+                      Unlink
+                    </Button>
+                  </>
+                )}
+                <Button size="sm" onClick={() => setAzureConnectOpen(true)}>
+                  {project.azureConnection ? "Switch Board" : "Connect Azure Board"}
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {!project.azureConnection ? (
+            <EmptySection
+              icon={Kanban}
+              title="No Azure DevOps board connected"
+              description="Connect your project's Azure Board to sync work items, user stories, bugs, and tasks directly into this workspace."
+              action={
+                canEdit ? (
+                  <Button size="sm" onClick={() => setAzureConnectOpen(true)}>
+                    Connect Azure Board
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 md:grid-cols-4">
+                <div className="relative md:col-span-2">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={azSearch}
+                    onChange={(e) => setAzSearch(e.target.value)}
+                    placeholder="Filter by ID, title, or assignee..."
+                    className="pl-8"
+                  />
+                </div>
+                <Select value={azTypeFilter} onValueChange={setAzTypeFilter}>
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue placeholder="All Types" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All Types</SelectItem>
+                    {azTypes.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="flex items-center gap-2">
+                  <Select value={azStateFilter} onValueChange={setAzStateFilter}>
+                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                      <SelectValue placeholder="All States" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">All States</SelectItem>
+                      {azStates.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {s}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAzViewMode((m) => (m === "table" ? "board" : "table"))}
+                  >
+                    {azViewMode === "table" ? "Board" : "List"}
+                  </Button>
+                </div>
+              </div>
+
+              {azViewMode === "table" ? (
+                <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-24">ID</TableHead>
+                        <TableHead>Title</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead>State</TableHead>
+                        <TableHead>Assignee</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredWorkItems.map((wi) => (
+                        <TableRow key={wi.id}>
+                          <TableCell className="font-mono text-xs">
+                            {wi.url ? (
+                              <a
+                                href={wi.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hover:underline"
+                              >
+                                AB#{wi.externalId}
+                              </a>
+                            ) : (
+                              `AB#${wi.externalId}`
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium">{wi.title}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {wi.workItemType}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="text-[11px]">
+                              {wi.state}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {wi.assignedTo ?? "Unassigned"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-4">
+                  {boardColumns.map(([state, items]) => (
+                    <div
+                      key={state}
+                      className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3"
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span>{state}</span>
+                        <span className="text-muted-foreground">{items.length}</span>
+                      </div>
+                      <div className="space-y-2">
+                        {items.slice(0, 25).map((wi) => (
+                          <div
+                            key={wi.id}
+                            className="space-y-1 rounded-md border border-border bg-card p-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                              <span className="font-mono">AB#{wi.externalId}</span>
+                              <span>{wi.workItemType}</span>
+                            </div>
+                            <p className="font-medium leading-snug">{wi.title}</p>
+                            {wi.assignedTo && (
+                              <p className="text-[11px] text-muted-foreground">{wi.assignedTo}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TAB 4: Release Notes */}
+        <TabsContent value="releases" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">
+              Releases and release notes scoped to {project.name}.
+            </p>
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/releases">Open Release Notes Workspace</Link>
+            </Button>
+          </div>
+          {project.projectReleases.length === 0 ? (
+            <EmptySection
+              icon={Rocket}
+              title="No releases yet"
+              description="Generate release notes from a merged PR or configure a GitHub webhook from Release Notes."
+              action={
+                <Button size="sm" asChild>
+                  <Link href="/releases">Go to Release Notes</Link>
+                </Button>
+              }
+            />
+          ) : (
+            <HairlineList>
+              {project.projectReleases.map((rel) => (
+                <div
+                  key={rel.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <Link
+                      href={`/releases/${rel.id}`}
+                      className="font-semibold text-foreground hover:underline"
+                    >
+                      {rel.name} ({rel.version})
+                    </Link>
+                    <p className="text-[11px] text-muted-foreground">
+                      {rel.environment} · {rel.repository?.fullName ?? "Project"} ·{" "}
+                      {rel.sourceBranch ?? "branch"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="text-[10px]">
+                      {rel.status.replace(/_/g, " ")}
+                    </Badge>
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link href={`/releases/${rel.id}`}>Open</Link>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </HairlineList>
+          )}
+        </TabsContent>
+
+        {/* TAB 5: Delivery Channels */}
+        <TabsContent value="channels" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">
+              Teams channels &amp; Email groups receiving {project.name} releases and schedules.
+            </p>
+            {canEdit && (
+              <Button size="sm" onClick={() => setChannelOpen(true)}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                Add Channel
+              </Button>
+            )}
+          </div>
+          {project.destinations.length === 0 ? (
+            <EmptySection
+              icon={Bell}
+              title="No project channels linked"
+              description="Add a Microsoft Teams Workflows webhook or Email group to notify this project's team automatically."
+              action={
+                canEdit ? (
+                  <Button size="sm" onClick={() => setChannelOpen(true)}>
+                    Add Channel
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <HairlineList>
+              {project.destinations.map((dest) => (
+                <div
+                  key={dest.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-medium text-foreground">{dest.name}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {dest.channelType === "MICROSOFT_TEAMS"
+                        ? dest.teamsWebhookUrl || "Microsoft Teams Webhook"
+                        : dest.emailRecipients.join(", ") || "Email recipients"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="text-[10px]">
+                      {dest.channelType}
+                    </Badge>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 text-destructive"
+                        onClick={() => handleDeleteChannel(dest.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </HairlineList>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      {/* Connect GitHub Repo Dialog */}
+      <Dialog open={connectRepoOpen} onOpenChange={setConnectRepoOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Connect GitHub Repository</DialogTitle>
+            <DialogDescription>
+              Attach a GitHub repository directly to {project.name}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <Input
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                placeholder="owner/repo or https://github.com/owner/repo"
+              />
+              <Button
+                disabled={isPending || !repoInput.trim()}
+                onClick={() => handleConnectRepo()}
+              >
+                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Connect
+              </Button>
+            </div>
+            {hasGitHubAuth && (
+              <div className="space-y-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={loadingAvailable}
+                  onClick={handleLoadAvailableRepos}
+                >
+                  {loadingAvailable && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  Browse Accessible Repositories
+                </Button>
+                {availableRepos.length > 0 && (
+                  <div className="max-h-48 overflow-y-auto rounded-md border border-border divide-y divide-border/60">
+                    {availableRepos.map((r) => (
+                      <div
+                        key={r.id}
+                        className="flex items-center justify-between px-3 py-1.5 text-xs"
+                      >
+                        <span className="truncate font-mono">{r.fullName}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={isPending}
+                          onClick={() => handleConnectRepo(r.fullName)}
+                        >
+                          Connect
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Inspect Repo Actions & Docs Dialog */}
+      <Dialog open={inspectOpen} onOpenChange={setInspectOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{inspectRepoDetails?.repository.fullName}</DialogTitle>
+            <DialogDescription>
+              Run GitHub Actions workflows or import markdown documentation into {project.code}.
+            </DialogDescription>
+          </DialogHeader>
+          {inspectRepoDetails && (
+            <div className="space-y-5 text-xs">
+              <div className="flex items-center justify-between rounded-md border border-border p-3">
+                <span>
+                  {inspectRepoDetails.docFiles.length} doc file(s) discovered in repository
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
+                >
+                  Import Docs to Project
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-semibold">GitHub Workflows</h4>
+                {inspectRepoDetails.workflows.length === 0 ? (
+                  <p className="text-muted-foreground">No workflows found.</p>
+                ) : (
+                  <div className="divide-y divide-border rounded-md border border-border">
+                    {inspectRepoDetails.workflows.map((wf) => (
+                      <div
+                        key={wf.id}
+                        className="flex items-center justify-between px-3 py-2"
+                      >
+                        <div>
+                          <p className="font-medium">{wf.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">{wf.path}</p>
+                        </div>
+                        {wf.supportsDispatch && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setDispatchWf(wf);
+                              const init: Record<string, string> = {};
+                              for (const inp of wf.inputs) {
+                                if (inp.default) init[inp.name] = inp.default;
+                              }
+                              setDispatchInputs(init);
+                            }}
+                          >
+                            Dispatch
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {dispatchWf && (
+                <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
+                  <p className="font-semibold">Run {dispatchWf.name}</p>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Branch / Ref</Label>
+                    <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
+                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {inspectRepoDetails.branches.map((b) => (
+                          <SelectItem key={b} value={b}>
+                            {b}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {dispatchWf.inputs.map((inp) => (
+                    <div key={inp.name} className="space-y-1">
+                      <Label className="text-xs">{inp.name}</Label>
+                      <Input
+                        value={dispatchInputs[inp.name] ?? ""}
+                        onChange={(e) =>
+                          setDispatchInputs((prev) => ({
+                            ...prev,
+                            [inp.name]: e.target.value,
+                          }))
+                        }
+                        placeholder={inp.description ?? ""}
+                      />
+                    </div>
+                  ))}
+                  <div className="flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setDispatchWf(null)}>
+                      Cancel
+                    </Button>
+                    <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>
+                      Trigger Workflow
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Connect Azure Board Dialog */}
+      <Dialog open={azureConnectOpen} onOpenChange={setAzureConnectOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Connect Azure DevOps Board</DialogTitle>
+            <DialogDescription>
+              Link an Azure DevOps board strictly under {project.name}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Organization</Label>
+                <Input
+                  value={azOrg}
+                  onChange={(e) => setAzOrg(e.target.value)}
+                  placeholder="MechlinTechno"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>PAT {azureDefaults.hasEnvPat ? "(optional)" : ""}</Label>
+                <Input
+                  type="password"
+                  value={azPat}
+                  onChange={(e) => setAzPat(e.target.value)}
+                  placeholder={azureDefaults.hasEnvPat ? "Using env PAT" : "Paste Azure PAT"}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={discoveringAz || !azOrg.trim()}
+              onClick={handleDiscoverAzure}
+            >
+              {discoveringAz && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Discover Organization Projects
+            </Button>
+
+            {discoveredAz.length > 0 ? (
+              <div className="space-y-1.5">
+                <Label>Azure Project</Label>
+                <Select value={azProjectName} onValueChange={setAzProjectName}>
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue placeholder="Choose Azure project" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {discoveredAz.map((p) => (
+                      <SelectItem key={p.id} value={p.name}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label>Azure Project Name</Label>
+                <Input
+                  value={azProjectName}
+                  onChange={(e) => setAzProjectName(e.target.value)}
+                  placeholder="Tapsy"
+                />
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setAzureConnectOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={isPending || !azOrg.trim() || !azProjectName.trim()}
+                onClick={() => handleConnectAzure()}
+              >
+                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Connect &amp; Sync Board
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Project Channel Dialog */}
+      <Dialog open={channelOpen} onOpenChange={setChannelOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Add Delivery Channel</DialogTitle>
+            <DialogDescription>
+              Connect a Microsoft Teams Workflows webhook or Email group for {project.name}.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateChannel} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Channel Type</Label>
+                <Select
+                  value={channelType}
+                  onValueChange={(v) => setChannelType(v as DeliveryChannelType)}
+                >
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="MICROSOFT_TEAMS">Microsoft Teams (Workflows)</SelectItem>
+                    <SelectItem value="EMAIL">Email Group</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Channel Name</Label>
+                <Input
+                  value={channelName}
+                  onChange={(e) => setChannelName(e.target.value)}
+                  placeholder={`${project.code} Releases`}
+                  required
+                />
+              </div>
+            </div>
+            {channelType === "MICROSOFT_TEAMS" ? (
+              <div className="space-y-1.5">
+                <Label>Teams Workflows Webhook URL</Label>
+                <Input
+                  value={channelWebhookUrl}
+                  onChange={(e) => setChannelWebhookUrl(e.target.value)}
+                  placeholder="https://prod-xx.logic.azure.com:443/workflows/..."
+                  required
+                />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label>Recipient Emails (comma separated)</Label>
+                <Input
+                  value={channelEmails}
+                  onChange={(e) => setChannelEmails(e.target.value)}
+                  placeholder="team@company.com, lead@company.com"
+                  required
+                />
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setChannelOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Save Channel
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingRepoId)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingRepoId(null);
+        }}
+        title="Disconnect Repository?"
+        description="Removes synced workflow runs and PRs for this repository from this project."
+        confirmLabel="Disconnect"
+        onConfirm={handleRemoveRepo}
+        isPending={isPending}
+      />
+
+      <ConfirmDialog
+        open={deletingAzureOpen}
+        onOpenChange={setDeletingAzureOpen}
+        title="Unlink Azure DevOps Board?"
+        description="Removes the Azure DevOps connection and deletes all synced Azure work items for this project."
+        confirmLabel="Unlink Board"
+        onConfirm={handleDisconnectAzure}
+        isPending={isPending}
+      />
+    </div>
+  );
+}

@@ -9,8 +9,6 @@ import {
   CalendarClock,
   ChevronDown,
   FolderKanban,
-  GitBranch,
-  Kanban,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -51,8 +49,6 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/projects", icon: FolderKanban },
-      { label: "GitHub & Actions", href: "/github", icon: GitBranch },
-      { label: "Azure DevOps", href: "/azure-devops", icon: Kanban },
       { label: "AI Workspace", href: "/ai", icon: Sparkles },
       { label: "Release Notes", href: "/releases", icon: Rocket },
       { label: "Scheduling & Delivery", href: "/scheduler", icon: CalendarClock },

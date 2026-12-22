@@ -1,20 +1,206 @@
 import { apiGet } from '@/lib/api-client';
 import { requireAuthSession } from '@/lib/session';
-import type { ProjectItem } from '@/components/projects/projects-workspace';
+import type { ProjectStatus } from '@/lib/domain-types';
+import type { DeliveryChannelType } from '@/lib/services/scheduler';
 import type {
-  GitHubPrItem,
-  GitHubRepoItem,
-  GitHubRunItem,
-} from '@/components/github/github-workspace';
-import type {
-  AzureConnectionItem,
-  AzureWorkItemEntry,
-} from '@/components/azure-devops/azure-workspace';
+  ProjectReleaseEnvironment,
+  ProjectReleaseStatus,
+  ProjectReleaseType,
+  ReleaseNoteAudience,
+  ReleasePublicationStatus,
+  ReleasePublishTarget,
+} from '@/lib/services/releases';
+
+export interface GitHubRepoItem {
+  id: string;
+  fullName: string;
+  defaultBranch: string;
+  url: string;
+  description: string | null;
+  isPrivate: boolean;
+  starsCount: number;
+  openPrCount: number;
+  readmeContent: string | null;
+  readmeSyncedAt: Date | string | null;
+  lastSyncedAt: Date | string | null;
+  autoReleaseOnPush?: boolean;
+  autoReleaseBranches?: string[];
+  autoPublishToGitHub?: boolean;
+  autoReleaseNotify?: boolean;
+  githubWebhookId?: string | null;
+  project: { id: string; code: string; name: string } | null;
+  _count: { workflowRuns: number; pullRequests: number; releases?: number };
+}
+
+export interface GitHubRunItem {
+  id: string;
+  githubRunId: string;
+  name: string;
+  branch: string | null;
+  commitSha: string | null;
+  event: string | null;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string;
+  runNumber: number | null;
+  startedAt: Date | string | null;
+  repositoryId: string;
+  repository?: { fullName: string; projectId: string };
+}
+
+export interface GitHubPrItem {
+  id: string;
+  prNumber: number;
+  title: string;
+  author: string | null;
+  state: string;
+  sourceBranch: string | null;
+  targetBranch: string | null;
+  htmlUrl: string;
+  updatedAt: Date | string;
+  repositoryId: string;
+  repository?: { fullName: string; projectId: string };
+}
+
+export interface AzureConnectionItem {
+  id: string;
+  organization: string;
+  azureProject: string;
+  lastSyncedAt: Date | string | null;
+  workItemCount: number;
+  project: { id: string; code: string; name: string };
+}
+
+export interface AzureWorkItemEntry {
+  id: string;
+  externalId: number;
+  title: string;
+  workItemType: string;
+  state: string;
+  assignedTo: string | null;
+  priority: number | null;
+  url: string | null;
+  project?: { id: string; code: string; name: string };
+}
+
+export interface ProjectItem {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  status: ProjectStatus;
+  techStack: string | null;
+  ownerId: string | null;
+  owner: { id: string; name: string } | null;
+  repositories: {
+    id: string;
+    fullName: string;
+    url: string;
+    defaultBranch: string;
+    openPrCount: number;
+    readmeSyncedAt: Date | string | null;
+    _count: { workflowRuns: number; pullRequests: number };
+  }[];
+  azureConnection: {
+    id: string;
+    organization: string;
+    azureProject: string;
+    workItemCount: number;
+    lastSyncedAt: Date | string | null;
+  } | null;
+  destinations?: {
+    id: string;
+    name: string;
+    channelType: DeliveryChannelType;
+    isActive: boolean;
+  }[];
+  _count: {
+    azureWorkItems: number;
+    documents: number;
+    destinations?: number;
+    projectReleases?: number;
+  };
+}
 
 export interface ProjectsWorkspaceResponse {
   projects: ProjectItem[];
   users: { id: string; name: string }[];
-  unassignedRepos: { id: string; fullName: string }[];
+}
+
+export interface ProjectDetailResponse {
+  project: {
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    status: ProjectStatus;
+    techStack: string | null;
+    ownerId: string | null;
+    owner: { id: string; name: string; email: string } | null;
+    repositories: Array<
+      GitHubRepoItem & {
+        workflowRuns: GitHubRunItem[];
+        pullRequests: GitHubPrItem[];
+      }
+    >;
+    azureConnection: {
+      id: string;
+      organization: string;
+      azureProject: string;
+      lastSyncedAt: Date | string | null;
+      workItemCount: number;
+    } | null;
+    azureWorkItems: AzureWorkItemEntry[];
+    destinations: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      channelType: DeliveryChannelType;
+      isActive: boolean;
+      emailRecipients: string[];
+      teamsWebhookUrl: string | null;
+      teamsTeamName: string | null;
+      teamsChannelName: string | null;
+    }>;
+    projectReleases: Array<{
+      id: string;
+      name: string;
+      version: string;
+      releaseType: ProjectReleaseType;
+      environment: ProjectReleaseEnvironment;
+      status: ProjectReleaseStatus;
+      sourceBranch: string | null;
+      publishedAt: string | null;
+      createdAt: string;
+      repository: { id: string; fullName: string; defaultBranch: string } | null;
+      notes: Array<{
+        id: string;
+        audience: ReleaseNoteAudience;
+        title: string;
+        summary: string;
+        markdownContent: string;
+        isApproved: boolean;
+      }>;
+      publications: Array<{
+        id: string;
+        targetType: ReleasePublishTarget;
+        targetName: string;
+        status: ReleasePublicationStatus;
+        externalUrl: string | null;
+        publishedAt: string | null;
+      }>;
+    }>;
+    documents: Array<{
+      id: string;
+      title: string;
+      slug: string;
+      category: string;
+      version: number;
+      updatedAt: string;
+      author: { id: string; name: string } | null;
+    }>;
+  };
+  users: { id: string; name: string }[];
 }
 
 export interface GitHubOAuthStatus {
@@ -189,6 +375,11 @@ export interface GenerateTicketsResponse {
 export async function getProjectsData(): Promise<ProjectsWorkspaceResponse> {
   const session = await requireAuthSession();
   return apiGet<ProjectsWorkspaceResponse>('/projects', session.accessToken);
+}
+
+export async function getProjectDetailData(id: string): Promise<ProjectDetailResponse> {
+  const session = await requireAuthSession();
+  return apiGet<ProjectDetailResponse>(`/projects/${id}`, session.accessToken);
 }
 
 export async function getGitHubData(): Promise<GitHubWorkspaceResponse> {

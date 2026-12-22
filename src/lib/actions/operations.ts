@@ -15,10 +15,14 @@ export async function createProjectAction(input: {
 }) {
   try {
     const session = await requirePermission("module:write");
-    await apiPost("/projects", input, session.accessToken);
+    const project = await apiPost<{ id: string; code: string; name: string }>(
+      "/projects",
+      input,
+      session.accessToken
+    );
     revalidatePath("/dashboard");
     revalidatePath("/projects");
-    return { ok: true as const };
+    return { ok: true as const, project };
   } catch (err) {
     return {
       ok: false as const,
@@ -163,8 +167,7 @@ export async function clearGitHubPatAction() {
 
 export async function connectAndSyncGitHubRepoAction(input: {
   repoInput: string;
-  projectId?: string | null;
-  autoCreateProject?: boolean;
+  projectId: string;
   token?: string | null;
   importReadmeToDocs?: boolean;
 }) {
@@ -181,7 +184,8 @@ export async function connectAndSyncGitHubRepoAction(input: {
 
     revalidatePath("/dashboard");
     revalidatePath("/projects");
-    revalidatePath("/github");
+    revalidatePath(`/projects/${input.projectId}`);
+    revalidatePath("/releases");
     revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -367,71 +371,8 @@ export async function discoverAzureProjectsAction(input: {
   }
 }
 
-export interface AzureImportJobState {
-  jobId: string;
-  organization: string;
-  status: "RUNNING" | "COMPLETED" | "FAILED";
-  totalProjects: number;
-  completedProjects: number;
-  currentProject: string | null;
-  totalWorkItemsSynced: number;
-  results: {
-    azureProject: string;
-    projectCode: string;
-    syncedCount: number;
-    reposCount: number;
-    pipelinesCount: number;
-  }[];
-  error: string | null;
-}
-
-export async function importAllAzureProjectsAction(input: {
-  organization: string;
-  pat?: string | null;
-  projectNames?: string[];
-}) {
-  try {
-    const session = await requirePermission("module:write");
-    const job = await apiPost<AzureImportJobState>(
-      "/azure-devops/import-all",
-      input,
-      session.accessToken
-    );
-
-    return { ok: true as const, job };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to start Azure DevOps import",
-    };
-  }
-}
-
-export async function getAzureImportJobStatusAction(jobId: string) {
-  try {
-    const session = await requireAuthSession();
-    const job = await apiGet<AzureImportJobState>(
-      `/azure-devops/import-jobs/${encodeURIComponent(jobId)}`,
-      session.accessToken
-    );
-    if (job.status === "COMPLETED") {
-      revalidatePath("/dashboard");
-      revalidatePath("/projects");
-      revalidatePath("/azure-devops");
-      revalidatePath("/documentation");
-    }
-    return { ok: true as const, job };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to check import status",
-    };
-  }
-}
-
 export async function connectAndSyncAzureDevOpsAction(input: {
-  projectId?: string | null;
-  autoCreateProject?: boolean;
+  projectId: string;
   organization: string;
   azureProject: string;
   pat?: string | null;
@@ -450,7 +391,7 @@ export async function connectAndSyncAzureDevOpsAction(input: {
 
     revalidatePath("/dashboard");
     revalidatePath("/projects");
-    revalidatePath("/azure-devops");
+    revalidatePath(`/projects/${input.projectId}`);
     revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
