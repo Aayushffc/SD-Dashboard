@@ -73,10 +73,11 @@ export async function deleteProjectAction(projectId: string) {
   }
 }
 
-export async function getGitHubOAuthUrlAction() {
+export async function getGitHubOAuthUrlAction(returnTo?: string) {
   try {
     const session = await requirePermission("module:write");
-    const res = await apiGet<{ url: string }>("/github/oauth/url", session.accessToken);
+    const suffix = returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : "";
+    const res = await apiGet<{ url: string }>(`/github/oauth/url${suffix}`, session.accessToken);
     return { ok: true as const, url: res.url };
   } catch (err) {
     return {
@@ -90,12 +91,31 @@ export async function disconnectGitHubOAuthAction() {
   try {
     const session = await requirePermission("module:write");
     await apiDelete("/github/oauth", session.accessToken);
-    revalidatePath("/github");
+    revalidatePath("/projects");
+    revalidatePath("/settings");
     return { ok: true as const };
   } catch (err) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to disconnect GitHub",
+    };
+  }
+}
+
+export async function removeGitHubAccountAction(accountId: string) {
+  try {
+    const session = await requirePermission("module:write");
+    await apiDelete(
+      `/github/accounts/${encodeURIComponent(accountId)}`,
+      session.accessToken
+    );
+    revalidatePath("/projects");
+    revalidatePath("/settings");
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to remove GitHub account",
     };
   }
 }
@@ -141,7 +161,8 @@ export async function saveGitHubPatAction(token: string) {
       { token },
       session.accessToken
     );
-    revalidatePath("/github");
+    revalidatePath("/projects");
+    revalidatePath("/settings");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -155,7 +176,8 @@ export async function clearGitHubPatAction() {
   try {
     const session = await requirePermission("module:write");
     await apiDelete("/github/pat", session.accessToken);
-    revalidatePath("/github");
+    revalidatePath("/projects");
+    revalidatePath("/settings");
     return { ok: true as const };
   } catch (err) {
     return {

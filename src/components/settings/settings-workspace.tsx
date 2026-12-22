@@ -1,8 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, ExternalLink, Loader2, MinusCircle } from "lucide-react";
+import {
+  Activity,
+  CheckCircle2,
+  ExternalLink,
+  GitBranch,
+  KeyRound,
+  Loader2,
+  MinusCircle,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,11 +27,18 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { HairlineList } from "@/components/shared/hairline-list";
 import {
   updateUserRoleAction,
   updateWorkspaceSettingsAction,
 } from "@/lib/actions/documentation";
+import {
+  getGitHubOAuthUrlAction,
+  removeGitHubAccountAction,
+  saveGitHubPatAction,
+} from "@/lib/actions/operations";
+import type { GitHubOAuthStatus } from "@/lib/services/operations";
 import { ROLE_LABELS } from "@/lib/rbac";
 import type { UserRole } from "@/lib/domain-types";
 
@@ -59,7 +77,11 @@ interface SettingsWorkspaceProps {
     smtpFrom: string | null;
     teamsWebhookConfigured: boolean;
   };
+  githubOAuth: GitHubOAuthStatus | null;
+  initialNotice?: string | null;
+  initialError?: string | null;
   isAdmin: boolean;
+  canEdit: boolean;
 }
 
 function IntegrationRow({
@@ -99,7 +121,11 @@ export function SettingsWorkspace({
   workspace,
   users,
   envStatus,
+  githubOAuth,
+  initialNotice,
+  initialError,
   isAdmin,
+  canEdit,
 }: SettingsWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -109,9 +135,102 @@ export function SettingsWorkspace({
     workspace.defaultTimezone || "Asia/Kolkata",
   );
   const [description, setDescription] = useState(workspace.description ?? "");
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
+  const [patInput, setPatInput] = useState("");
+  const [feedback, setFeedback] = useState<ToastMessage | null>(
+    initialError
+      ? { type: "error", message: initialError }
+      : initialNotice
+        ? { type: "success", message: initialNotice }
+        : null,
   );
+  const [backendStatus, setBackendStatus] = useState<{
+    state: "idle" | "checking" | "online" | "offline";
+    latencyMs?: number;
+    detail?: string;
+  }>({ state: "idle" });
+
+  useEffect(() => {
+    if (initialNotice || initialError) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [initialNotice, initialError]);
+
+  async function handleWakeBackend() {
+    const start = performance.now();
+    setBackendStatus({
+      state: "checking",
+      detail: "Pinging backend /api/health?db=true (Render cold starts may take ~30-50s)...",
+    });
+    try {
+      const res = await fetch(`${backendDocsUrl}/api/health?db=true`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(65000),
+      });
+      const latencyMs = Math.round(performance.now() - start);
+      if (!res.ok) {
+        setBackendStatus({
+          state: "offline",
+          latencyMs,
+          detail: `HTTP ${res.status} returned from backend.`,
+        });
+        setFeedback({ type: "error", message: `Backend returned HTTP ${res.status}.` });
+        return;
+      }
+      setBackendStatus({
+        state: "online",
+        latencyMs,
+        detail: `Active & database connected (${latencyMs}ms).`,
+      });
+      setFeedback({ type: "success", message: `Backend is active (${latencyMs}ms).` });
+    } catch (err) {
+      setBackendStatus({
+        state: "offline",
+        detail: err instanceof Error ? err.message : "Unable to reach backend.",
+      });
+      setFeedback({ type: "error", message: "Backend unreachable or still starting up." });
+    }
+  }
+
+  function handleConnectGitHubOAuth() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await getGitHubOAuthUrlAction("/settings");
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      window.location.href = res.url;
+    });
+  }
+
+  function handleSaveGitHubPat(e: React.FormEvent) {
+    e.preventDefault();
+    if (!patInput.trim()) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await saveGitHubPatAction(patInput.trim());
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setPatInput("");
+      setFeedback({ type: "success", message: `Connected GitHub PAT (@${res.githubUsername}).` });
+      router.refresh();
+    });
+  }
+
+  function handleRemoveGitHubAccount(accountId: string, username: string) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await removeGitHubAccountAction(accountId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Removed GitHub connection (@${username}).` });
+      router.refresh();
+    });
+  }
 
   function handleSaveWorkspace(e: React.FormEvent) {
     e.preventDefault();
@@ -150,26 +269,12 @@ export function SettingsWorkspace({
 
   return (
     <div className="space-y-6">
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2 text-xs ${
-            feedback.type === "error"
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            className="ml-4 cursor-pointer font-medium opacity-75 hover:opacity-100"
-            onClick={() => setFeedback(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
 
-      <Tabs defaultValue="general" className="space-y-6">
+      <Tabs
+        defaultValue={initialNotice || initialError ? "integrations" : "general"}
+        className="space-y-6"
+      >
         <TabsList>
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
@@ -252,7 +357,162 @@ export function SettingsWorkspace({
         </TabsContent>
 
         {/* INTEGRATIONS */}
-        <TabsContent value="integrations" className="space-y-4">
+        <TabsContent value="integrations" className="space-y-6">
+          {/* Backend Server Status & Wake Up */}
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Activity className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="font-semibold text-foreground">Backend API Server</span>
+                <span className="truncate font-mono text-[11px] text-muted-foreground">
+                  {backendDocsUrl}
+                </span>
+                {backendStatus.state === "online" && (
+                  <Badge
+                    variant="outline"
+                    className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                  >
+                    Active ({backendStatus.latencyMs}ms)
+                  </Badge>
+                )}
+                {backendStatus.state === "offline" && (
+                  <Badge variant="destructive" className="text-[10px]">
+                    Offline / Sleeping
+                  </Badge>
+                )}
+                {backendStatus.state === "checking" && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    Waking up...
+                  </Badge>
+                )}
+              </div>
+              <p className="text-muted-foreground">
+                {backendStatus.detail ||
+                  "Render free instances sleep after inactivity. Click below to check status or wake the backend."}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={backendStatus.state === "checking"}
+              onClick={handleWakeBackend}
+              className="shrink-0"
+            >
+              {backendStatus.state === "checking" ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Check / Wake Backend
+            </Button>
+          </div>
+
+          {/* GitHub Multi-Account & Multi-Org Connections */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  GitHub Accounts &amp; Organizations
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Connect multiple GitHub OAuth accounts or organization PATs to access repositories across organizations.
+                </p>
+              </div>
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!githubOAuth?.oauthConfigured || isPending}
+                  onClick={handleConnectGitHubOAuth}
+                >
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  Add GitHub OAuth Account
+                </Button>
+              )}
+            </div>
+
+            {githubOAuth?.accounts && githubOAuth.accounts.length > 0 ? (
+              <HairlineList>
+                {githubOAuth.accounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span className="font-mono font-semibold text-foreground">
+                          @{acc.username}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {acc.kind === "oauth" ? "OAuth" : "PAT"}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span>Organizations:</span>
+                        {acc.organizations.length > 0 ? (
+                          acc.organizations.map((org) => (
+                            <Badge key={org} variant="secondary" className="text-[10px]">
+                              {org}
+                            </Badge>
+                          ))
+                        ) : (
+                          <span>Personal repositories only</span>
+                        )}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        disabled={isPending}
+                        onClick={() => handleRemoveGitHubAccount(acc.id, acc.username)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border px-4 py-4 text-xs text-muted-foreground">
+                No GitHub accounts connected yet. Use{" "}
+                <strong className="text-foreground">Add GitHub OAuth Account</strong> or add an
+                organization PAT below.
+              </div>
+            )}
+
+            {canEdit && (
+              <form
+                onSubmit={handleSaveGitHubPat}
+                className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/20 p-3 sm:flex-row sm:items-center"
+              >
+                <div className="flex items-center gap-2 text-xs text-muted-foreground sm:shrink-0">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>Add Org / Account PAT:</span>
+                </div>
+                <Input
+                  type="password"
+                  value={patInput}
+                  onChange={(e) => setPatInput(e.target.value)}
+                  placeholder="ghp_... (repo + workflow + read:org)"
+                  autoComplete="new-password"
+                  className="h-8 text-xs"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!patInput.trim() || isPending}
+                  className="sm:shrink-0"
+                >
+                  Save PAT
+                </Button>
+              </form>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">
               Backend environment readiness for repositories, boards, AI, and delivery channels.

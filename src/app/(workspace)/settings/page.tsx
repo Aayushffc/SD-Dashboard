@@ -4,18 +4,31 @@ import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SettingsWorkspace } from "@/components/settings/settings-workspace";
 import { getSettingsData } from "@/lib/services/documentation";
+import { getGitHubData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
-import { isAdmin } from "@/lib/rbac";
+import { canEditWorkspace, isAdmin } from "@/lib/rbac";
 
-async function SettingsContent() {
+async function SettingsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   const session = await requireAuthSession();
   const admin = isAdmin(session.role);
+  const canEdit = canEditWorkspace(session.role);
+  const params = await searchParams;
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
+  let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
   let dbError: string | undefined;
 
   try {
-    data = await getSettingsData();
+    const [settingsRes, ghRes] = await Promise.all([
+      getSettingsData(),
+      getGitHubData().catch(() => null),
+    ]);
+    data = settingsRes;
+    githubOAuth = ghRes?.oauthStatus ?? null;
   } catch (err) {
     dbError = err instanceof Error ? err.message : "Database query failed.";
   }
@@ -24,7 +37,7 @@ async function SettingsContent() {
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="Workspace configuration, integration credentials status, and access control."
+        description="Workspace configuration, GitHub multi-account & organization connections, and access control."
       />
 
       {!data ? (
@@ -34,17 +47,29 @@ async function SettingsContent() {
           workspace={data.workspace}
           users={data.users}
           envStatus={data.envStatus}
+          githubOAuth={githubOAuth}
+          initialNotice={
+            params.github === "connected"
+              ? "GitHub account connected successfully."
+              : null
+          }
+          initialError={params.github_error ?? null}
           isAdmin={admin}
+          canEdit={canEdit}
         />
       )}
     </div>
   );
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <SettingsContent />
+      <SettingsContent searchParams={searchParams} />
     </Suspense>
   );
 }

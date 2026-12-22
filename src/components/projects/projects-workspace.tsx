@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,7 +13,6 @@ import {
   Kanban,
   KeyRound,
   Loader2,
-  Pencil,
   Plus,
   Rocket,
   Trash2,
@@ -24,7 +23,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -38,22 +36,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
   type AccessibleGitHubRepo,
-  clearGitHubPatAction,
   connectAndSyncAzureDevOpsAction,
   connectAndSyncGitHubRepoAction,
   createProjectAction,
-  deleteProjectAction,
-  disconnectGitHubOAuthAction,
   discoverAzureProjectsAction,
   fetchAvailableGitHubReposAction,
   getGitHubOAuthUrlAction,
+  removeGitHubAccountAction,
   saveGitHubPatAction,
-  updateProjectAction,
 } from "@/lib/actions/operations";
 import { createDestinationAction } from "@/lib/actions/scheduler";
 import { formatRelativeTime } from "@/lib/constants";
@@ -94,7 +89,7 @@ export function ProjectsWorkspace({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [banner, setBanner] = useState<{ type: "success" | "error"; message: string } | null>(
+  const [banner, setBanner] = useState<ToastMessage | null>(
     initialError
       ? { type: "error", message: initialError }
       : initialNotice
@@ -102,11 +97,11 @@ export function ProjectsWorkspace({
         : null,
   );
 
-  // Edit / Delete existing project
-  const [editing, setEditing] = useState<ProjectItem | null>(null);
-  const [editOpen, setEditOpen] = useState(false);
-  const [deleting, setDeleting] = useState<ProjectItem | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
+  useEffect(() => {
+    if (initialNotice || initialError) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [initialNotice, initialError]);
 
   // GitHub Auth modal
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
@@ -134,6 +129,7 @@ export function ProjectsWorkspace({
   const [repoInput, setRepoInput] = useState("");
   const [availableRepos, setAvailableRepos] = useState<AccessibleGitHubRepo[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
+  const [queuedRepos, setQueuedRepos] = useState<string[]>([]);
   const [connectedRepos, setConnectedRepos] = useState<
     Array<{ fullName: string; runsCount: number; prsCount: number }>
   >([]);
@@ -147,10 +143,20 @@ export function ProjectsWorkspace({
   const [connectedAzureSummary, setConnectedAzureSummary] = useState<string | null>(null);
 
   // Step 4: Connect Delivery Channels
-  const [channelType, setChannelType] = useState<DeliveryChannelType>("MICROSOFT_TEAMS");
+  const [channelType, setChannelType] = useState<DeliveryChannelType>("EMAIL");
   const [channelName, setChannelName] = useState("");
   const [channelWebhookUrl, setChannelWebhookUrl] = useState("");
   const [channelEmails, setChannelEmails] = useState("");
+  const [channelCcEmails, setChannelCcEmails] = useState("");
+  const [queuedChannels, setQueuedChannels] = useState<
+    Array<{
+      name: string;
+      channelType: DeliveryChannelType;
+      teamsWebhookUrl: string | null;
+      emailRecipients: string[];
+      ccRecipients: string[];
+    }>
+  >([]);
   const [addedChannels, setAddedChannels] = useState<Array<{ name: string; type: string }>>([]);
 
   function openCreateWizard() {
@@ -164,6 +170,7 @@ export function ProjectsWorkspace({
     setTechStack("");
     setOwnerId("NONE");
     setRepoInput("");
+    setQueuedRepos([]);
     setConnectedRepos([]);
     setAzOrg(azureDefaults.defaultOrganization);
     setAzPat("");
@@ -173,77 +180,76 @@ export function ProjectsWorkspace({
     setChannelName("");
     setChannelWebhookUrl("");
     setChannelEmails("");
+    setChannelCcEmails("");
+    setQueuedChannels([]);
     setAddedChannels([]);
     setWizardOpen(true);
   }
 
-  function openEdit(proj: ProjectItem) {
-    setEditError(null);
-    setEditing(proj);
-    setCode(proj.code);
-    setName(proj.name);
-    setDescription(proj.description ?? "");
-    setStatus(proj.status);
-    setTechStack(proj.techStack ?? "");
-    setOwnerId(proj.ownerId ?? "NONE");
-    setEditOpen(true);
-  }
+  function handleCreateAndFinish() {
+    if (createdProject) {
+      setWizardOpen(false);
+      router.push(`/projects/${createdProject.id}`);
+      return;
+    }
 
-  function handleSaveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editing) return;
-    setEditError(null);
-    startTransition(async () => {
-      const res = await updateProjectAction(editing.id, {
-        code,
-        name,
-        description: description || null,
-        status,
-        techStack: techStack || null,
-        ownerId: ownerId === "NONE" ? null : ownerId,
-      });
-      if (!res.ok) {
-        setEditError(res.error);
-        return;
-      }
-      setEditOpen(false);
-      router.refresh();
-    });
-  }
+    if (!code.trim() || !name.trim()) {
+      setWizardStep(1);
+      setWizardError("Enter a Project Code and Project Name first.");
+      return;
+    }
 
-  function handleDelete() {
-    if (!deleting) return;
-    startTransition(async () => {
-      const res = await deleteProjectAction(deleting.id);
-      if (!res.ok) {
-        setBanner({ type: "error", message: res.error });
-      } else {
-        setBanner({ type: "success", message: `Deleted ${deleting.name}.` });
-      }
-      setDeleting(null);
-      router.refresh();
-    });
-  }
-
-  function handleWizardStep1(e: React.FormEvent) {
-    e.preventDefault();
     setWizardError(null);
     startTransition(async () => {
       const res = await createProjectAction({
-        code,
-        name,
-        description: description || null,
+        code: code.trim(),
+        name: name.trim(),
+        description: description.trim() || null,
         status,
-        techStack: techStack || null,
+        techStack: techStack.trim() || null,
         ownerId: ownerId === "NONE" ? null : ownerId,
       });
       if (!res.ok) {
+        setWizardStep(1);
         setWizardError(res.error);
         return;
       }
-      setCreatedProject(res.project);
-      setWizardStep(2);
+
+      const proj = res.project;
+      setCreatedProject(proj);
+
+      for (const repo of queuedRepos) {
+        await connectAndSyncGitHubRepoAction({
+          repoInput: repo,
+          projectId: proj.id,
+          importReadmeToDocs: false,
+        });
+      }
+
+      if (azOrg.trim() && selectedAzProject.trim()) {
+        await connectAndSyncAzureDevOpsAction({
+          projectId: proj.id,
+          organization: azOrg.trim(),
+          azureProject: selectedAzProject.trim(),
+          pat: azPat.trim() || null,
+        });
+      }
+
+      for (const ch of queuedChannels) {
+        await createDestinationAction({
+          name: ch.name,
+          channelType: ch.channelType,
+          projectId: proj.id,
+          isActive: true,
+          teamsWebhookUrl: ch.teamsWebhookUrl,
+          emailRecipients: ch.emailRecipients,
+          ccRecipients: ch.ccRecipients,
+        });
+      }
+
+      setWizardOpen(false);
       router.refresh();
+      router.push(`/projects/${proj.id}`);
     });
   }
 
@@ -261,13 +267,20 @@ export function ProjectsWorkspace({
 
   function handleAddRepoInWizard(repoValue?: string) {
     const target = (repoValue ?? repoInput).trim();
-    if (!createdProject || !target) return;
+    if (!target) return;
     setWizardError(null);
+
+    if (!createdProject) {
+      setQueuedRepos((prev) => (prev.includes(target) ? prev : [...prev, target]));
+      setRepoInput("");
+      return;
+    }
+
     startTransition(async () => {
       const res = await connectAndSyncGitHubRepoAction({
         repoInput: target,
         projectId: createdProject.id,
-        importReadmeToDocs: true,
+        importReadmeToDocs: false,
       });
       if (!res.ok) {
         setWizardError(res.error);
@@ -323,12 +336,35 @@ export function ProjectsWorkspace({
   }
 
   function handleAddChannelInWizard() {
-    if (!createdProject || !channelName.trim()) return;
+    if (!channelName.trim()) return;
     setWizardError(null);
     const emails = channelEmails
       .split(/[,;\n]/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const ccEmails = channelCcEmails
+      .split(/[,;\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (!createdProject) {
+      setQueuedChannels((prev) => [
+        ...prev,
+        {
+          name: channelName.trim(),
+          channelType,
+          teamsWebhookUrl:
+            channelType === "MICROSOFT_TEAMS" ? channelWebhookUrl.trim() || null : null,
+          emailRecipients: channelType === "EMAIL" ? emails : [],
+          ccRecipients: channelType === "EMAIL" ? ccEmails : [],
+        },
+      ]);
+      setChannelName("");
+      setChannelWebhookUrl("");
+      setChannelEmails("");
+      setChannelCcEmails("");
+      return;
+    }
 
     startTransition(async () => {
       const res = await createDestinationAction({
@@ -339,6 +375,7 @@ export function ProjectsWorkspace({
         teamsWebhookUrl:
           channelType === "MICROSOFT_TEAMS" ? channelWebhookUrl.trim() || null : null,
         emailRecipients: channelType === "EMAIL" ? emails : [],
+        ccRecipients: channelType === "EMAIL" ? ccEmails : [],
       });
       if (!res.success) {
         setWizardError(res.error ?? "Failed to create delivery channel");
@@ -348,19 +385,20 @@ export function ProjectsWorkspace({
         ...prev,
         {
           name: channelName.trim(),
-          type: channelType === "MICROSOFT_TEAMS" ? "Microsoft Teams" : "Email Group",
+          type: channelType === "MICROSOFT_TEAMS" ? "Microsoft Teams" : "Email List",
         },
       ]);
       setChannelName("");
       setChannelWebhookUrl("");
       setChannelEmails("");
+      setChannelCcEmails("");
       router.refresh();
     });
   }
 
   function handleGitHubOAuthConnect() {
     startTransition(async () => {
-      const res = await getGitHubOAuthUrlAction();
+      const res = await getGitHubOAuthUrlAction("/projects");
       if (!res.ok) {
         setBanner({ type: "error", message: res.error });
         return;
@@ -389,34 +427,8 @@ export function ProjectsWorkspace({
   const totalWorkItems = projects.reduce((sum, p) => sum + p._count.azureWorkItems, 0);
 
   return (
-    <div className="space-y-8">
-      <MetricStrip
-        items={[
-          { label: "Projects", value: projects.length },
-          { label: "GitHub Repos", value: totalRepos },
-          { label: "Azure Boards", value: totalBoards },
-          { label: "Synced Work Items", value: totalWorkItems },
-        ]}
-      />
-
-      {banner && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
-            banner.type === "error"
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          }`}
-        >
-          <span>{banner.message}</span>
-          <button
-            type="button"
-            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
-            onClick={() => setBanner(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+    <div className="space-y-6">
+      <FloatingToast toast={banner} onDismiss={() => setBanner(null)} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -424,11 +436,12 @@ export function ProjectsWorkspace({
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1">
               <GitBranch className="h-3 w-3" />
               GitHub:{" "}
-              {githubOAuth.connected
-                ? `@${githubOAuth.githubUsername}`
-                : githubOAuth.patConfigured
-                  ? `PAT (@${githubOAuth.patUsername})`
-                  : "Not connected"}
+              {githubOAuth.accounts?.length
+                ? `${githubOAuth.accounts.length} connected`
+                : "Not connected"}
+              {githubOAuth.organizations && githubOAuth.organizations.length > 0
+                ? ` · ${githubOAuth.organizations.length} org(s)`
+                : ""}
             </span>
           )}
         </div>
@@ -445,6 +458,15 @@ export function ProjectsWorkspace({
           </div>
         )}
       </div>
+
+      <MetricStrip
+        items={[
+          { label: "Projects", value: projects.length },
+          { label: "GitHub Repos", value: totalRepos },
+          { label: "Azure Boards", value: totalBoards },
+          { label: "Synced Work Items", value: totalWorkItems },
+        ]}
+      />
 
       {projects.length === 0 ? (
         <EmptySection
@@ -465,22 +487,17 @@ export function ProjectsWorkspace({
           {projects.map((proj) => (
             <div
               key={proj.id}
-              className="flex flex-col gap-3 px-4 py-4 transition-colors hover:bg-muted/25 sm:flex-row sm:items-center sm:justify-between"
+              onClick={() => router.push(`/projects/${proj.id}`)}
+              className="flex cursor-pointer flex-col gap-3 px-4 py-4 transition-colors hover:bg-muted/30 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    href={`/projects/${proj.id}`}
-                    className="font-mono text-xs font-semibold text-primary hover:underline"
-                  >
+                  <span className="font-mono text-xs font-semibold text-primary">
                     {proj.code}
-                  </Link>
-                  <Link
-                    href={`/projects/${proj.id}`}
-                    className="text-sm font-semibold text-foreground hover:underline"
-                  >
+                  </span>
+                  <span className="text-sm font-semibold text-foreground">
                     {proj.name}
-                  </Link>
+                  </span>
                   <Badge variant="outline" className="text-[11px] font-normal">
                     {PROJECT_STATUS_LABELS[proj.status]}
                   </Badge>
@@ -523,553 +540,579 @@ export function ProjectsWorkspace({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div
+                className="flex shrink-0 items-center"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <Button variant="outline" size="sm" asChild>
                   <Link href={`/projects/${proj.id}`}>
-                    Open Hub
+                    Open Project
                     <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
                   </Link>
                 </Button>
-                {canEdit && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 w-8 p-0"
-                      onClick={() => openEdit(proj)}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                      onClick={() => setDeleting(proj)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </>
-                )}
               </div>
             </div>
           ))}
         </HairlineList>
       )}
 
-      {/* 4-Step Create Project Onboarding Wizard */}
+      {/* Full-Height Freely Navigable Create Project Wizard */}
       <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Create Project Workspace</DialogTitle>
-            <DialogDescription>
-              Step {wizardStep} of 4 —{" "}
-              {wizardStep === 1
-                ? "Define project identity"
-                : wizardStep === 2
-                  ? "Connect GitHub repositories"
-                  : wizardStep === 3
-                    ? "Connect Azure DevOps board"
-                    : "Connect notification channels"}
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="w-[95vw] overflow-hidden p-0 sm:h-[600px] sm:max-w-5xl">
+          <div className="flex h-full flex-col sm:flex-row">
+            {/* Left Step Rail — freely navigable in any order */}
+            <aside className="flex shrink-0 flex-col justify-between border-b border-border bg-muted/25 p-5 sm:w-64 sm:border-b-0 sm:border-r sm:p-6">
+              <div className="space-y-6">
+                <DialogHeader className="space-y-1 text-left">
+                  <DialogTitle className="text-base font-semibold">New Project</DialogTitle>
+                  <DialogDescription className="text-xs">
+                    Configure any section in any order, then create your project.
+                  </DialogDescription>
+                </DialogHeader>
 
-          {/* Clean Step Progress Bar */}
-          <div className="grid grid-cols-4 gap-2 text-[11px]">
-            {[
-              { step: 1, label: "1. Project" },
-              { step: 2, label: "2. GitHub Repos" },
-              { step: 3, label: "3. Azure Board" },
-              { step: 4, label: "4. Channels" },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className={`border-b-2 pb-1.5 font-medium ${
-                  wizardStep === item.step
-                    ? "border-primary text-foreground"
-                    : wizardStep > item.step
-                      ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                      : "border-border text-muted-foreground"
-                }`}
-              >
-                {item.label}
-              </div>
-            ))}
-          </div>
-
-          {wizardError && (
-            <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {wizardError}
-            </p>
-          )}
-
-          {wizardStep === 1 && (
-            <form onSubmit={handleWizardStep1} className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label>Project Code</Label>
-                  <Input
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="TAPSY"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Project Name</Label>
-                  <Input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Tapsy Platform"
-                    required
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Description</Label>
-                <Textarea
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Short architectural summary of this product..."
-                />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label>Status</Label>
-                  <Select value={status} onValueChange={(v) => setStatus(v as ProjectStatus)}>
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(PROJECT_STATUS_LABELS).map(([k, label]) => (
-                        <SelectItem key={k} value={k}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Owner</Label>
-                  <Select value={ownerId} onValueChange={setOwnerId}>
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="NONE">Unassigned</SelectItem>
-                      {users.map((u) => (
-                        <SelectItem key={u.id} value={u.id}>
-                          {u.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Tech Stack</Label>
-                <Input
-                  value={techStack}
-                  onChange={(e) => setTechStack(e.target.value)}
-                  placeholder="Next.js, NestJS, PostgreSQL, Prisma"
-                />
-              </div>
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setWizardOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isPending}>
-                  {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Create & Connect GitHub
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-
-          {wizardStep === 2 && createdProject && (
-            <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">
-                Project <strong>{createdProject.name}</strong> created. Connect one or more GitHub
-                repositories (e.g., backend + frontend) below, or skip for now.
-              </p>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  placeholder="owner/repo or https://github.com/owner/repo"
-                />
-                <Button
-                  type="button"
-                  disabled={isPending || !repoInput.trim()}
-                  onClick={() => handleAddRepoInWizard()}
-                >
-                  {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Connect Repo
-                </Button>
+                <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-1">
+                  {[
+                    {
+                      step: 1 as const,
+                      label: "Project Details",
+                      icon: FolderKanban,
+                      ready: Boolean(code.trim() && name.trim()),
+                    },
+                    {
+                      step: 2 as const,
+                      label: "GitHub Repos",
+                      icon: GitBranch,
+                      ready: queuedRepos.length > 0 || connectedRepos.length > 0,
+                    },
+                    {
+                      step: 3 as const,
+                      label: "Azure Board",
+                      icon: Kanban,
+                      ready: Boolean(selectedAzProject.trim() || connectedAzureSummary),
+                    },
+                    {
+                      step: 4 as const,
+                      label: "Emails & Teams",
+                      icon: Bell,
+                      ready: queuedChannels.length > 0 || addedChannels.length > 0,
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const active = wizardStep === item.step;
+                    return (
+                      <button
+                        key={item.step}
+                        type="button"
+                        onClick={() => {
+                          setWizardError(null);
+                          setWizardStep(item.step);
+                        }}
+                        className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-all ${
+                          active
+                            ? "bg-background text-foreground shadow-2xs ring-1 ring-border"
+                            : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.ready && (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
               </div>
 
-              {(githubOAuth?.connected || githubOAuth?.patConfigured) && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      Or browse your accessible repositories
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={loadingRepos}
-                      onClick={loadMyGitHubRepos}
-                    >
-                      {loadingRepos && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                      Load GitHub Repos
-                    </Button>
+              {/* Live Setup Summary */}
+              <div className="hidden space-y-1.5 rounded-lg border border-border/70 bg-background/80 p-3 text-[11px] text-muted-foreground sm:block">
+                <p className="font-semibold text-foreground">
+                  {code.trim() ? code.trim().toUpperCase() : "Project Summary"}
+                </p>
+                <p className="truncate">{name.trim() || "Untitled project"}</p>
+                <p>
+                  {queuedRepos.length + connectedRepos.length} repo(s) ·{" "}
+                  {selectedAzProject.trim() ? selectedAzProject.trim() : "No Azure board"} ·{" "}
+                  {queuedChannels.length + addedChannels.length} channel(s)
+                </p>
+              </div>
+            </aside>
+
+            {/* Right Full-Height Content Area */}
+            <div
+              key={wizardStep}
+              className="flex flex-1 flex-col justify-between overflow-y-auto p-6 sm:p-8 animate-in fade-in duration-200"
+            >
+              <div className="flex flex-1 flex-col space-y-5">
+                {wizardError && (
+                  <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
+                    {wizardError}
+                  </p>
+                )}
+
+                {wizardStep === 1 && (
+                  <div className="flex flex-1 flex-col space-y-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">Project Details</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Core metadata, ownership, and technology stack for your software project.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="space-y-1.5">
+                        <Label>Project Code *</Label>
+                        <Input
+                          value={code}
+                          onChange={(e) => setCode(e.target.value)}
+                          placeholder="TAPSY"
+                        />
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label>Project Name *</Label>
+                        <Input
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Tapsy Platform"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="space-y-1.5">
+                        <Label>Status</Label>
+                        <Select value={status} onValueChange={(v) => setStatus(v as ProjectStatus)}>
+                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Object.entries(PROJECT_STATUS_LABELS).map(([k, label]) => (
+                              <SelectItem key={k} value={k}>
+                                {label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Owner</Label>
+                        <Select value={ownerId} onValueChange={setOwnerId}>
+                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="NONE">Unassigned</SelectItem>
+                            {users.map((u) => (
+                              <SelectItem key={u.id} value={u.id}>
+                                {u.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Tech Stack</Label>
+                        <Input
+                          value={techStack}
+                          onChange={(e) => setTechStack(e.target.value)}
+                          placeholder="Next.js, NestJS, Prisma"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-1 flex-col space-y-1.5">
+                      <Label>Description &amp; Scope</Label>
+                      <Textarea
+                        className="flex-1 min-h-[140px] resize-none"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Describe what this project does, its services, and key architecture notes..."
+                      />
+                    </div>
                   </div>
-                  {availableRepos.length > 0 && (
-                    <div className="max-h-36 overflow-y-auto rounded-md border border-border divide-y divide-border/60">
-                      {availableRepos.slice(0, 20).map((r) => (
-                        <div
-                          key={r.id}
-                          className="flex items-center justify-between px-3 py-1.5 text-xs"
-                        >
-                          <span className="font-mono truncate">{r.fullName}</span>
+                )}
+
+                {wizardStep === 2 && (
+                  <div className="flex flex-1 flex-col space-y-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">GitHub Repositories</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Add one or more GitHub repositories (e.g. backend and frontend) to connect on creation.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        value={repoInput}
+                        onChange={(e) => setRepoInput(e.target.value)}
+                        placeholder="owner/repo or https://github.com/owner/repo"
+                      />
+                      <Button
+                        type="button"
+                        disabled={isPending || !repoInput.trim()}
+                        onClick={() => handleAddRepoInWizard()}
+                      >
+                        {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                        Add Repo
+                      </Button>
+                    </div>
+
+                    {(githubOAuth?.connected || githubOAuth?.patConfigured) && (
+                      <div className="flex flex-1 flex-col space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            Browse Accessible GitHub Repositories
+                          </span>
                           <Button
                             type="button"
                             size="sm"
-                            variant="ghost"
-                            disabled={isPending}
-                            onClick={() => handleAddRepoInWizard(r.fullName)}
+                            variant="outline"
+                            disabled={loadingRepos}
+                            onClick={loadMyGitHubRepos}
                           >
-                            Connect
+                            {loadingRepos && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                            Load Repositories
                           </Button>
                         </div>
-                      ))}
+                        {availableRepos.length > 0 && (
+                          <div className="max-h-48 flex-1 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
+                            {availableRepos.slice(0, 30).map((r) => {
+                              const alreadyAdded =
+                                queuedRepos.includes(r.fullName) ||
+                                connectedRepos.some((c) => c.fullName === r.fullName);
+                              return (
+                                <div
+                                  key={r.id}
+                                  className="flex items-center justify-between px-3 py-2 text-xs"
+                                >
+                                  <span className="truncate font-mono">{r.fullName}</span>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={isPending || alreadyAdded}
+                                    onClick={() => handleAddRepoInWizard(r.fullName)}
+                                  >
+                                    {alreadyAdded ? "Added" : "Add"}
+                                  </Button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(queuedRepos.length > 0 || connectedRepos.length > 0) && (
+                      <div className="space-y-2 rounded-md border border-border p-3">
+                        <p className="text-xs font-medium">Selected Repositories</p>
+                        <div className="space-y-1.5">
+                          {queuedRepos.map((fullName) => (
+                            <div
+                              key={fullName}
+                              className="flex items-center justify-between text-xs"
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-mono">
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                                {fullName}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQueuedRepos((prev) => prev.filter((r) => r !== fullName))
+                                }
+                                className="cursor-pointer text-muted-foreground hover:text-destructive"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                          {connectedRepos.map((r) => (
+                            <div
+                              key={r.fullName}
+                              className="flex items-center justify-between text-xs text-muted-foreground"
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                                {r.fullName}
+                              </span>
+                              <span>
+                                {r.runsCount} runs · {r.prsCount} PRs
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {wizardStep === 3 && (
+                  <div className="flex flex-1 flex-col space-y-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">Azure DevOps Board</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Discover your organization&apos;s Azure projects and link one to sync work items.
+                      </p>
                     </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label>Organization</Label>
+                        <Input
+                          value={azOrg}
+                          onChange={(e) => setAzOrg(e.target.value)}
+                          placeholder="MechlinTechno"
+                          autoComplete="off"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>
+                          Personal Access Token{" "}
+                          {azureDefaults.hasEnvPat ? "(optional — env PAT set)" : ""}
+                        </Label>
+                        <Input
+                          type="password"
+                          value={azPat}
+                          onChange={(e) => setAzPat(e.target.value)}
+                          placeholder={azureDefaults.hasEnvPat ? "Using configured PAT" : "Paste Azure PAT"}
+                          autoComplete="new-password"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={discoveringAz || !azOrg.trim()}
+                        onClick={handleDiscoverAzProjects}
+                      >
+                        {discoveringAz && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                        Discover Organization Boards
+                      </Button>
+                    </div>
+
+                    {discoveredAzProjects.length > 0 ? (
+                      <div className="space-y-1.5">
+                        <Label>Select Azure Project</Label>
+                        <Select value={selectedAzProject} onValueChange={setSelectedAzProject}>
+                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                            <SelectValue placeholder="Choose Azure DevOps project" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {discoveredAzProjects.map((p) => (
+                              <SelectItem key={p.id} value={p.name}>
+                                {p.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <Label>Azure Project Name</Label>
+                        <Input
+                          value={selectedAzProject}
+                          onChange={(e) => setSelectedAzProject(e.target.value)}
+                          placeholder="Or type exact Azure Project name (e.g. Tapsy)"
+                        />
+                      </div>
+                    )}
+
+                    {createdProject && selectedAzProject.trim() && (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending || !azOrg.trim() || !selectedAzProject.trim()}
+                          onClick={handleConnectAzureInWizard}
+                        >
+                          {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                          Sync Selected Board Now
+                        </Button>
+                      </div>
+                    )}
+
+                    {(connectedAzureSummary || (!createdProject && selectedAzProject.trim())) && (
+                      <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        {connectedAzureSummary ||
+                          `Staged ${azOrg.trim()}/${selectedAzProject.trim()} — will sync when project is created.`}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {wizardStep === 4 && (
+                  <div className="flex flex-1 flex-col space-y-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Client Emails &amp; Teams Channels
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Link client email lists or Microsoft Teams webhooks for release notes, MOMs, and scheduled reports.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label>Channel Type</Label>
+                        <Select
+                          value={channelType}
+                          onValueChange={(v) => setChannelType(v as DeliveryChannelType)}
+                        >
+                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="EMAIL">Client / Team Email List</SelectItem>
+                            <SelectItem value="MICROSOFT_TEAMS">Microsoft Teams (Workflows)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Channel / List Name</Label>
+                        <Input
+                          value={channelName}
+                          onChange={(e) => setChannelName(e.target.value)}
+                          placeholder={
+                            channelType === "EMAIL"
+                              ? "Client Stakeholders"
+                              : "Engineering Releases"
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    {channelType === "MICROSOFT_TEAMS" ? (
+                      <div className="space-y-1.5">
+                        <Label>Teams Workflows Webhook URL</Label>
+                        <Input
+                          value={channelWebhookUrl}
+                          onChange={(e) => setChannelWebhookUrl(e.target.value)}
+                          placeholder="https://prod-xx.logic.azure.com:443/workflows/..."
+                        />
+                      </div>
+                    ) : (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label>Recipient Emails (To — comma separated)</Label>
+                          <Input
+                            value={channelEmails}
+                            onChange={(e) => setChannelEmails(e.target.value)}
+                            placeholder="client@acme.com, pm@company.com"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>CC Emails (optional)</Label>
+                          <Input
+                            value={channelCcEmails}
+                            onChange={(e) => setChannelCcEmails(e.target.value)}
+                            placeholder="lead@company.com"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending || !channelName.trim()}
+                        onClick={handleAddChannelInWizard}
+                      >
+                        {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                        Add Channel
+                      </Button>
+                    </div>
+
+                    {(queuedChannels.length > 0 || addedChannels.length > 0) && (
+                      <div className="space-y-1.5 rounded-md border border-border p-3 text-xs">
+                        {queuedChannels.map((c, idx) => (
+                          <div key={`${c.name}-${idx}`} className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                              <span className="font-medium">{c.name}</span>
+                              <span className="text-muted-foreground">({c.channelType})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQueuedChannels((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="cursor-pointer text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                        {addedChannels.map((c, idx) => (
+                          <div key={`added-${c.name}-${idx}`} className="flex items-center gap-2">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                            <span className="font-medium">{c.name}</span>
+                            <span className="text-muted-foreground">({c.type})</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky Bottom Footer across all steps */}
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+                <div>
+                  {wizardStep === 1 ? (
+                    <Button type="button" variant="outline" onClick={() => setWizardOpen(false)}>
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setWizardStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))}
+                    >
+                      Previous
+                    </Button>
                   )}
                 </div>
-              )}
 
-              {connectedRepos.length > 0 && (
-                <div className="space-y-1.5 rounded-md border border-border p-3">
-                  <p className="text-xs font-medium">Connected to {createdProject.code}</p>
-                  {connectedRepos.map((r) => (
-                    <div
-                      key={r.fullName}
-                      className="flex items-center justify-between text-xs text-muted-foreground"
+                <div className="flex items-center gap-2">
+                  {wizardStep < 4 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setWizardStep((s) => (s < 4 ? ((s + 1) as 1 | 2 | 3 | 4) : s))}
                     >
-                      <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                        {r.fullName}
-                      </span>
-                      <span>
-                        {r.runsCount} runs · {r.prsCount} PRs
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setWizardStep(3)}>
-                  {connectedRepos.length > 0 ? "Next: Azure Board" : "Skip for now"}
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              </DialogFooter>
-            </div>
-          )}
-
-          {wizardStep === 3 && createdProject && (
-            <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">
-                Link an Azure DevOps board to <strong>{createdProject.name}</strong> and sync its
-                work items.
-              </p>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label>Organization</Label>
-                  <Input
-                    value={azOrg}
-                    onChange={(e) => setAzOrg(e.target.value)}
-                    placeholder="MechlinTechno"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>
-                    Personal Access Token{" "}
-                    {azureDefaults.hasEnvPat ? "(optional — env PAT set)" : ""}
-                  </Label>
-                  <Input
-                    type="password"
-                    value={azPat}
-                    onChange={(e) => setAzPat(e.target.value)}
-                    placeholder={azureDefaults.hasEnvPat ? "Using configured PAT" : "Paste Azure PAT"}
-                    autoComplete="new-password"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={discoveringAz || !azOrg.trim()}
-                  onClick={handleDiscoverAzProjects}
-                >
-                  {discoveringAz && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Discover Boards
-                </Button>
-              </div>
-
-              {discoveredAzProjects.length > 0 ? (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Select value={selectedAzProject} onValueChange={setSelectedAzProject}>
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue placeholder="Choose Azure DevOps project" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {discoveredAzProjects.map((p) => (
-                        <SelectItem key={p.id} value={p.name}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    disabled={isPending || !selectedAzProject}
-                    onClick={handleConnectAzureInWizard}
-                  >
+                      Next
+                      <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                  <Button type="button" disabled={isPending} onClick={handleCreateAndFinish}>
                     {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                    Connect & Sync
+                    {createdProject ? "Open Project" : "Create Project"}
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
                   </Button>
                 </div>
-              ) : (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={selectedAzProject}
-                    onChange={(e) => setSelectedAzProject(e.target.value)}
-                    placeholder="Or type exact Azure Project name (e.g. Tapsy)"
-                  />
-                  <Button
-                    type="button"
-                    disabled={isPending || !azOrg.trim() || !selectedAzProject.trim()}
-                    onClick={handleConnectAzureInWizard}
-                  >
-                    {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                    Connect & Sync
-                  </Button>
-                </div>
-              )}
-
-              {connectedAzureSummary && (
-                <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  {connectedAzureSummary}
-                </div>
-              )}
-
-              <DialogFooter className="justify-between sm:justify-between">
-                <Button type="button" variant="ghost" onClick={() => setWizardStep(2)}>
-                  Back
-                </Button>
-                <Button type="button" variant="outline" onClick={() => setWizardStep(4)}>
-                  {connectedAzureSummary ? "Next: Delivery Channels" : "Skip for now"}
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              </DialogFooter>
-            </div>
-          )}
-
-          {wizardStep === 4 && createdProject && (
-            <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">
-                Attach Microsoft Teams workflow webhooks or Email groups to{" "}
-                <strong>{createdProject.name}</strong> for release notes & MOM delivery.
-              </p>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label>Channel Type</Label>
-                  <Select
-                    value={channelType}
-                    onValueChange={(v) => setChannelType(v as DeliveryChannelType)}
-                  >
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="MICROSOFT_TEAMS">Microsoft Teams (Workflows)</SelectItem>
-                      <SelectItem value="EMAIL">Email Group</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Channel Name</Label>
-                  <Input
-                    value={channelName}
-                    onChange={(e) => setChannelName(e.target.value)}
-                    placeholder={
-                      channelType === "MICROSOFT_TEAMS"
-                        ? `${createdProject.code} Releases`
-                        : `${createdProject.code} Stakeholders`
-                    }
-                  />
-                </div>
               </div>
-
-              {channelType === "MICROSOFT_TEAMS" ? (
-                <div className="space-y-1.5">
-                  <Label>Teams Workflows Webhook URL</Label>
-                  <Input
-                    value={channelWebhookUrl}
-                    onChange={(e) => setChannelWebhookUrl(e.target.value)}
-                    placeholder="https://prod-xx.logic.azure.com:443/workflows/..."
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <Label>Recipient Emails (comma separated)</Label>
-                  <Input
-                    value={channelEmails}
-                    onChange={(e) => setChannelEmails(e.target.value)}
-                    placeholder="lead@company.com, qa@company.com"
-                  />
-                </div>
-              )}
-
-              <div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending || !channelName.trim()}
-                  onClick={handleAddChannelInWizard}
-                >
-                  {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Add Channel
-                </Button>
-              </div>
-
-              {addedChannels.length > 0 && (
-                <div className="space-y-1 rounded-md border border-border p-3 text-xs">
-                  {addedChannels.map((c, idx) => (
-                    <div key={`${c.name}-${idx}`} className="flex items-center gap-2">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                      <span className="font-medium">{c.name}</span>
-                      <span className="text-muted-foreground">({c.type})</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <DialogFooter className="justify-between sm:justify-between">
-                <Button type="button" variant="ghost" onClick={() => setWizardStep(3)}>
-                  Back
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => {
-                    setWizardOpen(false);
-                    router.push(`/projects/${createdProject.id}`);
-                  }}
-                >
-                  Open Project Hub
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              </DialogFooter>
             </div>
-          )}
+          </div>
         </DialogContent>
       </Dialog>
 
-      {/* Edit Existing Project */}
-      <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSaveEdit} className="space-y-4">
-            {editError && <p className="text-xs text-destructive">{editError}</p>}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label>Code</Label>
-                <Input value={code} onChange={(e) => setCode(e.target.value)} required />
-              </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Project Name</Label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} required />
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Description</Label>
-              <Textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Status</Label>
-                <Select value={status} onValueChange={(v) => setStatus(v as ProjectStatus)}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(PROJECT_STATUS_LABELS).map(([k, label]) => (
-                      <SelectItem key={k} value={k}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Owner</Label>
-                <Select value={ownerId} onValueChange={setOwnerId}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Unassigned</SelectItem>
-                    {users.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Tech Stack</Label>
-              <Input value={techStack} onChange={(e) => setTechStack(e.target.value)} />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending}>
-                {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Save Project
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* GitHub Auth / Org PAT Dialog */}
+      {/* GitHub Auth / Multi-Account & Org PAT Dialog */}
       <Dialog open={authDialogOpen} onOpenChange={setAuthDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>GitHub Authentication</DialogTitle>
+            <DialogTitle>GitHub Accounts &amp; Organizations</DialogTitle>
             <DialogDescription>
-              Connect GitHub via OAuth or save a Personal Access Token for restricted organizations.
+              Connect multiple GitHub OAuth accounts or save Personal Access Tokens for different organizations.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1077,61 +1120,65 @@ export function ProjectsWorkspace({
               <div>
                 <p className="font-medium">GitHub OAuth</p>
                 <p className="text-muted-foreground">
-                  {githubOAuth?.connected
-                    ? `Connected as @${githubOAuth.githubUsername}`
+                  {githubOAuth?.accounts?.length
+                    ? `${githubOAuth.accounts.length} account(s) connected`
                     : "Not connected"}
                 </p>
               </div>
-              {githubOAuth?.connected ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    startTransition(async () => {
-                      await disconnectGitHubOAuthAction();
-                      router.refresh();
-                    })
-                  }
-                >
-                  Disconnect
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  disabled={!githubOAuth?.oauthConfigured || isPending}
-                  onClick={handleGitHubOAuthConnect}
-                >
-                  Connect OAuth
-                  <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              )}
+              <Button
+                size="sm"
+                disabled={!githubOAuth?.oauthConfigured || isPending}
+                onClick={handleGitHubOAuthConnect}
+              >
+                Add OAuth Account
+                <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+              </Button>
             </div>
 
-            <div className="space-y-2 rounded-md border border-border p-3">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">Org PAT Fallback</Label>
-                {githubOAuth?.patConfigured && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 text-[11px] text-destructive"
-                    onClick={() =>
-                      startTransition(async () => {
-                        await clearGitHubPatAction();
-                        router.refresh();
-                      })
-                    }
-                  >
-                    Clear PAT
-                  </Button>
-                )}
+            {githubOAuth?.accounts && githubOAuth.accounts.length > 0 && (
+              <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border text-xs">
+                {githubOAuth.accounts.map((acc) => (
+                  <div key={acc.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-semibold">@{acc.username}</span>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {acc.kind}
+                        </Badge>
+                      </div>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {acc.organizations.length > 0
+                          ? `Orgs: ${acc.organizations.join(", ")}`
+                          : "Personal repos"}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 w-7 p-0 text-destructive"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          await removeGitHubAccountAction(acc.id);
+                          router.refresh();
+                        })
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
               </div>
+            )}
+
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <Label className="text-xs">Add Org / Account PAT</Label>
               <div className="flex gap-2">
                 <Input
                   type="password"
                   value={patInput}
                   onChange={(e) => setPatInput(e.target.value)}
-                  placeholder="ghp_... (repo + workflow scope)"
+                  placeholder="ghp_... (repo + workflow + read:org)"
                   autoComplete="new-password"
                 />
                 <Button size="sm" disabled={!patInput.trim() || isPending} onClick={handleSavePat}>
@@ -1142,18 +1189,6 @@ export function ProjectsWorkspace({
           </div>
         </DialogContent>
       </Dialog>
-
-      <ConfirmDialog
-        open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(null);
-        }}
-        title={`Delete ${deleting?.name ?? ""}?`}
-        description="This permanently deletes the project along with its connected GitHub repository links and synced Azure DevOps work items."
-        confirmLabel="Delete Project"
-        onConfirm={handleDelete}
-        isPending={isPending}
-      />
     </div>
   );
 }

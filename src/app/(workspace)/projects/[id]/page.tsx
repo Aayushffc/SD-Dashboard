@@ -14,8 +14,9 @@ import {
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace } from "@/lib/rbac";
 
-async function ProjectDetailContent({ id }: { id: string }) {
+async function ProjectDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuthSession();
+  const { id } = await params;
   const canEdit = canEditWorkspace(session.role);
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
@@ -70,6 +71,7 @@ async function ProjectDetailContent({ id }: { id: string }) {
       ) : (
         <ProjectDetailWorkspace
           project={detail.project}
+          users={detail.users}
           hasGitHubAuth={hasGitHubAuth}
           azureDefaults={azureDefaults}
           canEdit={canEdit}
@@ -79,15 +81,14 @@ async function ProjectDetailContent({ id }: { id: string }) {
   );
 }
 
-export default async function ProjectDetailPage({
+export default function ProjectDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <ProjectDetailContent id={id} />
+      <ProjectDetailContent params={params} />
     </Suspense>
   );
 }

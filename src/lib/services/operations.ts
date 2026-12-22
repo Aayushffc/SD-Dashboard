@@ -158,6 +158,7 @@ export interface ProjectDetailResponse {
       channelType: DeliveryChannelType;
       isActive: boolean;
       emailRecipients: string[];
+      ccRecipients: string[];
       teamsWebhookUrl: string | null;
       teamsTeamName: string | null;
       teamsChannelName: string | null;
@@ -203,6 +204,15 @@ export interface ProjectDetailResponse {
   users: { id: string; name: string }[];
 }
 
+export interface GitHubConnectedAccount {
+  id: string;
+  kind: 'oauth' | 'pat';
+  username: string;
+  scopes: string | null;
+  organizations: string[];
+  updatedAt: string;
+}
+
 export interface GitHubOAuthStatus {
   oauthConfigured: boolean;
   connected: boolean;
@@ -210,6 +220,8 @@ export interface GitHubOAuthStatus {
   patConfigured?: boolean;
   patUsername?: string | null;
   callbackUrl: string;
+  accounts?: GitHubConnectedAccount[];
+  organizations?: string[];
 }
 
 export interface GitHubWorkflowInputDef {

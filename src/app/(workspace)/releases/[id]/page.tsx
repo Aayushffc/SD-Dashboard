@@ -6,8 +6,9 @@ import { getReleaseDetailWorkspaceData } from "@/lib/services/releases";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace } from "@/lib/rbac";
 
-async function ReleaseDetailContent({ id }: { id: string }) {
+async function ReleaseDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuthSession();
+  const { id } = await params;
   const canEdit = canEditWorkspace(session.role);
   const canApprove = session.role === "ADMIN" || session.role === "PROJECT_MANAGER";
 
@@ -36,15 +37,14 @@ async function ReleaseDetailContent({ id }: { id: string }) {
   );
 }
 
-export default async function ReleaseDetailPage({
+export default function ReleaseDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <ReleaseDetailContent id={id} />
+      <ReleaseDetailContent params={params} />
     </Suspense>
   );
 }

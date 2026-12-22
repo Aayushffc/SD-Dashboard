@@ -7,10 +7,12 @@ import {
   Bell,
   BookOpen,
   ExternalLink,
+  Eye,
   GitBranch,
   GitPullRequest,
   Kanban,
   Loader2,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -47,8 +49,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
   type AccessibleGitHubRepo,
@@ -56,19 +60,23 @@ import {
   connectAndSyncGitHubRepoAction,
   deleteAzureConnectionAction,
   deleteGitHubRepoAction,
+  deleteProjectAction,
   discoverAzureProjectsAction,
   dispatchGitHubWorkflowAction,
   fetchAvailableGitHubReposAction,
   fetchGitHubRepoDetailsAction,
+  fetchGitHubRepoFileAction,
   importGitHubRepoDocsAction,
   rerunGitHubWorkflowRunAction,
   syncGitHubRepoAction,
+  updateProjectAction,
 } from "@/lib/actions/operations";
 import {
   createDestinationAction,
   deleteDestinationAction,
 } from "@/lib/actions/scheduler";
 import { formatRelativeTime } from "@/lib/constants";
+import type { ProjectStatus } from "@/lib/domain-types";
 import type {
   DiscoveredAzureProject,
   GitHubRepoDetails,
@@ -79,6 +87,7 @@ import type { DeliveryChannelType } from "@/lib/services/scheduler";
 
 interface ProjectDetailWorkspaceProps {
   project: ProjectDetailResponse["project"];
+  users: { id: string; name: string }[];
   hasGitHubAuth: boolean;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   canEdit: boolean;
@@ -86,6 +95,7 @@ interface ProjectDetailWorkspaceProps {
 
 export function ProjectDetailWorkspace({
   project,
+  users,
   hasGitHubAuth,
   azureDefaults,
   canEdit,
@@ -93,9 +103,17 @@ export function ProjectDetailWorkspace({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState("overview");
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
+  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+
+  // Edit & Delete Project state
+  const [editOpen, setEditOpen] = useState(false);
+  const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
+  const [projCode, setProjCode] = useState(project.code);
+  const [projName, setProjName] = useState(project.name);
+  const [projDescription, setProjDescription] = useState(project.description ?? "");
+  const [projStatus, setProjStatus] = useState<ProjectStatus>(project.status);
+  const [projTechStack, setProjTechStack] = useState(project.techStack ?? "");
+  const [projOwnerId, setProjOwnerId] = useState(project.ownerId ?? "NONE");
 
   // Connect GitHub Repo dialog
   const [connectRepoOpen, setConnectRepoOpen] = useState(false);
@@ -107,6 +125,9 @@ export function ProjectDetailWorkspace({
   // Repo Actions & Dispatch dialog
   const [inspectRepoDetails, setInspectRepoDetails] = useState<GitHubRepoDetails | null>(null);
   const [inspectOpen, setInspectOpen] = useState(false);
+  const [selectedDocPaths, setSelectedDocPaths] = useState<string[]>([]);
+  const [previewDoc, setPreviewDoc] = useState<{ path: string; content: string } | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
   const [dispatchWf, setDispatchWf] = useState<GitHubWorkflowDef | null>(null);
   const [dispatchBranch, setDispatchBranch] = useState("");
   const [dispatchInputs, setDispatchInputs] = useState<Record<string, string>>({});
@@ -131,10 +152,11 @@ export function ProjectDetailWorkspace({
 
   // Delivery Channel modal
   const [channelOpen, setChannelOpen] = useState(false);
-  const [channelType, setChannelType] = useState<DeliveryChannelType>("MICROSOFT_TEAMS");
+  const [channelType, setChannelType] = useState<DeliveryChannelType>("EMAIL");
   const [channelName, setChannelName] = useState("");
   const [channelWebhookUrl, setChannelWebhookUrl] = useState("");
   const [channelEmails, setChannelEmails] = useState("");
+  const [channelCcEmails, setChannelCcEmails] = useState("");
 
   const allRuns = useMemo(
     () =>
@@ -202,6 +224,39 @@ export function ProjectDetailWorkspace({
     setAvailableRepos(res.repos);
   }
 
+  function handleSaveProjectEdit(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await updateProjectAction(project.id, {
+        code: projCode,
+        name: projName,
+        description: projDescription || null,
+        status: projStatus,
+        techStack: projTechStack || null,
+        ownerId: projOwnerId === "NONE" ? null : projOwnerId,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setEditOpen(false);
+      setFeedback({ type: "success", message: "Project updated." });
+      router.refresh();
+    });
+  }
+
+  function handleDeleteProject() {
+    startTransition(async () => {
+      const res = await deleteProjectAction(project.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        setDeleteProjectOpen(false);
+        return;
+      }
+      router.push("/projects");
+    });
+  }
+
   function handleConnectRepo(targetRepo?: string) {
     const value = (targetRepo ?? repoInput).trim();
     if (!value) return;
@@ -210,7 +265,7 @@ export function ProjectDetailWorkspace({
       const res = await connectAndSyncGitHubRepoAction({
         repoInput: value,
         projectId: project.id,
-        importReadmeToDocs: true,
+        importReadmeToDocs: false,
       });
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
@@ -251,23 +306,41 @@ export function ProjectDetailWorkspace({
         return;
       }
       setInspectRepoDetails(res.details);
+      setSelectedDocPaths([]);
+      setPreviewDoc(null);
       setDispatchBranch(res.details.repository.defaultBranch);
       setDispatchWf(null);
       setInspectOpen(true);
     });
   }
 
+  async function handlePreviewRepoDoc(repoId: string, filePath: string) {
+    setLoadingPreview(true);
+    const res = await fetchGitHubRepoFileAction(repoId, filePath);
+    setLoadingPreview(false);
+    if (!res.ok) {
+      setFeedback({ type: "error", message: res.error });
+      return;
+    }
+    setPreviewDoc(res.file);
+  }
+
   function handleImportRepoDocs(repoId: string) {
+    if (selectedDocPaths.length === 0) {
+      setFeedback({ type: "error", message: "Select at least one markdown file to import." });
+      return;
+    }
     startTransition(async () => {
-      const res = await importGitHubRepoDocsAction(repoId);
+      const res = await importGitHubRepoDocsAction(repoId, selectedDocPaths);
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
         return;
       }
       setFeedback({
         type: "success",
-        message: `Imported ${res.importedCount} markdown document(s) into this project.`,
+        message: `Imported ${res.importedCount} selected document(s) into ${project.code}.`,
       });
+      setSelectedDocPaths([]);
       router.refresh();
     });
   }
@@ -387,6 +460,10 @@ export function ProjectDetailWorkspace({
       .split(/[,;\n]/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const ccEmails = channelCcEmails
+      .split(/[,;\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
 
     startTransition(async () => {
       const res = await createDestinationAction({
@@ -397,6 +474,7 @@ export function ProjectDetailWorkspace({
         teamsWebhookUrl:
           channelType === "MICROSOFT_TEAMS" ? channelWebhookUrl.trim() || null : null,
         emailRecipients: channelType === "EMAIL" ? emails : [],
+        ccRecipients: channelType === "EMAIL" ? ccEmails : [],
       });
       if (!res.success) {
         setFeedback({ type: "error", message: res.error ?? "Failed to create channel." });
@@ -406,6 +484,7 @@ export function ProjectDetailWorkspace({
       setChannelName("");
       setChannelWebhookUrl("");
       setChannelEmails("");
+      setChannelCcEmails("");
       setFeedback({ type: "success", message: "Channel added to project." });
       router.refresh();
     });
@@ -425,6 +504,8 @@ export function ProjectDetailWorkspace({
 
   return (
     <div className="space-y-8">
+      <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
+
       <MetricStrip
         items={[
           { label: "GitHub Repos", value: project.repositories.length },
@@ -434,41 +515,41 @@ export function ProjectDetailWorkspace({
         ]}
       />
 
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
-            feedback.type === "error"
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
-            onClick={() => setFeedback(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="repositories">Repositories &amp; Actions</TabsTrigger>
           <TabsTrigger value="board">Azure Board</TabsTrigger>
           <TabsTrigger value="releases">Release Notes</TabsTrigger>
-          <TabsTrigger value="channels">Channels</TabsTrigger>
+          <TabsTrigger value="channels">Channels &amp; Emails</TabsTrigger>
         </TabsList>
 
         {/* TAB 1: Overview */}
         <TabsContent value="overview" className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
             <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Project Profile</h3>
-                <Badge variant="outline">{project.status}</Badge>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">Project Profile</h3>
+                  <Badge variant="outline">{project.status}</Badge>
+                </div>
+                {canEdit && (
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+                      <Pencil className="mr-1.5 h-3 w-3" />
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => setDeleteProjectOpen(true)}
+                    >
+                      <Trash2 className="mr-1.5 h-3 w-3" />
+                      Delete
+                    </Button>
+                  </div>
+                )}
               </div>
               <div className="divide-y divide-border/70 rounded-lg border border-border bg-card text-xs">
                 <div className="flex justify-between px-4 py-2.5">
@@ -1080,18 +1161,81 @@ export function ProjectDetailWorkspace({
           </DialogHeader>
           {inspectRepoDetails && (
             <div className="space-y-5 text-xs">
-              <div className="flex items-center justify-between rounded-md border border-border p-3">
-                <span>
-                  {inspectRepoDetails.docFiles.length} doc file(s) discovered in repository
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
-                >
-                  Import Docs to Project
-                </Button>
+              <div className="space-y-2.5 rounded-md border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    Markdown Docs ({inspectRepoDetails.docFiles.length} discovered)
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending || selectedDocPaths.length === 0}
+                    onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
+                  >
+                    Import Selected ({selectedDocPaths.length})
+                  </Button>
+                </div>
+                {inspectRepoDetails.docFiles.length === 0 ? (
+                  <p className="text-muted-foreground">No markdown files discovered in this repository.</p>
+                ) : (
+                  <div className="max-h-40 divide-y divide-border overflow-y-auto rounded border border-border">
+                    {inspectRepoDetails.docFiles.map((doc) => {
+                      const checked = selectedDocPaths.includes(doc.path);
+                      return (
+                        <div
+                          key={doc.path}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedDocPaths((prev) =>
+                                  checked
+                                    ? prev.filter((p) => p !== doc.path)
+                                    : [...prev, doc.path],
+                                )
+                              }
+                            />
+                            <span className="truncate font-mono">{doc.path}</span>
+                          </label>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            disabled={loadingPreview}
+                            onClick={() =>
+                              handlePreviewRepoDoc(inspectRepoDetails.repository.id, doc.path)
+                            }
+                          >
+                            <Eye className="mr-1 h-3 w-3" />
+                            Preview
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {previewDoc && (
+                  <div className="space-y-1.5 rounded border border-border bg-muted/20 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-medium">{previewDoc.path} (Read-only Preview)</span>
+                      <button
+                        type="button"
+                        className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                        onClick={() => setPreviewDoc(null)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap text-[11px] text-muted-foreground">
+                      {previewDoc.content}
+                    </pre>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -1267,61 +1411,96 @@ export function ProjectDetailWorkspace({
 
       {/* Add Project Channel Dialog */}
       <Dialog open={channelOpen} onOpenChange={setChannelOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Add Delivery Channel</DialogTitle>
             <DialogDescription>
-              Connect a Microsoft Teams Workflows webhook or Email group for {project.name}.
+              Connect a client/team email list or Microsoft Teams channel for {project.name}.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateChannel} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Channel Type</Label>
-                <Select
-                  value={channelType}
-                  onValueChange={(v) => setChannelType(v as DeliveryChannelType)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="MICROSOFT_TEAMS">Microsoft Teams (Workflows)</SelectItem>
-                    <SelectItem value="EMAIL">Email Group</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Channel Name</Label>
-                <Input
-                  value={channelName}
-                  onChange={(e) => setChannelName(e.target.value)}
-                  placeholder={`${project.code} Releases`}
-                  required
-                />
-              </div>
+          <form onSubmit={handleCreateChannel} className="space-y-5">
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                {
+                  type: "EMAIL" as DeliveryChannelType,
+                  title: "Client / Team Email",
+                  desc: "Send reports & release notes via SMTP email",
+                },
+                {
+                  type: "MICROSOFT_TEAMS" as DeliveryChannelType,
+                  title: "Microsoft Teams",
+                  desc: "Post Adaptive Cards via Teams Workflows",
+                },
+              ].map((opt) => {
+                const selected = channelType === opt.type;
+                return (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    onClick={() => setChannelType(opt.type)}
+                    className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all ${
+                      selected
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "border-border hover:bg-muted/30"
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-foreground">{opt.title}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">{opt.desc}</p>
+                  </button>
+                );
+              })}
             </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Channel / List Name</Label>
+              <Input
+                value={channelName}
+                onChange={(e) => setChannelName(e.target.value)}
+                placeholder={
+                  channelType === "EMAIL"
+                    ? `${project.code} Client Stakeholders`
+                    : `${project.code} Releases`
+                }
+                required
+              />
+            </div>
+
             {channelType === "MICROSOFT_TEAMS" ? (
               <div className="space-y-1.5">
-                <Label>Teams Workflows Webhook URL</Label>
+                <Label className="text-xs">Teams Workflows Webhook URL</Label>
                 <Input
                   value={channelWebhookUrl}
                   onChange={(e) => setChannelWebhookUrl(e.target.value)}
                   placeholder="https://prod-xx.logic.azure.com:443/workflows/..."
                   required
                 />
+                <p className="text-[11px] text-muted-foreground">
+                  From Teams channel &rarr; Workflows &rarr; Post to a channel when a webhook request is received.
+                </p>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                <Label>Recipient Emails (comma separated)</Label>
-                <Input
-                  value={channelEmails}
-                  onChange={(e) => setChannelEmails(e.target.value)}
-                  placeholder="team@company.com, lead@company.com"
-                  required
-                />
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Recipient Emails (To — comma or newline separated)</Label>
+                  <Textarea
+                    rows={3}
+                    value={channelEmails}
+                    onChange={(e) => setChannelEmails(e.target.value)}
+                    placeholder="client@acme.com, pm@company.com"
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">CC Emails (optional)</Label>
+                  <Input
+                    value={channelCcEmails}
+                    onChange={(e) => setChannelCcEmails(e.target.value)}
+                    placeholder="lead@company.com"
+                  />
+                </div>
               </div>
             )}
+
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setChannelOpen(false)}>
                 Cancel
@@ -1354,6 +1533,99 @@ export function ProjectDetailWorkspace({
         description="Removes the Azure DevOps connection and deletes all synced Azure work items for this project."
         confirmLabel="Unlink Board"
         onConfirm={handleDisconnectAzure}
+        isPending={isPending}
+      />
+
+      {/* Edit Project Dialog (moved inside Project Hub) */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Edit Project</DialogTitle>
+            <DialogDescription>
+              Update project metadata, owner, status, and stack details.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveProjectEdit} className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Code</Label>
+                <Input value={projCode} onChange={(e) => setProjCode(e.target.value)} required />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs">Project Name</Label>
+                <Input value={projName} onChange={(e) => setProjName(e.target.value)} required />
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Status</Label>
+                <Select
+                  value={projStatus}
+                  onValueChange={(v) => setProjStatus(v as ProjectStatus)}
+                >
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ACTIVE">Active</SelectItem>
+                    <SelectItem value="PLANNING">Planning</SelectItem>
+                    <SelectItem value="MAINTENANCE">Maintenance</SelectItem>
+                    <SelectItem value="ARCHIVED">Archived</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Owner</Label>
+                <Select value={projOwnerId} onValueChange={setProjOwnerId}>
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NONE">Unassigned</SelectItem>
+                    {users.map((u) => (
+                      <SelectItem key={u.id} value={u.id}>
+                        {u.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Tech Stack</Label>
+                <Input
+                  value={projTechStack}
+                  onChange={(e) => setProjTechStack(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Description</Label>
+              <Textarea
+                rows={4}
+                value={projDescription}
+                onChange={(e) => setProjDescription(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={deleteProjectOpen}
+        onOpenChange={setDeleteProjectOpen}
+        title={`Delete ${project.name}?`}
+        description="This permanently deletes the project along with its connected GitHub repository links, synced Azure DevOps work items, and project release records."
+        confirmLabel="Delete Project"
+        onConfirm={handleDeleteProject}
         isPending={isPending}
       />
     </div>

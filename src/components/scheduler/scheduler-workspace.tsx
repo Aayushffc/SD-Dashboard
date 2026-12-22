@@ -1995,32 +1995,52 @@ export function SchedulerWorkspace({
 
       {/* CREATE DESTINATION MODAL */}
       <Dialog open={destModalOpen} onOpenChange={setDestModalOpen}>
-        <DialogContent className="w-full sm:max-w-lg">
+        <DialogContent className="w-full sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Add Destination</DialogTitle>
             <DialogDescription>
-              Connect a Microsoft Teams channel webhook, Email group, or Dashboard stream.
+              Connect a Microsoft Teams channel webhook, Client/Team Email list, or Dashboard stream.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Channel</Label>
-                <Select
-                  value={destChannel}
-                  onValueChange={(v) => setDestChannel(v as DeliveryChannelType)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="MICROSOFT_TEAMS">Microsoft Teams</SelectItem>
-                    <SelectItem value="EMAIL">Email Group</SelectItem>
-                    <SelectItem value="DASHBOARD">Internal Dashboard</SelectItem>
-                  </SelectContent>
-                </Select>
+          <div className="space-y-5">
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { type: "MICROSOFT_TEAMS" as DeliveryChannelType, label: "Microsoft Teams" },
+                { type: "EMAIL" as DeliveryChannelType, label: "Client / Team Email" },
+                { type: "DASHBOARD" as DeliveryChannelType, label: "Dashboard Log" },
+              ].map((opt) => {
+                const selected = destChannel === opt.type;
+                return (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    onClick={() => setDestChannel(opt.type)}
+                    className={`cursor-pointer rounded-xl border px-3 py-2.5 text-center text-xs font-medium transition-all ${
+                      selected
+                        ? "border-primary bg-primary/5 text-foreground ring-1 ring-primary"
+                        : "border-border text-muted-foreground hover:bg-muted/30 hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Destination Name</Label>
+                <Input
+                  value={destName}
+                  onChange={(e) => setDestName(e.target.value)}
+                  placeholder={
+                    destChannel === "MICROSOFT_TEAMS"
+                      ? "e.g., Tapsy – Releases Channel"
+                      : "e.g., Client Stakeholders"
+                  }
+                />
               </div>
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Project</Label>
                 <Select value={destProjectId} onValueChange={setDestProjectId}>
                   <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -2037,22 +2057,10 @@ export function SchedulerWorkspace({
                 </Select>
               </div>
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Destination Name</Label>
-              <Input
-                value={destName}
-                onChange={(e) => setDestName(e.target.value)}
-                placeholder={
-                  destChannel === "MICROSOFT_TEAMS"
-                    ? "e.g., Tapsy – Releases Channel"
-                    : "e.g., Engineering Management"
-                }
-              />
-            </div>
 
             {destChannel === "MICROSOFT_TEAMS" && (
-              <>
-                <div className="space-y-1">
+              <div className="space-y-4">
+                <div className="space-y-1.5">
                   <Label className="text-xs text-muted-foreground">
                     Teams Workflows Webhook URL
                   </Label>
@@ -2065,40 +2073,49 @@ export function SchedulerWorkspace({
                     From Teams channel &rarr; Workflows &rarr; Post to a channel when a webhook request is received.
                   </p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Input
-                    value={destTeamName}
-                    onChange={(e) => setDestTeamName(e.target.value)}
-                    placeholder="Team name (optional)"
-                  />
-                  <Input
-                    value={destChannelName}
-                    onChange={(e) => setDestChannelName(e.target.value)}
-                    placeholder="Channel name (optional)"
-                  />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Team Name (optional)</Label>
+                    <Input
+                      value={destTeamName}
+                      onChange={(e) => setDestTeamName(e.target.value)}
+                      placeholder="Engineering"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Channel Name (optional)</Label>
+                    <Input
+                      value={destChannelName}
+                      onChange={(e) => setDestChannelName(e.target.value)}
+                      placeholder="Releases"
+                    />
+                  </div>
                 </div>
-              </>
+              </div>
             )}
 
             {destChannel === "EMAIL" && (
-              <>
-                <div className="space-y-1">
+              <div className="space-y-4">
+                <div className="space-y-1.5">
                   <Label className="text-xs text-muted-foreground">
-                    Recipients (comma or newline separated)
+                    Recipients (To — comma or newline separated)
                   </Label>
                   <Textarea
-                    rows={2}
+                    rows={3}
                     value={destEmails}
                     onChange={(e) => setDestEmails(e.target.value)}
-                    placeholder="pm@company.com, lead@company.com"
+                    placeholder="client@acme.com, pm@company.com"
                   />
                 </div>
-                <Input
-                  value={destCc}
-                  onChange={(e) => setDestCc(e.target.value)}
-                  placeholder="CC recipients (optional)"
-                />
-              </>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">CC Recipients (optional)</Label>
+                  <Input
+                    value={destCc}
+                    onChange={(e) => setDestCc(e.target.value)}
+                    placeholder="lead@company.com"
+                  />
+                </div>
+              </div>
             )}
           </div>
           <DialogFooter>
