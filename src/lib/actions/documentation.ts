@@ -71,6 +71,7 @@ export async function updateWorkspaceSettingsAction(input: {
   workspaceName: string;
   currentPhase: string;
   description?: string | null;
+  defaultTimezone?: string;
 }) {
   try {
     const session = await requirePermission("settings:manage");

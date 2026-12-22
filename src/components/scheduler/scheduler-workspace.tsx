@@ -800,7 +800,6 @@ export function SchedulerWorkspace({
               <span
                 className={`h-2 w-2 rounded-full ${
                   initialData.providerStatus.teamsWebhookConfigured ||
-                  initialData.providerStatus.microsoftGraphConfigured ||
                   initialData.destinations.some(
                     (d) => d.channelType === "MICROSOFT_TEAMS" && Boolean(d.teamsWebhookUrl),
                   )
@@ -2055,15 +2054,15 @@ export function SchedulerWorkspace({
               <>
                 <div className="space-y-1">
                   <Label className="text-xs text-muted-foreground">
-                    Teams Channel Webhook URL
+                    Teams Workflows Webhook URL
                   </Label>
                   <Input
                     value={destWebhook}
                     onChange={(e) => setDestWebhook(e.target.value)}
-                    placeholder="https://...powerplatform.com/... or https://outlook.office.com/webhook/..."
+                    placeholder="https://...powerplatform.com/... or https://...logic.azure.com/..."
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Supports both Microsoft Teams Workflows (Adaptive Cards) and Incoming Webhooks.
+                    From Teams channel &rarr; Workflows &rarr; Post to a channel when a webhook request is received.
                   </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">

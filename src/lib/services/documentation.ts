@@ -39,10 +39,15 @@ export interface SettingsDataResponse {
     isActive: boolean;
   }[];
   envStatus: {
+    githubOAuth: boolean;
     githubToken: boolean;
     azurePat: boolean;
-    openAiKey: boolean;
-    bedrockConfigured: boolean;
+    azureOrg: string | null;
+    groqConfigured: boolean;
+    groqModel: string;
+    smtpConfigured: boolean;
+    smtpFrom: string | null;
+    teamsWebhookConfigured: boolean;
   };
 }
 

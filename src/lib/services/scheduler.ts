@@ -219,7 +219,6 @@ export interface SchedulerWorkspaceData {
     smtpHost: string | null;
     smtpFrom: string;
     teamsWebhookConfigured: boolean;
-    microsoftGraphConfigured: boolean;
   };
   schedules: DeliveryScheduleRecord[];
   templates: ContentTemplateRecord[];
