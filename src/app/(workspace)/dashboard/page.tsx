@@ -9,6 +9,7 @@ import {
   Kanban,
   PlayCircle,
   Plus,
+  Rocket,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -236,6 +237,58 @@ async function DashboardContent() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Recent Releases Strip */}
+      <Card className="border-border bg-card shadow-2xs">
+        <CardHeader className="flex flex-row items-center justify-between border-b border-border/60 pb-3.5">
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <Rocket className="h-4 w-4 text-muted-foreground" />
+            Recent Releases &amp; Notes
+          </CardTitle>
+          <Link
+            href="/releases"
+            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            Release Center
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        </CardHeader>
+        <CardContent className="p-0">
+          {!data.recentProjectReleases || data.recentProjectReleases.length === 0 ? (
+            <div className="flex items-center justify-between px-5 py-4 text-xs text-muted-foreground">
+              <span>No project releases published yet.</span>
+              <Button size="sm" variant="outline" asChild>
+                <Link href="/releases">Create Release</Link>
+              </Button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border/60">
+              {data.recentProjectReleases.map((rel) => (
+                <li
+                  key={rel.id}
+                  className="flex items-center justify-between gap-4 px-5 py-3 transition-colors hover:bg-muted/25"
+                >
+                  <div className="min-w-0">
+                    <Link
+                      href={`/releases/${rel.id}`}
+                      className="truncate text-sm font-medium text-foreground hover:underline"
+                    >
+                      {rel.project.code} {rel.version} — {rel.name}
+                    </Link>
+                    <p className="text-[11px] text-muted-foreground">
+                      {rel.environment} · Deploy: {rel.deploymentStatus.replace(/_/g, " ")} · QA:{" "}
+                      {rel.qaSignOffStatus.replace(/_/g, " ")}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                    {rel.status.replace(/_/g, " ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Compact Platform Release Strip */}
       <Card className="border-border bg-card shadow-2xs">

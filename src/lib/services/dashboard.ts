@@ -9,6 +9,7 @@ export interface DashboardDataResponse {
     runsCount: number;
     workItemCount: number;
     docCount: number;
+    projectReleasesCount?: number;
   };
   projects: {
     id: string;
@@ -33,6 +34,18 @@ export interface DashboardDataResponse {
     startedAt: string | null;
     createdAt: string;
     repository: { id: string; fullName: string };
+  }[];
+  recentProjectReleases?: {
+    id: string;
+    name: string;
+    version: string;
+    environment: string;
+    status: string;
+    deploymentStatus: string;
+    qaSignOffStatus: string;
+    publishedAt: string | null;
+    createdAt: string;
+    project: { code: string; name: string };
   }[];
   activeRelease: {
     id: string;

@@ -1,0 +1,50 @@
+import { Suspense } from "react";
+import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { DbSetupNotice } from "@/components/shared/db-setup-notice";
+import { ReleaseDetailWorkspace } from "@/components/releases/release-detail-workspace";
+import { getReleaseDetailWorkspaceData } from "@/lib/services/releases";
+import { requireAuthSession } from "@/lib/session";
+import { canEditWorkspace } from "@/lib/rbac";
+
+async function ReleaseDetailContent({ id }: { id: string }) {
+  const session = await requireAuthSession();
+  const canEdit = canEditWorkspace(session.role);
+  const canApprove = session.role === "ADMIN" || session.role === "PROJECT_MANAGER";
+
+  let data: Awaited<ReturnType<typeof getReleaseDetailWorkspaceData>> | null = null;
+  let dbError: string | undefined;
+
+  try {
+    data = await getReleaseDetailWorkspaceData(id);
+  } catch (err) {
+    dbError = err instanceof Error ? err.message : "Failed to load release details.";
+  }
+
+  return (
+    <div className="animate-enter">
+      {!data ? (
+        <DbSetupNotice errorMessage={dbError} />
+      ) : (
+        <ReleaseDetailWorkspace
+          release={data.release}
+          workspace={data.workspace}
+          canEdit={canEdit}
+          canApprove={canApprove}
+        />
+      )}
+    </div>
+  );
+}
+
+export default async function ReleaseDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <ReleaseDetailContent id={id} />
+    </Suspense>
+  );
+}
