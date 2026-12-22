@@ -711,19 +711,19 @@ export function AzureWorkspace({
 
       {/* Multi-tab Workspace: Work Items, Board View, Projects & Briefs */}
       <Tabs defaultValue="items" className="space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <TabsList>
+        <div className="flex flex-col gap-3 border-b border-border lg:flex-row lg:items-center lg:justify-between">
+          <TabsList className="w-auto border-b-0">
             <TabsTrigger value="items">
               <ListFilter className="mr-1.5 h-3.5 w-3.5" />
-              Work Items ({filteredWorkItems.length})
+              Work Items
             </TabsTrigger>
             <TabsTrigger value="board">
               <Columns3 className="mr-1.5 h-3.5 w-3.5" />
-              Board View ({boardColumns.length})
+              Board View
             </TabsTrigger>
             <TabsTrigger value="projects">
               <FolderKanban className="mr-1.5 h-3.5 w-3.5" />
-              Projects &amp; Summaries ({connections.length})
+              Projects &amp; Summaries
             </TabsTrigger>
           </TabsList>
 

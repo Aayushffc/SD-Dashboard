@@ -532,3 +532,40 @@ export async function generateAiTicketsAction(input: {
     };
   }
 }
+
+export interface GeneratedMomResponse {
+  model: string;
+  projectId: string | null;
+  projectName: string | null;
+  subject: string;
+  meetingTitle: string;
+  attendees: string[];
+  executiveSummary: string;
+  discussionPoints: string[];
+  decisions: string[];
+  actionItems: Array<{ owner: string; task: string; dueDate: string }>;
+  risksAndBlockers: string[];
+  markdownBody: string;
+}
+
+export async function generateAiMomAction(input: {
+  transcript: string;
+  projectId?: string | null;
+  meetingTitle?: string | null;
+  meetingDate?: string | null;
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<GeneratedMomResponse>(
+      "/ai/generate-mom",
+      input,
+      session.accessToken
+    );
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to generate MOM from transcript",
+    };
+  }
+}

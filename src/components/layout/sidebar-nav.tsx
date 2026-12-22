@@ -6,6 +6,7 @@ import { signOut } from "next-auth/react";
 import {
   BookOpen,
   Boxes,
+  CalendarClock,
   ChevronDown,
   FolderKanban,
   GitBranch,
@@ -52,6 +53,7 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "GitHub & Actions", href: "/github", icon: GitBranch },
       { label: "Azure DevOps", href: "/azure-devops", icon: Kanban },
       { label: "AI Workspace", href: "/ai", icon: Sparkles },
+      { label: "Scheduling & Delivery", href: "/scheduler", icon: CalendarClock },
     ],
   },
   {

@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileText,
   FolderKanban,
   GitBranch,
   Kanban,
@@ -39,8 +40,10 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  generateAiMomAction,
   generateAiTicketsAction,
   linkAiContextAction,
+  type GeneratedMomResponse,
 } from "@/lib/actions/operations";
 import type {
   AiWorkspaceAzureOption,
@@ -154,7 +157,15 @@ export function AiWorkspace({
 }: AiWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [activeTab, setActiveTab] = useState<"tickets" | "connections">("tickets");
+  const [activeTab, setActiveTab] = useState<"tickets" | "mom" | "connections">("tickets");
+
+  // AI MOM Generator state
+  const [momTranscript, setMomTranscript] = useState("");
+  const [momTitleHint, setMomTitleHint] = useState("");
+  const [momDate, setMomDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [momResult, setMomResult] = useState<GeneratedMomResponse | null>(null);
+  const [momError, setMomError] = useState<string | null>(null);
+  const [copiedMom, setCopiedMom] = useState(false);
 
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
   const initialProj = projects[0];
@@ -295,18 +306,22 @@ export function AiWorkspace({
     <div className="space-y-6 animate-enter">
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "tickets" | "connections")}
+        onValueChange={(v) => setActiveTab(v as "tickets" | "mom" | "connections")}
         className="space-y-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+          <TabsList className="w-auto border-b-0">
             <TabsTrigger value="tickets">
               <Sparkles className="mr-1.5 h-3.5 w-3.5" />
               Ticket Generator
             </TabsTrigger>
+            <TabsTrigger value="mom">
+              <FileText className="mr-1.5 h-3.5 w-3.5" />
+              MOM from Transcript
+            </TabsTrigger>
             <TabsTrigger value="connections">
               <FolderKanban className="mr-1.5 h-3.5 w-3.5" />
-              Project Context ({projects.length})
+              Project Context
             </TabsTrigger>
           </TabsList>
 
@@ -660,7 +675,141 @@ export function AiWorkspace({
           )}
         </TabsContent>
 
-        {/* Sub-page 2: Project Context Overview */}
+        {/* Sub-page 2: AI MOM from Transcript */}
+        <TabsContent value="mom" className="space-y-6">
+          <Card className="border-border bg-card shadow-2xs">
+            <CardContent className="space-y-4 p-6">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">Project Context (optional)</Label>
+                  <Select value={selectedProjectId} onValueChange={handleProjectChange}>
+                    <SelectTrigger className="h-9 w-full min-w-0 text-xs [&>span]:truncate">
+                      <SelectValue placeholder="Choose project" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE">General / No Project</SelectItem>
+                      {projects.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name} ({p.code})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">Meeting Title (optional)</Label>
+                  <Input
+                    value={momTitleHint}
+                    onChange={(e) => setMomTitleHint(e.target.value)}
+                    placeholder="e.g., Sprint Planning / Architecture Sync"
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">Meeting Date</Label>
+                  <Input
+                    type="date"
+                    value={momDate}
+                    onChange={(e) => setMomDate(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Meeting Transcript</Label>
+                <Textarea
+                  rows={8}
+                  value={momTranscript}
+                  onChange={(e) => setMomTranscript(e.target.value)}
+                  placeholder="Paste the raw meeting transcript (Teams / Zoom / Google Meet)..."
+                  className="text-xs"
+                />
+              </div>
+
+              {momError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{momError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!canEdit || !aiConfigured || isPending || momTranscript.trim().length < 20}
+                  onClick={() => {
+                    setMomError(null);
+                    startTransition(async () => {
+                      const res = await generateAiMomAction({
+                        transcript: momTranscript.trim(),
+                        projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
+                        meetingTitle: momTitleHint.trim() || null,
+                        meetingDate: momDate || null,
+                      });
+                      if (!res.ok) {
+                        setMomError(res.error);
+                        return;
+                      }
+                      setMomResult(res.data);
+                    });
+                  }}
+                >
+                  {isPending ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Generate Detailed MOM
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          {momResult && (
+            <Card className="border-border bg-card shadow-2xs">
+              <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
+                <div>
+                  <CardTitle className="text-base">{momResult.subject}</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Attendees: {momResult.attendees.join(", ") || "Not detected"}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(momResult.markdownBody);
+                      setCopiedMom(true);
+                      setTimeout(() => setCopiedMom(false), 2000);
+                    }}
+                  >
+                    {copiedMom ? (
+                      <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {copiedMom ? "Copied" : "Copy MOM"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => router.push("/scheduler")}
+                  >
+                    Distribute in Scheduler
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-4 text-xs leading-relaxed">
+                  {momResult.markdownBody}
+                </pre>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* Sub-page 3: Project Context Overview */}
         <TabsContent value="connections">
           {projects.length === 0 ? (
             <Card className="border-border bg-card shadow-2xs">

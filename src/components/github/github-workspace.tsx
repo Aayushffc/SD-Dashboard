@@ -763,9 +763,9 @@ export function GitHubWorkspace({
 
       <Tabs defaultValue="repos" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="repos">Repositories ({repositories.length})</TabsTrigger>
-          <TabsTrigger value="actions">Actions Runs ({workflowRuns.length})</TabsTrigger>
-          <TabsTrigger value="prs">Pull Requests ({pullRequests.length})</TabsTrigger>
+          <TabsTrigger value="repos">Repositories</TabsTrigger>
+          <TabsTrigger value="actions">Actions Runs</TabsTrigger>
+          <TabsTrigger value="prs">Pull Requests</TabsTrigger>
         </TabsList>
 
         {/* Repositories */}
@@ -1066,13 +1066,13 @@ export function GitHubWorkspace({
               <Tabs defaultValue="docs" className="space-y-3">
                 <TabsList>
                   <TabsTrigger value="docs">
-                    Docs ({repoDetails.docFiles.length})
+                    Docs
                   </TabsTrigger>
                   <TabsTrigger value="workflows">
-                    Run Actions ({repoDetails.workflows.length})
+                    Run Actions
                   </TabsTrigger>
                   <TabsTrigger value="tech">
-                    Stack & Branches ({repoDetails.techSignals.length})
+                    Stack & Branches
                   </TabsTrigger>
                 </TabsList>
 

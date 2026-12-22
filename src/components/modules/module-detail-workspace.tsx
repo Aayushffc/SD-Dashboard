@@ -491,14 +491,14 @@ export function ModuleDetailWorkspace({
         <TabsList className="flex h-auto flex-wrap justify-start gap-1 bg-muted/60 p-1">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="functionality">
-            Functionality ({functionalities.length})
+            Functionality
           </TabsTrigger>
-          <TabsTrigger value="submodules">Submodules ({mod.submodules.length})</TabsTrigger>
-          <TabsTrigger value="requirements">Requirements ({mod.requirements.length})</TabsTrigger>
-          <TabsTrigger value="tasks">Tasks ({mod.tasks.length})</TabsTrigger>
+          <TabsTrigger value="submodules">Submodules</TabsTrigger>
+          <TabsTrigger value="requirements">Requirements</TabsTrigger>
+          <TabsTrigger value="tasks">Tasks</TabsTrigger>
           <TabsTrigger value="technical">Technical Details</TabsTrigger>
-          <TabsTrigger value="decisions">Decisions ({mod.decisions.length})</TabsTrigger>
-          <TabsTrigger value="activity">Activity ({mod.activities.length})</TabsTrigger>
+          <TabsTrigger value="decisions">Decisions</TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
         </TabsList>
 
         {/* 1. Overview */}

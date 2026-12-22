@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   ArrowRight,
   Boxes,
+  CheckCircle2,
+  Clock,
   LayoutGrid,
   Network,
   Pencil,
@@ -66,33 +68,25 @@ interface ModulesCatalogueProps {
   canEdit: boolean;
 }
 
+// Logical build & lifecycle order:
+// 1. Central Dashboard (MOD-E) -> 2. Scheduling & Delivery (MOD-A) ->
+// 3. Repos & Releases (MOD-B) -> 4. Requirement-to-Ticket AI (MOD-C) ->
+// 5. QA & Testing (MOD-D) -> 6. Reports & Insights (MOD-F)
+const BUILD_ORDER: Record<string, number> = {
+  "MOD-E": 1,
+  "MOD-A": 2,
+  "MOD-B": 3,
+  "MOD-C": 4,
+  "MOD-D": 5,
+  "MOD-F": 6,
+};
+
 function statusDotClass(status: ModuleStatus) {
   if (status === "COMPLETED") return "bg-emerald-500";
   if (status === "IN_PROGRESS" || status === "IN_REVIEW") return "bg-sky-500";
   if (status === "ON_HOLD") return "bg-amber-500";
   return "bg-muted-foreground/40";
 }
-
-// Fixed SVG graph layout coordinates (viewBox 720 x 360)
-const NODE_POSITIONS: Record<string, { x: number; y: number }> = {
-  "MOD-E": { x: 40, y: 55 },
-  "MOD-B": { x: 40, y: 205 },
-  "MOD-A": { x: 265, y: 55 },
-  "MOD-C": { x: 265, y: 205 },
-  "MOD-D": { x: 490, y: 55 },
-  "MOD-F": { x: 490, y: 205 },
-};
-
-const GRAPH_EDGES: [string, string][] = [
-  ["MOD-E", "MOD-A"],
-  ["MOD-E", "MOD-C"],
-  ["MOD-B", "MOD-A"],
-  ["MOD-B", "MOD-C"],
-  ["MOD-A", "MOD-F"],
-  ["MOD-C", "MOD-D"],
-  ["MOD-C", "MOD-F"],
-  ["MOD-D", "MOD-F"],
-];
 
 export function ModulesCatalogue({
   modules,
@@ -104,50 +98,39 @@ export function ModulesCatalogue({
   const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [editingModule, setEditingModule] = useState<ModuleFormInitialData | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(modules[0]?.id ?? null);
+
+  const orderedModules = useMemo(() => {
+    return [...modules].sort((a, b) => {
+      const oa = BUILD_ORDER[a.code] ?? 99;
+      const ob = BUILD_ORDER[b.code] ?? 99;
+      if (oa !== ob) return oa - ob;
+      return a.code.localeCompare(b.code);
+    });
+  }, [modules]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return modules;
-    return modules.filter(
+    if (!q) return orderedModules;
+    return orderedModules.filter(
       (m) =>
         m.name.toLowerCase().includes(q) ||
         m.code.toLowerCase().includes(q) ||
         m.shortDescription.toLowerCase().includes(q)
     );
-  }, [modules, search]);
+  }, [orderedModules, search]);
 
-  const positionedNodes = useMemo(() => {
-    return filtered.map((mod, idx) => {
-      const preset = NODE_POSITIONS[mod.code];
-      if (preset) return { mod, ...preset };
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
-      return { mod, x: 40 + col * 225, y: 55 + row * 150 };
-    });
-  }, [filtered]);
-
-  const posByCode = useMemo(() => {
-    const map = new Map<string, { id: string; x: number; y: number }>();
-    for (const item of positionedNodes) {
-      map.set(item.mod.code, { id: item.mod.id, x: item.x, y: item.y });
-    }
-    return map;
-  }, [positionedNodes]);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    orderedModules[0]?.id ?? null
+  );
 
   const activeModule = useMemo(() => {
     return (
-      modules.find((m) => m.id === selectedId) ??
+      filtered.find((m) => m.id === selectedId) ??
       filtered[0] ??
-      modules[0] ??
+      orderedModules[0] ??
       null
     );
-  }, [modules, filtered, selectedId]);
-
-  const svgHeight = useMemo(() => {
-    const maxY = positionedNodes.reduce((acc, n) => Math.max(acc, n.y), 205);
-    return Math.max(330, maxY + 125);
-  }, [positionedNodes]);
+  }, [filtered, orderedModules, selectedId]);
 
   return (
     <div className="space-y-5 animate-enter">
@@ -157,7 +140,7 @@ export function ModulesCatalogue({
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Filter modules..."
+              placeholder="Search modules..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-9 bg-card pl-9 text-sm"
@@ -176,7 +159,7 @@ export function ModulesCatalogue({
               )}
             >
               <Network className="h-3.5 w-3.5" />
-              Graph
+              Flow
             </button>
             <button
               type="button"
@@ -209,118 +192,63 @@ export function ModulesCatalogue({
           description="Clear the filter or create a platform module."
         />
       ) : viewMode === "graph" ? (
-        /* Clean Interactive SVG Node-Link Architecture Graph + Side Inspector */
-        <div className="grid gap-5 lg:grid-cols-12">
-          <Card className="overflow-hidden border-border bg-card shadow-2xs lg:col-span-8">
-            <CardContent className="p-0">
-              <div className="flex items-center justify-between border-b border-border/60 px-5 py-3 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">Platform Architecture Graph</span>
-                <span>Hover a node to inspect</span>
+        /* Simple Linear Step 1 -> Step 6 Flow + Clean Detail Panel Below */
+        <div className="space-y-4">
+          <Card className="border-border bg-card shadow-2xs">
+            <CardContent className="p-5">
+              <div className="mb-4 flex items-center justify-between text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  Platform Build &amp; Lifecycle Order
+                </span>
+                <span>Hover or click a step to see what it does</span>
               </div>
 
-              <div className="relative overflow-x-auto bg-muted/15 p-4">
-                <div className="relative mx-auto min-w-[680px]" style={{ height: `${svgHeight}px` }}>
-                  {/* Layer Headers */}
-                  <div className="grid grid-cols-3 px-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                    <span>1 · Ingestion &amp; Core</span>
-                    <span className="pl-6">2 · Automation &amp; AI</span>
-                    <span className="pl-10">3 · QA &amp; Insights</span>
-                  </div>
-
-                  {/* Real SVG Bezier Edges */}
-                  <svg
-                    viewBox={`0 0 720 ${svgHeight}`}
-                    className="pointer-events-none absolute inset-0 h-full w-full"
-                  >
-                    <defs>
-                      <marker
-                        id="mod-arrow"
-                        viewBox="0 0 10 10"
-                        refX="8"
-                        refY="5"
-                        markerWidth="5"
-                        markerHeight="5"
-                        orient="auto-start-reverse"
-                      >
-                        <path d="M 0 1 L 10 5 L 0 9 z" className="fill-border" />
-                      </marker>
-                      <marker
-                        id="mod-arrow-active"
-                        viewBox="0 0 10 10"
-                        refX="8"
-                        refY="5"
-                        markerWidth="5"
-                        markerHeight="5"
-                        orient="auto-start-reverse"
-                      >
-                        <path d="M 0 1 L 10 5 L 0 9 z" className="fill-foreground" />
-                      </marker>
-                    </defs>
-
-                    {GRAPH_EDGES.map(([fromCode, toCode]) => {
-                      const from = posByCode.get(fromCode);
-                      const to = posByCode.get(toCode);
-                      if (!from || !to) return null;
-
-                      const x1 = from.x + 188;
-                      const y1 = from.y + 44;
-                      const x2 = to.x - 4;
-                      const y2 = to.y + 44;
-                      const cx = (x1 + x2) / 2;
-                      const highlighted =
-                        activeModule?.id === from.id || activeModule?.id === to.id;
-
-                      return (
-                        <path
-                          key={`${fromCode}-${toCode}`}
-                          d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
-                          fill="none"
-                          strokeWidth={highlighted ? 2 : 1.3}
-                          markerEnd={
-                            highlighted ? "url(#mod-arrow-active)" : "url(#mod-arrow)"
-                          }
-                          className={cn(
-                            "transition-colors duration-150",
-                            highlighted ? "stroke-foreground/70" : "stroke-border"
-                          )}
-                        />
-                      );
-                    })}
-                  </svg>
-
-                  {/* Minimal Module Nodes */}
-                  {positionedNodes.map(({ mod, x, y }) => {
+              <div className="overflow-x-auto pb-1">
+                <div className="flex min-w-max items-center gap-2">
+                  {filtered.map((mod, idx) => {
                     const active = activeModule?.id === mod.id;
                     return (
-                      <button
-                        key={mod.id}
-                        type="button"
-                        onMouseEnter={() => setSelectedId(mod.id)}
-                        onFocus={() => setSelectedId(mod.id)}
-                        onClick={() => setSelectedId(mod.id)}
-                        style={{ left: `${(x / 720) * 100}%`, top: `${y}px`, width: "26%" }}
-                        className={cn(
-                          "absolute flex flex-col justify-between rounded-xl border bg-card p-3.5 text-left transition-all duration-150",
-                          active
-                            ? "border-foreground/60 shadow-sm ring-1 ring-foreground/15"
-                            : "border-border hover:border-foreground/35"
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-semibold text-muted-foreground">
-                            {mod.code}
-                          </span>
-                          <span className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                      <div key={mod.id} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onMouseEnter={() => setSelectedId(mod.id)}
+                          onFocus={() => setSelectedId(mod.id)}
+                          onClick={() => setSelectedId(mod.id)}
+                          className={cn(
+                            "flex w-44 shrink-0 flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-150",
+                            active
+                              ? "border-foreground bg-foreground text-background shadow-sm"
+                              : "border-border bg-background hover:border-foreground/40"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
                             <span
-                              className={cn("h-2 w-2 rounded-full", statusDotClass(mod.status))}
-                            />
-                            {mod.progress}%
-                          </span>
-                        </div>
-                        <p className="mt-1.5 line-clamp-2 text-xs font-semibold leading-snug text-foreground">
-                          {mod.name}
-                        </p>
-                      </button>
+                              className={cn(
+                                "font-mono text-[11px] font-semibold",
+                                active ? "text-background/80" : "text-muted-foreground"
+                              )}
+                            >
+                              Step {idx + 1}
+                            </span>
+                            <span className="flex items-center gap-1.5 font-mono text-[11px]">
+                              <span
+                                className={cn(
+                                  "h-2 w-2 rounded-full",
+                                  statusDotClass(mod.status)
+                                )}
+                              />
+                              {mod.progress}%
+                            </span>
+                          </div>
+                          <p className="mt-2 line-clamp-2 text-xs font-semibold leading-snug">
+                            {mod.name}
+                          </p>
+                        </button>
+
+                        {idx < filtered.length - 1 && (
+                          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -328,107 +256,109 @@ export function ModulesCatalogue({
             </CardContent>
           </Card>
 
-          {/* Quiet Focused Node Inspector */}
-          <Card className="border-border bg-card shadow-2xs lg:col-span-4">
-            <CardContent className="flex h-full flex-col justify-between p-5">
-              {activeModule && (
-                <div className="space-y-4">
-                  <div className="space-y-2 border-b border-border/60 pb-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-muted-foreground">
-                        {activeModule.code}
-                        {activeModule.release ? ` · ${activeModule.release.code}` : ""}
+          {/* Clean, Straightforward Detail Card */}
+          {activeModule && (
+            <Card className="border-border bg-card shadow-2xs">
+              <CardContent className="grid gap-6 p-6 md:grid-cols-12">
+                <div className="space-y-3 md:col-span-7">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs font-medium">
+                      {activeModule.code}
+                    </span>
+                    {activeModule.release && (
+                      <span className="rounded border border-border/60 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                        {activeModule.release.code}
                       </span>
-                      <ModuleStatusBadge status={activeModule.status} />
-                    </div>
-                    <h3 className="text-base font-semibold tracking-tight text-foreground">
-                      {activeModule.name}
-                    </h3>
+                    )}
+                    <ModuleStatusBadge status={activeModule.status} />
                   </div>
 
-                  <p className="text-xs leading-relaxed text-muted-foreground">
+                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                    {activeModule.name}
+                  </h3>
+
+                  <p className="text-sm leading-relaxed text-muted-foreground">
                     {activeModule.purpose}
                   </p>
 
-                  {activeModule.submodules && activeModule.submodules.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                        Capabilities ({activeModule.submodules.length})
-                      </p>
-                      <ul className="space-y-1 text-xs text-foreground/90">
-                        {activeModule.submodules.slice(0, 6).map((sub) => (
-                          <li key={sub.id} className="flex items-center justify-between gap-2">
-                            <span className="truncate">{sub.name}</span>
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              {sub.progress}%
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
+                    <Button size="sm" variant="outline" className="h-8 text-xs" asChild>
+                      <Link href={`/modules/${activeModule.id}`}>
+                        Open Module Workspace
+                        <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                      </Link>
+                    </Button>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-xs"
+                        onClick={() =>
+                          setEditingModule({
+                            id: activeModule.id,
+                            code: activeModule.code,
+                            name: activeModule.name,
+                            shortDescription: activeModule.shortDescription,
+                            description: activeModule.description,
+                            purpose: activeModule.purpose,
+                            objectives: activeModule.objectives,
+                            status: activeModule.status,
+                            priority: activeModule.priority,
+                            progress: activeModule.progress,
+                            ownerId: activeModule.ownerId,
+                            releaseId: activeModule.releaseId,
+                          })
+                        }
+                      >
+                        <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                    )}
+                  </div>
+                </div>
 
-                  {activeModule.dependenciesNote && (
+                <div className="space-y-2.5 border-t border-border/60 pt-4 md:col-span-5 md:border-l md:border-t-0 md:pl-6 md:pt-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    What&apos;s Inside ({activeModule.submodules?.length ?? activeModule._count.submodules})
+                  </p>
+                  {activeModule.submodules && activeModule.submodules.length > 0 ? (
+                    <ul className="space-y-2 text-xs">
+                      {activeModule.submodules.map((sub) => (
+                        <li key={sub.id} className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 truncate text-foreground">
+                            {sub.status === "COMPLETED" ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            ) : (
+                              <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            )}
+                            <span className="truncate">{sub.name}</span>
+                          </span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {sub.progress}%
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
                     <p className="text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">Connects to: </span>
-                      {activeModule.dependenciesNote}
+                      Open the module workspace to add capabilities.
                     </p>
                   )}
                 </div>
-              )}
-
-              {activeModule && (
-                <div className="mt-5 flex items-center justify-between gap-2 border-t border-border/60 pt-3.5">
-                  {canEdit ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2.5 text-xs"
-                      onClick={() =>
-                        setEditingModule({
-                          id: activeModule.id,
-                          code: activeModule.code,
-                          name: activeModule.name,
-                          shortDescription: activeModule.shortDescription,
-                          description: activeModule.description,
-                          purpose: activeModule.purpose,
-                          objectives: activeModule.objectives,
-                          status: activeModule.status,
-                          priority: activeModule.priority,
-                          progress: activeModule.progress,
-                          ownerId: activeModule.ownerId,
-                          releaseId: activeModule.releaseId,
-                        })
-                      }
-                    >
-                      <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                      Edit
-                    </Button>
-                  ) : (
-                    <span />
-                  )}
-                  <Button size="sm" variant="outline" className="h-8 text-xs" asChild>
-                    <Link href={`/modules/${activeModule.id}`}>
-                      Open Module
-                      <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                    </Link>
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
         </div>
       ) : (
-        /* Clean Minimal Grid View */
+        /* Clean Grid View */
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((mod) => (
+          {filtered.map((mod, idx) => (
             <Card key={mod.id} className="card-interactive border-border bg-card shadow-2xs">
               <CardContent className="flex h-full flex-col justify-between p-5">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-semibold text-muted-foreground">
-                      {mod.code}
-                      {mod.release ? ` · ${mod.release.code}` : ""}
+                      Step {idx + 1} · {mod.code}
                     </span>
                     <ModuleStatusBadge status={mod.status} />
                   </div>
@@ -451,7 +381,7 @@ export function ModulesCatalogue({
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>{mod._count.submodules} submodules</span>
+                    <span>{mod._count.submodules} capabilities</span>
                     <Link
                       href={`/modules/${mod.id}`}
                       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
