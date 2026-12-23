@@ -269,6 +269,7 @@ export async function publishReleaseAction(
     githubDraft?: boolean;
     githubPrerelease?: boolean;
     destinationIds: string[];
+    forceRepublish?: boolean;
     scheduledFor?: string | null;
     timezone?: string;
   },

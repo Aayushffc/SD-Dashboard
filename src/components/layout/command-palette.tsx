@@ -6,10 +6,12 @@ import {
   ArrowRight,
   BookOpen,
   Boxes,
+  CalendarClock,
   FolderKanban,
   GitBranch,
   Kanban,
   LayoutDashboard,
+  Rocket,
   Search,
   Settings,
   Sparkles,
@@ -18,14 +20,16 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
 const QUICK_ROUTES = [
-  { label: "Overview", group: "Operations", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Projects", group: "Operations", href: "/projects", icon: FolderKanban },
-  { label: "GitHub & Actions", group: "Operations", href: "/github", icon: GitBranch },
-  { label: "Azure DevOps", group: "Operations", href: "/azure-devops", icon: Kanban },
-  { label: "AI Workspace", group: "Operations", href: "/ai", icon: Sparkles },
+  { label: "Overview", group: "Workspace", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Projects", group: "Workspace", href: "/projects", icon: FolderKanban },
+  { label: "AI Workspace", group: "Workspace", href: "/ai", icon: Sparkles },
+  { label: "Release Management", group: "Engineering", href: "/releases", icon: Rocket },
+  { label: "Scheduling & Delivery", group: "Engineering", href: "/scheduler", icon: CalendarClock },
+  { label: "GitHub & Actions", group: "Integrations", href: "/github", icon: GitBranch },
+  { label: "Azure DevOps", group: "Integrations", href: "/azure-devops", icon: Kanban },
   { label: "Modules & Roadmap", group: "Platform", href: "/modules", icon: Boxes },
   { label: "Documentation", group: "Platform", href: "/documentation", icon: BookOpen },
-  { label: "Settings", group: "System", href: "/settings", icon: Settings },
+  { label: "Settings", group: "Platform", href: "/settings", icon: Settings },
 ] as const;
 
 export function CommandPalette() {
@@ -66,11 +70,11 @@ export function CommandPalette() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+        className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-card px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/20 hover:text-foreground"
       >
         <Search className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Jump to...</span>
-        <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+        <span className="hidden sm:inline">Search workspace...</span>
+        <kbd className="hidden rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
           Ctrl K
         </kbd>
       </button>
@@ -99,12 +103,12 @@ export function CommandPalette() {
                     key={item.href}
                     type="button"
                     onClick={() => navigateTo(item.href)}
-                    className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted"
                   >
                     <div className="flex items-center gap-2.5">
                       <Icon className="h-4 w-4 text-muted-foreground" />
                       <span className="font-medium text-foreground">{item.label}</span>
-                      <span className="text-[11px] text-muted-foreground">· {item.group}</span>
+                      <span className="text-[11px] text-muted-foreground">{item.group}</span>
                     </div>
                     <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/60" />
                   </button>

@@ -3,11 +3,19 @@
 import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowRight, Layers, Loader2, Lock, Mail, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Layers,
+  Loader2,
+  Lock,
+  Mail,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 
 interface LoginFormProps {
@@ -16,7 +24,6 @@ interface LoginFormProps {
     microsoftEntraId: boolean;
   };
   backendReachable: boolean;
-  backendUrl: string;
 }
 
 const SEEDED_ACCOUNTS = [
@@ -26,14 +33,11 @@ const SEEDED_ACCOUNTS = [
   { role: "Viewer", email: "viewer@engops.local", password: "EngOps@2026" },
 ] as const;
 
-export function LoginForm({
-  oauthProviders,
-  backendReachable,
-  backendUrl,
-}: LoginFormProps) {
+export function LoginForm({ oauthProviders, backendReachable }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<string | null>(null);
@@ -57,7 +61,7 @@ export function LoginForm({
         router.refresh();
       }
     } catch {
-      setError(`Unable to sign in. Verify backend API at ${backendUrl} is running.`);
+      setError("Unable to sign in right now. Please try again in a moment.");
     } finally {
       setIsLoading(false);
     }
@@ -77,43 +81,39 @@ export function LoginForm({
   const hasAnyOAuth = oauthProviders.github || oauthProviders.microsoftEntraId;
 
   return (
-    <div className="w-full max-w-md space-y-4 animate-enter">
-      <Card className="border-border bg-card shadow-xs">
-        <CardHeader className="space-y-3 border-b border-border/70 pb-5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-              <Layers className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Engineering Operations
-              </p>
-              <CardTitle className="text-lg font-semibold tracking-tight">
-                Engineering Operations Hub
-              </CardTitle>
-            </div>
-          </div>
-          <CardDescription className="text-sm">
-            Sign in to your internal engineering workspace.
-          </CardDescription>
-        </CardHeader>
+    <div className="w-full max-w-[420px] space-y-6 animate-enter">
+      {/* Brand Header */}
+      <div className="flex flex-col items-center space-y-2 text-center">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+          <Layers className="h-5 w-5" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Sign in to EngOps Hub
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Centralized engineering operations &amp; delivery workspace
+          </p>
+        </div>
+      </div>
 
-        <CardContent className="space-y-5 pt-5">
+      {/* Main Auth Card */}
+      <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+        <div className="space-y-4">
           {!backendReachable && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+            <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
-                <p className="font-medium">Backend API not reachable</p>
-                <p className="mt-0.5 text-muted-foreground">
-                  Start <code className="font-mono">SD-dashboard-BE</code> (<code className="font-mono">npm run start:dev</code>) at{" "}
-                  <code className="font-mono">{backendUrl}</code> to enable authentication.
+                <p className="font-medium">Workspace service is waking up</p>
+                <p className="mt-0.5 opacity-85">
+                  Please wait a moment before signing in, or refresh the page.
                 </p>
               </div>
             </div>
           )}
 
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive">
+            <div className="flex items-center gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2.5 text-xs text-destructive">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -129,7 +129,7 @@ export function LoginForm({
                 <Input
                   id="email"
                   type="email"
-                  placeholder="admin@engops.local"
+                  placeholder="name@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="h-9 pl-9 text-sm"
@@ -147,22 +147,30 @@ export function LoginForm({
                 <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
                   id="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-9 pl-9 text-sm"
+                  className="h-9 pl-9 pr-9 text-sm"
                   required
                   autoComplete="current-password"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-2.5 cursor-pointer text-muted-foreground hover:text-foreground"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
               </div>
             </div>
 
-            <Button
-              type="submit"
-              className="h-9 w-full font-medium"
-              disabled={isLoading}
-            >
+            <Button type="submit" className="h-9 w-full font-medium" disabled={isLoading}>
               {isLoading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -183,7 +191,7 @@ export function LoginForm({
                 <div className="absolute inset-0 flex items-center">
                   <Separator />
                 </div>
-                <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+                <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
                   <span className="bg-card px-2.5 text-muted-foreground">Or continue with</span>
                 </div>
               </div>
@@ -218,46 +226,36 @@ export function LoginForm({
               </div>
             </>
           )}
-        </CardContent>
-      </Card>
 
-      <Card className="border-border/90 bg-card shadow-2xs">
-        <CardContent className="p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <Sparkles className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Seeded Internal Accounts</span>
+          {/* Compact Quick-Fill Bar */}
+          <div className="border-t border-border/70 pt-4">
+            <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>Quick fill account</span>
+              <span className="font-mono">EngOps@2026</span>
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground">EngOps@2026</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {SEEDED_ACCOUNTS.map((acc) => {
+                const isSelected = email === acc.email;
+                return (
+                  <button
+                    key={acc.email}
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => handleFillAccount(acc.email, acc.password)}
+                    className={`cursor-pointer rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      isSelected
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-muted/40 text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {acc.role}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-
-          <div className="divide-y divide-border/70 rounded-lg border border-border bg-background/60">
-            {SEEDED_ACCOUNTS.map((acc) => (
-              <div
-                key={acc.email}
-                className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <span className="font-medium text-foreground">{acc.role}</span>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">
-                    {acc.email}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 shrink-0 px-3 text-[11px] font-medium"
-                  disabled={isLoading}
-                  onClick={() => handleFillAccount(acc.email, acc.password)}
-                >
-                  Fill
-                </Button>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

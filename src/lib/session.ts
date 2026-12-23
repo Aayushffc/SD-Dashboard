@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
@@ -13,7 +14,7 @@ export interface AuthContext {
   accessToken: string;
 }
 
-export async function getAuthSession(): Promise<AuthContext | null> {
+export const getAuthSession = cache(async (): Promise<AuthContext | null> => {
   await connection();
   const session = await auth();
   if (!session?.user?.id || !session.accessToken) {
@@ -27,7 +28,7 @@ export async function getAuthSession(): Promise<AuthContext | null> {
     designation: session.user.designation,
     accessToken: session.accessToken,
   };
-}
+});
 
 export async function requireAuthSession(): Promise<AuthContext> {
   const ctx = await getAuthSession();

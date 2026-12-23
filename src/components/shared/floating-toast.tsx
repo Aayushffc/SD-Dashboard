@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 
 export interface ToastMessage {
@@ -8,10 +15,19 @@ export interface ToastMessage {
   message: string;
 }
 
+interface ToastContextValue {
+  showToast: (toast: ToastMessage) => void;
+  success: (message: string) => void;
+  error: (message: string) => void;
+  dismiss: () => void;
+}
+
+const ToastContext = createContext<ToastContextValue | null>(null);
+
 export function FloatingToast({
   toast,
   onDismiss,
-  durationMs = 4500,
+  durationMs = 2600,
 }: {
   toast: ToastMessage | null;
   onDismiss: () => void;
@@ -31,10 +47,10 @@ export function FloatingToast({
     <div
       role="status"
       aria-live="polite"
-      className={`fixed right-5 top-5 z-50 flex w-full max-w-sm items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-top-2 ${
+      className={`fixed right-5 top-5 z-50 flex w-full max-w-sm items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-top-2 ${
         isError
-          ? "border-destructive/40 bg-background/95 text-destructive"
-          : "border-emerald-500/35 bg-background/95 text-emerald-700 dark:text-emerald-300"
+          ? "border-destructive/40 bg-card/95 text-destructive"
+          : "border-emerald-500/35 bg-card/95 text-emerald-700 dark:text-emerald-300"
       }`}
     >
       {isError ? (
@@ -53,4 +69,39 @@ export function FloatingToast({
       </button>
     </div>
   );
+}
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const dismiss = useCallback(() => setToast(null), []);
+  const showToast = useCallback((next: ToastMessage) => setToast(next), []);
+  const success = useCallback(
+    (message: string) => setToast({ type: "success", message }),
+    [],
+  );
+  const error = useCallback(
+    (message: string) => setToast({ type: "error", message }),
+    [],
+  );
+
+  const value = useMemo(
+    () => ({ showToast, success, error, dismiss }),
+    [showToast, success, error, dismiss],
+  );
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      <FloatingToast toast={toast} onDismiss={dismiss} durationMs={2600} />
+    </ToastContext.Provider>
+  );
+}
+
+export function useToast(): ToastContextValue {
+  const ctx = useContext(ToastContext);
+  if (!ctx) {
+    throw new Error("useToast must be used within ToastProvider");
+  }
+  return ctx;
 }

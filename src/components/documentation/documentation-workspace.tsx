@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
+import { HairlineList } from "@/components/shared/hairline-list";
 import {
   createDocumentAction,
   deleteDocumentAction,
@@ -165,9 +166,9 @@ export function DocumentationWorkspace({
   }
 
   return (
-    <div className="space-y-5 animate-enter">
-      {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-6 animate-enter">
+      {/* Open Toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -175,11 +176,11 @@ export function DocumentationWorkspace({
               placeholder="Search docs & READMEs..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 bg-background pl-9 text-sm"
+              className="h-9 bg-card pl-9 text-sm"
             />
           </div>
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="h-9 w-[170px] bg-background text-xs">
+            <SelectTrigger className="h-9 w-[170px] bg-card text-xs">
               <SelectValue placeholder="Category" />
             </SelectTrigger>
             <SelectContent>
@@ -209,10 +210,10 @@ export function DocumentationWorkspace({
           description="Create documentation or import a GitHub repository README."
         />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-12">
+        <div className="grid gap-6 lg:grid-cols-12">
           {/* Document List */}
-          <Card className="border-border bg-card shadow-2xs lg:col-span-4">
-            <CardContent className="divide-y divide-border/60 p-0">
+          <div className="lg:col-span-4">
+            <HairlineList>
               {filtered.map((doc) => {
                 const isSelected = activeDoc?.id === doc.id;
                 return (
@@ -221,15 +222,22 @@ export function DocumentationWorkspace({
                     type="button"
                     onClick={() => setSelectedId(doc.id)}
                     className={cn(
-                      "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors",
-                      isSelected ? "bg-muted/70" : "hover:bg-muted/35"
+                      "flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left transition-colors",
+                      isSelected ? "bg-brand-subtle" : "hover:bg-muted/35"
                     )}
                   >
-                    <p className="line-clamp-1 text-sm font-medium text-foreground">{doc.title}</p>
+                    <p
+                      className={cn(
+                        "line-clamp-1 text-sm font-medium",
+                        isSelected ? "text-brand-text" : "text-foreground"
+                      )}
+                    >
+                      {doc.title}
+                    </p>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                       <span>{CATEGORY_LABELS[doc.category]}</span>
                       {doc.project && (
-                        <span className="rounded bg-background px-1.5 py-0.5 font-mono border border-border/60">
+                        <span className="rounded border border-border/70 bg-background/80 px-1.5 py-0.5 font-mono">
                           {doc.project.code}
                         </span>
                       )}
@@ -238,11 +246,11 @@ export function DocumentationWorkspace({
                   </button>
                 );
               })}
-            </CardContent>
-          </Card>
+            </HairlineList>
+          </div>
 
           {/* Document Reader */}
-          <Card className="border-border bg-card shadow-2xs lg:col-span-8">
+          <Card className="lg:col-span-8">
             {activeDoc && (
               <>
                 <CardHeader className="border-b border-border/60 pb-4">
@@ -329,7 +337,7 @@ export function DocumentationWorkspace({
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
                     {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.code} — {p.name}</SelectItem>
+                      <SelectItem key={p.id} value={p.id}>{p.code}: {p.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -341,7 +349,7 @@ export function DocumentationWorkspace({
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
                     {modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code} — {m.name}</SelectItem>
+                      <SelectItem key={m.id} value={m.id}>{m.code}: {m.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

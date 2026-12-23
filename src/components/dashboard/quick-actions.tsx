@@ -376,7 +376,7 @@ export function QuickActions({ canEdit, modules, users }: QuickActionsProps) {
                   <SelectContent>
                     <SelectItem value="NONE">Unassigned</SelectItem>
                     {modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code} — {m.name}</SelectItem>
+                      <SelectItem key={m.id} value={m.id}>{m.code}: {m.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -475,7 +475,7 @@ export function QuickActions({ canEdit, modules, users }: QuickActionsProps) {
                   <SelectContent>
                     <SelectItem value="NONE">Platform-wide</SelectItem>
                     {modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code} — {m.name}</SelectItem>
+                      <SelectItem key={m.id} value={m.id}>{m.code}: {m.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -532,7 +532,7 @@ export function QuickActions({ canEdit, modules, users }: QuickActionsProps) {
                   <SelectContent>
                     <SelectItem value="NONE">General</SelectItem>
                     {modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code} — {m.name}</SelectItem>
+                      <SelectItem key={m.id} value={m.id}>{m.code}: {m.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

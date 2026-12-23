@@ -24,18 +24,18 @@ type BadgeTone = "neutral" | "info" | "success" | "warning" | "danger";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: "border-border bg-muted/60 text-muted-foreground",
-  info: "border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300",
-  success: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  warning: "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  danger: "border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-300",
+  info: "border-status-info/25 bg-status-info/10 text-status-info",
+  success: "border-status-success/25 bg-status-success/10 text-status-success",
+  warning: "border-status-warning/25 bg-status-warning/10 text-status-warning",
+  danger: "border-status-error/25 bg-status-error/10 text-status-error",
 };
 
 const DOT_CLASSES: Record<BadgeTone, string> = {
   neutral: "bg-muted-foreground/60",
-  info: "bg-blue-500",
-  success: "bg-emerald-500",
-  warning: "bg-amber-500",
-  danger: "bg-red-500",
+  info: "bg-status-info",
+  success: "bg-status-success",
+  warning: "bg-status-warning",
+  danger: "bg-status-error",
 };
 
 function StatusPill({

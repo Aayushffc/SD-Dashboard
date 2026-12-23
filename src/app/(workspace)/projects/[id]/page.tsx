@@ -14,9 +14,15 @@ import {
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace } from "@/lib/rbac";
 
-async function ProjectDetailContent({ params }: { params: Promise<{ id: string }> }) {
+async function ProjectDetailContent({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await requireAuthSession();
-  const { id } = await params;
+  const [{ id }, { tab }] = await Promise.all([params, searchParams]);
   const canEdit = canEditWorkspace(session.role);
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
@@ -75,6 +81,7 @@ async function ProjectDetailContent({ params }: { params: Promise<{ id: string }
           hasGitHubAuth={hasGitHubAuth}
           azureDefaults={azureDefaults}
           canEdit={canEdit}
+          initialTab={tab}
         />
       )}
     </div>
@@ -83,12 +90,14 @@ async function ProjectDetailContent({ params }: { params: Promise<{ id: string }
 
 export default function ProjectDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <ProjectDetailContent params={params} />
+      <ProjectDetailContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

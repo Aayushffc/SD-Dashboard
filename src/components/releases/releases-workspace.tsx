@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { useToast } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
   createReleaseAction,
@@ -58,16 +59,28 @@ import type {
   RepositoryRefsResponse,
 } from "@/lib/services/releases";
 
-const STATUS_BADGE: Record<ProjectReleaseStatus, string> = {
-  DRAFT: "bg-muted text-muted-foreground border-border",
-  COLLECTING_CHANGES: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
-  NOTES_GENERATED: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
-  UNDER_REVIEW: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/30",
-  APPROVED: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-  READY_TO_PUBLISH: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-  PUBLISHED: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-  PARTIALLY_PUBLISHED: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-  ARCHIVED: "bg-muted text-muted-foreground border-border",
+const STATUS_DOT: Record<ProjectReleaseStatus, string> = {
+  DRAFT: "bg-muted-foreground/50",
+  COLLECTING_CHANGES: "bg-status-info",
+  NOTES_GENERATED: "bg-brand",
+  UNDER_REVIEW: "bg-status-warning",
+  APPROVED: "bg-status-success",
+  READY_TO_PUBLISH: "bg-status-warning",
+  PUBLISHED: "bg-status-success",
+  PARTIALLY_PUBLISHED: "bg-status-warning",
+  ARCHIVED: "bg-muted-foreground/40",
+};
+
+const STATUS_TEXT: Record<ProjectReleaseStatus, string> = {
+  DRAFT: "text-muted-foreground",
+  COLLECTING_CHANGES: "text-status-info",
+  NOTES_GENERATED: "text-brand-text",
+  UNDER_REVIEW: "text-status-warning",
+  APPROVED: "text-status-success",
+  READY_TO_PUBLISH: "text-status-warning",
+  PUBLISHED: "text-status-success",
+  PARTIALLY_PUBLISHED: "text-status-warning",
+  ARCHIVED: "text-muted-foreground",
 };
 
 function formatDate(iso: string | null | undefined): string {
@@ -87,11 +100,12 @@ export function ReleasesWorkspace({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const toast = useToast();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState("releases");
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
+  const setFeedback = (msg: { type: "success" | "error"; message: string } | null) => {
+    if (msg) toast.showToast(msg);
+  };
 
   // Filters
   const [projectFilter, setProjectFilter] = useState("ALL");
@@ -341,25 +355,6 @@ export function ReleasesWorkspace({
         ]}
       />
 
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
-            feedback.type === "error"
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
-            onClick={() => setFeedback(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
@@ -445,36 +440,37 @@ export function ReleasesWorkspace({
               {filteredReleases.map((rel) => (
                 <div
                   key={rel.id}
-                  className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 sm:flex-row sm:items-center sm:justify-between"
+                  className="group flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/35 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                        {rel.version}
+                      </span>
                       <Link
                         href={`/releases/${rel.id}`}
-                        className="text-sm font-semibold text-foreground hover:underline"
+                        className="truncate text-[13.5px] font-semibold text-foreground transition-colors group-hover:text-brand-text"
                       >
                         {rel.name}
                       </Link>
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        {rel.version}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] ${STATUS_BADGE[rel.status]}`}
-                      >
-                        {rel.status.replace(/_/g, " ")}
-                      </Badge>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <span className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
                         {rel.environment}
-                      </Badge>
+                      </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {rel.project.code} · {rel.repository?.fullName ?? "Project"} · branch{" "}
-                      <span className="font-mono">{rel.sourceBranch ?? "—"}</span> ·{" "}
+                      <span className="font-mono text-foreground/80">{rel.project.code}</span> ·{" "}
+                      <span className="font-mono">{rel.repository?.fullName ?? "Project"}</span> ·{" "}
+                      branch <span className="font-mono">{rel.sourceBranch ?? "Default"}</span> ·{" "}
                       {rel._count.changes} changes · {formatDate(rel.createdAt)}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-3">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${STATUS_TEXT[rel.status]}`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[rel.status]}`} />
+                      {rel.status.replace(/_/g, " ")}
+                    </span>
                     <Button size="sm" variant="outline" asChild>
                       <Link href={`/releases/${rel.id}`}>
                         Open
@@ -763,7 +759,7 @@ export function ReleasesWorkspace({
             Webhook receiver endpoint:{" "}
             <code className="font-mono text-foreground">/api/releases/webhooks/github</code>{" "}
             (events: <code className="font-mono">pull_request</code> &amp;{" "}
-            <code className="font-mono">push</code>). No background polling is used — release notes
+            <code className="font-mono">push</code>). No background polling is used. Release notes
             generate only when GitHub fires a webhook on your watched branches.
           </div>
 
@@ -930,9 +926,12 @@ export function ReleasesWorkspace({
                     <div className="flex flex-wrap items-center gap-2">
                       <Link
                         href={`/releases/${rel.id}`}
-                        className="text-sm font-semibold hover:underline"
+                        className="flex flex-wrap items-center gap-2 text-sm font-semibold hover:underline"
                       >
-                        {rel.project.code} {rel.version} — {rel.name}
+                        <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                          {rel.project.code} {rel.version}
+                        </span>
+                        <span>{rel.name}</span>
                       </Link>
                       <Badge variant="outline" className="text-[10px]">
                         {rel.environment}

@@ -15,10 +15,13 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, description, breadcrumbs, actions }: PageHeaderProps) {
   return (
-    <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-      <div className="space-y-1.5">
+    <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-end sm:justify-between">
+      <div className="space-y-1">
         {breadcrumbs && breadcrumbs.length > 0 && (
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
+          <nav
+            aria-label="Breadcrumb"
+            className="flex items-center gap-1 text-xs text-muted-foreground"
+          >
             {breadcrumbs.map((crumb, idx) => (
               <span key={`${crumb.label}-${idx}`} className="flex items-center gap-1">
                 {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />}
@@ -33,9 +36,13 @@ export function PageHeader({ title, description, breadcrumbs, actions }: PageHea
             ))}
           </nav>
         )}
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
+          {title}
+        </h1>
         {description && (
-          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+          <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground sm:text-sm">
+            {description}
+          </p>
         )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

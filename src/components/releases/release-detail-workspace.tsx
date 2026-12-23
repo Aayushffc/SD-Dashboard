@@ -39,6 +39,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import {
   addManualChangeAction,
   collectChangesAction,
@@ -49,11 +50,9 @@ import {
   retryPublicationAction,
   submitReleaseReviewAction,
   updateChangeAction,
-  updateReleaseAction,
   updateReleaseNoteAction,
 } from "@/lib/actions/releases";
 import type {
-  DeploymentState,
   ReleaseChangeCategory,
   ReleaseDetailRecord,
   ReleaseNoteAudience,
@@ -108,9 +107,7 @@ export function ReleaseDetailWorkspace({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState("notes");
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
+  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
 
   // Notes editor state
   const [selectedAudience, setSelectedAudience] = useState<ReleaseNoteAudience>(
@@ -136,18 +133,53 @@ export function ReleaseDetailWorkspace({
   const [chgCat, setChgCat] = useState<ReleaseChangeCategory>("IMPROVEMENTS");
   const [chgVis, setChgVis] = useState<ReleaseNoteVisibility>("INTERNAL_ONLY");
 
-  // Publish state
-  const [pubChangelog, setPubChangelog] = useState(true);
-  const [pubGitHub, setPubGitHub] = useState(Boolean(release.repository));
+  const changelogPub = useMemo(
+    () => release.publications.find((p) => p.targetType === "INTERNAL_CHANGELOG") ?? null,
+    [release.publications],
+  );
+  const githubPub = useMemo(
+    () => release.publications.find((p) => p.targetType === "GITHUB_RELEASE") ?? null,
+    [release.publications],
+  );
+  const destPubMap = useMemo(() => {
+    const map = new Map<string, ReleaseDetailRecord["publications"][number]>();
+    for (const p of release.publications) {
+      if (p.destination?.id && !map.has(p.destination.id)) {
+        map.set(p.destination.id, p);
+      }
+    }
+    return map;
+  }, [release.publications]);
+
+  // Publish state — only default-check unpublished targets
+  const [pubChangelog, setPubChangelog] = useState(
+    !release.publications.some(
+      (p) => p.targetType === "INTERNAL_CHANGELOG" && p.status === "PUBLISHED",
+    ),
+  );
+  const [pubGitHub, setPubGitHub] = useState(
+    Boolean(release.repository) &&
+      !release.publications.some(
+        (p) => p.targetType === "GITHUB_RELEASE" && p.status === "PUBLISHED",
+      ),
+  );
   const [pubDestIds, setPubDestIds] = useState<string[]>([]);
   const [approvalComment, setApprovalComment] = useState("");
 
   const projectDestinations = useMemo(
     () =>
       workspace.destinations.filter(
-        (d) => !d.project || d.project.id === release.project.id,
+        (d) => d.project?.id === release.project.id || d.channelType === "MICROSOFT_TEAMS",
       ),
     [workspace.destinations, release.project.id],
+  );
+  const teamsDestinations = useMemo(
+    () => projectDestinations.filter((d) => d.channelType === "MICROSOFT_TEAMS"),
+    [projectDestinations],
+  );
+  const emailDestinations = useMemo(
+    () => projectDestinations.filter((d) => d.channelType === "EMAIL"),
+    [projectDestinations],
   );
 
   function syncNoteFields(note: ReleaseDetailRecord["notes"][number] | null) {
@@ -228,20 +260,39 @@ export function ReleaseDetailWorkspace({
     });
   }
 
-  function handlePublish() {
+  function handlePublish(forceTarget?: {
+    changelog?: boolean;
+    github?: boolean;
+    destinationId?: string;
+  }) {
     setFeedback(null);
     startTransition(async () => {
       const res = await publishReleaseAction(release.id, {
         audience: currentNote?.audience ?? selectedAudience,
-        publishToChangelog: pubChangelog,
-        publishToGitHub: pubGitHub,
-        destinationIds: pubDestIds,
+        publishToChangelog: forceTarget ? Boolean(forceTarget.changelog) : pubChangelog,
+        publishToGitHub: forceTarget ? Boolean(forceTarget.github) : pubGitHub,
+        destinationIds: forceTarget
+          ? forceTarget.destinationId
+            ? [forceTarget.destinationId]
+            : []
+          : pubDestIds,
+        forceRepublish: Boolean(forceTarget),
       });
       if (!res.success) {
         setFeedback({ type: "error", message: res.error ?? "Publishing failed." });
         return;
       }
-      setFeedback({ type: "success", message: "Publishing triggered across selected destinations." });
+      if (!forceTarget) {
+        setPubDestIds([]);
+        setPubChangelog(false);
+        setPubGitHub(false);
+      }
+      setFeedback({
+        type: "success",
+        message: forceTarget
+          ? "Re-published release notes."
+          : "Published to selected destinations.",
+      });
       router.refresh();
     });
   }
@@ -265,6 +316,7 @@ export function ReleaseDetailWorkspace({
 
   return (
     <div className="space-y-6">
+      <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Button size="sm" variant="outline" asChild>
@@ -282,52 +334,7 @@ export function ReleaseDetailWorkspace({
             <span className="font-mono">branch: {release.sourceBranch}</span>
           )}
         </div>
-
-        {canEdit && (
-          <div className="flex items-center gap-2">
-            <Select
-              value={release.deploymentStatus}
-              onValueChange={(v) =>
-                startTransition(async () => {
-                  await updateReleaseAction(release.id, {
-                    deploymentStatus: v as DeploymentState,
-                  });
-                  router.refresh();
-                })
-              }
-            >
-              <SelectTrigger className="w-40 min-w-0 [&>span]:truncate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="NOT_DEPLOYED">Not Deployed</SelectItem>
-                <SelectItem value="DEPLOYING">Deploying</SelectItem>
-                <SelectItem value="DEPLOYED">Deployed</SelectItem>
-                <SelectItem value="FAILED">Deploy Failed</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
       </div>
-
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-xs ${
-            feedback.type === "error"
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            className="ml-4 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
-            onClick={() => setFeedback(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList>
@@ -597,150 +604,431 @@ export function ReleaseDetailWorkspace({
         </TabsContent>
 
         {/* TAB 3: Publish */}
-        <TabsContent value="publish" className="space-y-5">
-          {canApprove && (
-            <div className="space-y-4 rounded-lg border border-border bg-card p-5 text-xs">
-              <h3 className="text-sm font-semibold">Publish Release Notes</h3>
+        <TabsContent value="publish" className="space-y-6">
+          {/* Signal Summary Strip */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                label: "Microsoft Teams",
+                doneCount: teamsDestinations.filter(
+                  (d) => destPubMap.get(d.id)?.status === "PUBLISHED",
+                ).length,
+                totalCount: teamsDestinations.length,
+                emptyText: "No channels linked",
+              },
+              {
+                label: "GitHub Releases",
+                doneCount: githubPub?.status === "PUBLISHED" ? 1 : 0,
+                totalCount: release.repository ? 1 : 0,
+                failed: githubPub?.status === "FAILED",
+                emptyText: "No repo linked",
+              },
+              {
+                label: "Email Lists",
+                doneCount: emailDestinations.filter(
+                  (d) => destPubMap.get(d.id)?.status === "PUBLISHED",
+                ).length,
+                totalCount: emailDestinations.length,
+                emptyText: "No email lists",
+              },
+              {
+                label: "Changelog",
+                doneCount: changelogPub?.status === "PUBLISHED" ? 1 : 0,
+                totalCount: 1,
+                emptyText: "Not published",
+              },
+            ].map((sig) => (
+              <div
+                key={sig.label}
+                className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3 text-xs"
+              >
+                <span className="font-medium text-muted-foreground">{sig.label}</span>
+                {sig.totalCount === 0 ? (
+                  <span className="text-[11px] text-muted-foreground">{sig.emptyText}</span>
+                ) : sig.failed ? (
+                  <Badge variant="destructive" className="text-[10px]">
+                    Failed
+                  </Badge>
+                ) : sig.doneCount > 0 ? (
+                  <Badge
+                    variant="outline"
+                    className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                  >
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {sig.totalCount > 1 ? `${sig.doneCount}/${sig.totalCount} Sent` : "Published"}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                    Not Sent
+                  </Badge>
+                )}
+              </div>
+            ))}
+          </div>
 
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pubChangelog}
-                    onChange={(e) => setPubChangelog(e.target.checked)}
-                  />
-                  <span>Publish to Internal Engineering Changelog</span>
-                </label>
+          {!currentNote ? (
+            <EmptySection
+              icon={Sparkles}
+              title="Generate release notes first"
+              description="Generate or write release notes in the Release Notes tab before publishing."
+              action={
+                <Button size="sm" onClick={() => setActiveTab("notes")}>
+                  Go to Release Notes
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-5">
+              {/* 1. Microsoft Teams Channels */}
+              <div className="space-y-3 rounded-lg border border-border bg-card p-5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">Microsoft Teams Channels</h3>
+                    <p className="text-muted-foreground">
+                      Post formatted Adaptive Card release notes directly to Teams.
+                    </p>
+                  </div>
+                  <Button size="sm" variant="outline" asChild>
+                    <Link href={`/projects/${release.project.id}?tab=channels`}>
+                      Manage Channels
+                    </Link>
+                  </Button>
+                </div>
 
-                {release.repository && (
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pubGitHub}
-                      onChange={(e) => setPubGitHub(e.target.checked)}
-                    />
-                    <span>
-                      Publish GitHub Release ({release.repository.fullName} · tag{" "}
-                      <span className="font-mono">
-                        {release.targetTag || `v${release.version}`}
-                      </span>
-                      )
-                    </span>
-                  </label>
+                {teamsDestinations.length === 0 ? (
+                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-muted-foreground">
+                    No Microsoft Teams channels connected yet. Add one in{" "}
+                    <Link
+                      href={`/projects/${release.project.id}?tab=channels`}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {release.project.name} &rarr; Channels &amp; Emails
+                    </Link>
+                    .
+                  </p>
+                ) : (
+                  <HairlineList>
+                    {teamsDestinations.map((dest) => {
+                      const pub = destPubMap.get(dest.id);
+                      const isDone = pub?.status === "PUBLISHED";
+                      const isFailed = pub?.status === "FAILED";
+                      const checked = pubDestIds.includes(dest.id);
+
+                      return (
+                        <div
+                          key={dest.id}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                        >
+                          <label
+                            className={`flex items-center gap-2.5 ${
+                              isDone ? "cursor-default" : "cursor-pointer"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={isDone || !canEdit}
+                              checked={isDone ? true : checked}
+                              onChange={() =>
+                                setPubDestIds((prev) =>
+                                  checked
+                                    ? prev.filter((x) => x !== dest.id)
+                                    : [...prev, dest.id],
+                                )
+                              }
+                            />
+                            <div>
+                              <span className="font-medium text-foreground">{dest.name}</span>
+                              {dest.project && (
+                                <span className="ml-2 text-[11px] text-muted-foreground">
+                                  ({dest.project.code})
+                                </span>
+                              )}
+                              {isFailed && pub?.errorMessage && (
+                                <p className="text-[11px] text-destructive">{pub.errorMessage}</p>
+                              )}
+                            </div>
+                          </label>
+
+                          <div className="flex items-center gap-2">
+                            {isDone ? (
+                              <>
+                                <Badge
+                                  variant="outline"
+                                  className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                                >
+                                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                                  Sent {pub?.publishedAt ? `· ${formatDateTime(pub.publishedAt)}` : ""}
+                                </Badge>
+                                {canEdit && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2.5 text-[11px]"
+                                    disabled={isPending}
+                                    onClick={() => handlePublish({ destinationId: dest.id })}
+                                  >
+                                    Re-send
+                                  </Button>
+                                )}
+                              </>
+                            ) : isFailed ? (
+                              <>
+                                <Badge variant="destructive" className="text-[10px]">
+                                  Failed
+                                </Badge>
+                                {canEdit && pub && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2.5 text-[11px]"
+                                    disabled={isPending}
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        await retryPublicationAction(release.id, pub.id);
+                                        router.refresh();
+                                      })
+                                    }
+                                  >
+                                    <RotateCcw className="mr-1 h-3 w-3" />
+                                    Retry
+                                  </Button>
+                                )}
+                              </>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                Ready
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </HairlineList>
                 )}
               </div>
 
-              {projectDestinations.length > 0 && (
-                <div className="space-y-2">
-                  <p className="font-medium">Project Delivery Channels (Teams / Email):</p>
-                  <div className="flex flex-wrap gap-2">
-                    {projectDestinations.map((dest) => {
-                      const active = pubDestIds.includes(dest.id);
-                      return (
-                        <button
-                          key={dest.id}
-                          type="button"
-                          onClick={() =>
-                            setPubDestIds((prev) =>
-                              prev.includes(dest.id)
-                                ? prev.filter((x) => x !== dest.id)
-                                : [...prev, dest.id],
-                            )
-                          }
-                          className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] transition-colors ${
-                            active
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+              {/* 2. Email Lists, GitHub Releases & Changelog */}
+              <div className="space-y-3 rounded-lg border border-border bg-card p-5 text-xs">
+                <h3 className="text-sm font-semibold">GitHub Releases, Email &amp; Changelog</h3>
+
+                <HairlineList>
+                  {/* GitHub Release Row */}
+                  {release.repository && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                      <label
+                        className={`flex items-center gap-2.5 ${
+                          githubPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={githubPub?.status === "PUBLISHED" || !canEdit}
+                          checked={githubPub?.status === "PUBLISHED" ? true : pubGitHub}
+                          onChange={(e) => setPubGitHub(e.target.checked)}
+                        />
+                        <div>
+                          <span className="font-medium text-foreground">
+                            GitHub Releases ({release.repository.fullName})
+                          </span>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            Tag: {release.targetTag || `v${release.version}`}
+                          </p>
+                          {githubPub?.status === "FAILED" && githubPub.errorMessage && (
+                            <p className="text-[11px] text-destructive">{githubPub.errorMessage}</p>
+                          )}
+                        </div>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {githubPub?.status === "PUBLISHED" ? (
+                          <>
+                            {githubPub.externalUrl && (
+                              <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" asChild>
+                                <a href={githubPub.externalUrl} target="_blank" rel="noreferrer">
+                                  View Release <ExternalLink className="ml-1 h-3 w-3" />
+                                </a>
+                              </Button>
+                            )}
+                            <Badge
+                              variant="outline"
+                              className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                            >
+                              <CheckCircle2 className="mr-1 h-3 w-3" />
+                              Published
+                            </Badge>
+                            {canEdit && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2.5 text-[11px]"
+                                disabled={isPending}
+                                onClick={() => handlePublish({ github: true })}
+                              >
+                                Update
+                              </Button>
+                            )}
+                          </>
+                        ) : githubPub?.status === "FAILED" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-[11px]"
+                            disabled={isPending}
+                            onClick={() =>
+                              startTransition(async () => {
+                                await retryPublicationAction(release.id, githubPub.id);
+                                router.refresh();
+                              })
+                            }
+                          >
+                            <RotateCcw className="mr-1 h-3 w-3" />
+                            Retry
+                          </Button>
+                        ) : (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                            Not Published
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Project Email Lists */}
+                  {emailDestinations.map((dest) => {
+                    const pub = destPubMap.get(dest.id);
+                    const isDone = pub?.status === "PUBLISHED";
+                    const isFailed = pub?.status === "FAILED";
+                    const checked = pubDestIds.includes(dest.id);
+
+                    return (
+                      <div
+                        key={dest.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <label
+                          className={`flex items-center gap-2.5 ${
+                            isDone ? "cursor-default" : "cursor-pointer"
                           }`}
                         >
-                          {dest.name} ({dest.channelType})
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                          <input
+                            type="checkbox"
+                            disabled={isDone || !canEdit}
+                            checked={isDone ? true : checked}
+                            onChange={() =>
+                              setPubDestIds((prev) =>
+                                checked ? prev.filter((x) => x !== dest.id) : [...prev, dest.id],
+                              )
+                            }
+                          />
+                          <div>
+                            <span className="font-medium text-foreground">Email: {dest.name}</span>
+                            {isFailed && pub?.errorMessage && (
+                              <p className="text-[11px] text-destructive">{pub.errorMessage}</p>
+                            )}
+                          </div>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {isDone ? (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                              >
+                                <CheckCircle2 className="mr-1 h-3 w-3" />
+                                Sent
+                              </Badge>
+                              {canEdit && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 px-2.5 text-[11px]"
+                                  disabled={isPending}
+                                  onClick={() => handlePublish({ destinationId: dest.id })}
+                                >
+                                  Re-send
+                                </Button>
+                              )}
+                            </>
+                          ) : isFailed && pub ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px]"
+                              disabled={isPending}
+                              onClick={() =>
+                                startTransition(async () => {
+                                  await retryPublicationAction(release.id, pub.id);
+                                  router.refresh();
+                                })
+                              }
+                            >
+                              <RotateCcw className="mr-1 h-3 w-3" />
+                              Retry
+                            </Button>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                              Not Sent
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
 
-              <div>
-                <Button size="sm" disabled={isPending || !currentNote} onClick={handlePublish}>
-                  {isPending ? (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Send className="mr-1.5 h-3.5 w-3.5" />
-                  )}
-                  Publish Now
-                </Button>
+                  {/* Internal Changelog Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    <label
+                      className={`flex items-center gap-2.5 ${
+                        changelogPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={changelogPub?.status === "PUBLISHED" || !canEdit}
+                        checked={changelogPub?.status === "PUBLISHED" ? true : pubChangelog}
+                        onChange={(e) => setPubChangelog(e.target.checked)}
+                      />
+                      <span className="font-medium text-foreground">
+                        Internal Engineering Changelog
+                      </span>
+                    </label>
+                    {changelogPub?.status === "PUBLISHED" ? (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="mr-1 h-3 w-3" />
+                        Published
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Not Published
+                      </Badge>
+                    )}
+                  </div>
+                </HairlineList>
+
+                {canEdit && (
+                  <div className="flex items-center justify-end pt-2">
+                    <Button
+                      size="sm"
+                      disabled={
+                        isPending ||
+                        (!pubChangelog && !pubGitHub && pubDestIds.length === 0)
+                      }
+                      onClick={() => handlePublish()}
+                    >
+                      {isPending ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Publish Selected
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           )}
-
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Publication Status
-            </h4>
-            {release.publications.length === 0 ? (
-              <EmptySection
-                icon={Send}
-                title="Not published yet"
-                description="Select destinations above and click Publish Now."
-              />
-            ) : (
-              <HairlineList>
-                {release.publications.map((pub) => (
-                  <div
-                    key={pub.id}
-                    className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{pub.targetName}</span>
-                        {pub.externalUrl && (
-                          <a
-                            href={pub.externalUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline"
-                          >
-                            View <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        {pub.errorMessage || pub.providerResponse || pub.targetType}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={pub.status === "PUBLISHED" ? "default" : "destructive"}
-                        className="text-[10px]"
-                      >
-                        {pub.status === "PUBLISHED" && (
-                          <CheckCircle2 className="mr-1 h-3 w-3" />
-                        )}
-                        {pub.status}
-                      </Badge>
-                      {pub.status === "FAILED" && canEdit && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={() =>
-                            startTransition(async () => {
-                              await retryPublicationAction(release.id, pub.id);
-                              router.refresh();
-                            })
-                          }
-                        >
-                          <RotateCcw className="mr-1 h-3 w-3" />
-                          Retry
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </HairlineList>
-            )}
-          </div>
         </TabsContent>
 
         {/* TAB 4: Activity History */}

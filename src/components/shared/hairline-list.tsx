@@ -12,7 +12,7 @@ export function HairlineList({
   return (
     <div
       className={cn(
-        "divide-y divide-border/60 rounded-lg border border-border/60 bg-background",
+        "divide-y divide-border/70 overflow-hidden rounded-[10px] border border-border bg-card",
         className,
       )}
     >
@@ -33,11 +33,13 @@ export function EmptySection({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-12 text-center">
-      {Icon && <Icon className="mb-2.5 h-8 w-8 text-muted-foreground/60" />}
-      <p className="text-sm font-medium text-foreground">{title}</p>
+    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-border bg-card/40 px-6 py-10 text-center">
+      {Icon && <Icon className="mb-2.5 h-7 w-7 text-muted-foreground/55" />}
+      <p className="text-[13px] font-medium text-foreground">{title}</p>
       {description && (
-        <p className="mt-1 max-w-sm text-xs text-muted-foreground">{description}</p>
+        <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
+          {description}
+        </p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>

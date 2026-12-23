@@ -39,6 +39,7 @@ async function request<T>(
     token?: string | null;
     body?: unknown;
     headers?: Record<string, string>;
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
   const baseUrl = getBackendBaseUrl();
@@ -60,11 +61,11 @@ async function request<T>(
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       cache: 'no-store',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 30000),
     });
   } catch {
     throw new BackendApiError(
-      `Unable to reach backend API at ${baseUrl}. Ensure SD-dashboard-BE is running.`,
+      'Unable to connect to the workspace service right now. Please try again in a moment.',
       503,
     );
   }
@@ -91,8 +92,12 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
-export function apiGet<T>(path: string, token?: string | null): Promise<T> {
-  return request<T>('GET', path, { token });
+export function apiGet<T>(
+  path: string,
+  token?: string | null,
+  timeoutMs?: number,
+): Promise<T> {
+  return request<T>('GET', path, { token, timeoutMs });
 }
 
 export function apiPost<T>(

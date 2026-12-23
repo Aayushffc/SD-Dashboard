@@ -36,7 +36,7 @@ async function ModulesAndRoadmapContent({
     <div className="space-y-8 animate-enter">
       <PageHeader
         title="Modules & Roadmap"
-        description="Platform modules linked directly to releases R1–R5 and delivery milestones."
+        description="Platform modules linked directly to releases and delivery milestones."
       />
 
       {!modulesData || !roadmapData ? (
@@ -44,12 +44,8 @@ async function ModulesAndRoadmapContent({
       ) : (
         <Tabs defaultValue={defaultTab} className="space-y-6">
           <TabsList>
-            <TabsTrigger value="modules">
-              Modules ({modulesData.modules.length})
-            </TabsTrigger>
-            <TabsTrigger value="roadmap">
-              Roadmap &amp; Releases ({roadmapData.releases.length})
-            </TabsTrigger>
+            <TabsTrigger value="modules">Modules</TabsTrigger>
+            <TabsTrigger value="roadmap">Roadmap &amp; Releases</TabsTrigger>
           </TabsList>
 
           <TabsContent value="modules">

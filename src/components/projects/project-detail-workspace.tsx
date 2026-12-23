@@ -91,7 +91,10 @@ interface ProjectDetailWorkspaceProps {
   hasGitHubAuth: boolean;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   canEdit: boolean;
+  initialTab?: string;
 }
+
+const VALID_TABS = new Set(["overview", "repositories", "board", "releases", "channels"]);
 
 export function ProjectDetailWorkspace({
   project,
@@ -99,10 +102,13 @@ export function ProjectDetailWorkspace({
   hasGitHubAuth,
   azureDefaults,
   canEdit,
+  initialTab,
 }: ProjectDetailWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(
+    initialTab && VALID_TABS.has(initialTab) ? initialTab : "overview",
+  );
   const [feedback, setFeedback] = useState<ToastMessage | null>(null);
 
   // Edit & Delete Project state
@@ -541,8 +547,7 @@ export function ProjectDetailWorkspace({
                     </Button>
                     <Button
                       size="sm"
-                      variant="ghost"
-                      className="text-destructive hover:text-destructive"
+                      variant="destructive"
                       onClick={() => setDeleteProjectOpen(true)}
                     >
                       <Trash2 className="mr-1.5 h-3 w-3" />
@@ -682,13 +687,13 @@ export function ProjectDetailWorkspace({
                         disabled={isPending}
                         onClick={() => handleInspectRepo(repo.id)}
                       >
-                        <Play className="mr-1 h-3 w-3" />
-                        Actions &amp; Docs
+                        <Eye className="mr-1 h-3 w-3" />
+                        View
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        variant="outline"
+                        className="h-8 w-8 p-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
                         onClick={() => setDeletingRepoId(repo.id)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1073,8 +1078,8 @@ export function ProjectDetailWorkspace({
                     {canEdit && (
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="h-7 w-7 p-0 text-destructive"
+                        variant="outline"
+                        className="h-7 w-7 p-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
                         onClick={() => handleDeleteChannel(dest.id)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1090,7 +1095,7 @@ export function ProjectDetailWorkspace({
 
       {/* Connect GitHub Repo Dialog */}
       <Dialog open={connectRepoOpen} onOpenChange={setConnectRepoOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Connect GitHub Repository</DialogTitle>
             <DialogDescription>
@@ -1113,7 +1118,7 @@ export function ProjectDetailWorkspace({
               </Button>
             </div>
             {hasGitHubAuth && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <Button
                   type="button"
                   size="sm"
@@ -1124,130 +1129,74 @@ export function ProjectDetailWorkspace({
                   {loadingAvailable && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                   Browse Accessible Repositories
                 </Button>
-                {availableRepos.length > 0 && (
-                  <div className="max-h-48 overflow-y-auto rounded-md border border-border divide-y divide-border/60">
-                    {availableRepos.map((r) => (
-                      <div
-                        key={r.id}
-                        className="flex items-center justify-between px-3 py-1.5 text-xs"
-                      >
-                        <span className="truncate font-mono">{r.fullName}</span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={isPending}
-                          onClick={() => handleConnectRepo(r.fullName)}
+                {availableRepos.length > 0 && (() => {
+                  const connectedSet = new Set(
+                    project.repositories.map((pr) => pr.fullName.toLowerCase()),
+                  );
+                  const unlinked = availableRepos.filter(
+                    (r) => !connectedSet.has(r.fullName.toLowerCase()),
+                  );
+                  if (unlinked.length === 0) {
+                    return (
+                      <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                        All accessible repositories are already connected to this project.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
+                      {unlinked.map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between px-3 py-2 text-xs"
                         >
-                          Connect
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                          <span className="truncate font-mono">{r.fullName}</span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() => handleConnectRepo(r.fullName)}
+                          >
+                            Connect
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* Inspect Repo Actions & Docs Dialog */}
+      {/* Inspect Repo View Dialog (2 Tabs: Actions | Docs) */}
       <Dialog open={inspectOpen} onOpenChange={setInspectOpen}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{inspectRepoDetails?.repository.fullName}</DialogTitle>
             <DialogDescription>
-              Run GitHub Actions workflows or import markdown documentation into {project.code}.
+              Manage GitHub Actions workflows and preview or import documentation into {project.code}.
             </DialogDescription>
           </DialogHeader>
           {inspectRepoDetails && (
-            <div className="space-y-5 text-xs">
-              <div className="space-y-2.5 rounded-md border border-border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">
-                    Markdown Docs ({inspectRepoDetails.docFiles.length} discovered)
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isPending || selectedDocPaths.length === 0}
-                    onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
-                  >
-                    Import Selected ({selectedDocPaths.length})
-                  </Button>
-                </div>
-                {inspectRepoDetails.docFiles.length === 0 ? (
-                  <p className="text-muted-foreground">No markdown files discovered in this repository.</p>
-                ) : (
-                  <div className="max-h-40 divide-y divide-border overflow-y-auto rounded border border-border">
-                    {inspectRepoDetails.docFiles.map((doc) => {
-                      const checked = selectedDocPaths.includes(doc.path);
-                      return (
-                        <div
-                          key={doc.path}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5"
-                        >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setSelectedDocPaths((prev) =>
-                                  checked
-                                    ? prev.filter((p) => p !== doc.path)
-                                    : [...prev, doc.path],
-                                )
-                              }
-                            />
-                            <span className="truncate font-mono">{doc.path}</span>
-                          </label>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-[11px]"
-                            disabled={loadingPreview}
-                            onClick={() =>
-                              handlePreviewRepoDoc(inspectRepoDetails.repository.id, doc.path)
-                            }
-                          >
-                            <Eye className="mr-1 h-3 w-3" />
-                            Preview
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+            <Tabs defaultValue="actions" className="space-y-4 text-xs">
+              <TabsList>
+                <TabsTrigger value="actions">Actions</TabsTrigger>
+                <TabsTrigger value="docs">Docs</TabsTrigger>
+              </TabsList>
 
-                {previewDoc && (
-                  <div className="space-y-1.5 rounded border border-border bg-muted/20 p-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-medium">{previewDoc.path} (Read-only Preview)</span>
-                      <button
-                        type="button"
-                        className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() => setPreviewDoc(null)}
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap text-[11px] text-muted-foreground">
-                      {previewDoc.content}
-                    </pre>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="font-semibold">GitHub Workflows</h4>
+              <TabsContent value="actions" className="space-y-4">
                 {inspectRepoDetails.workflows.length === 0 ? (
-                  <p className="text-muted-foreground">No workflows found.</p>
+                  <p className="rounded-md border border-dashed border-border px-3 py-4 text-muted-foreground">
+                    No GitHub Actions workflows found in this repository.
+                  </p>
                 ) : (
-                  <div className="divide-y divide-border rounded-md border border-border">
+                  <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
                     {inspectRepoDetails.workflows.map((wf) => (
                       <div
                         key={wf.id}
-                        className="flex items-center justify-between px-3 py-2"
+                        className="flex items-center justify-between px-3 py-2.5"
                       >
                         <div>
                           <p className="font-medium">{wf.name}</p>
@@ -1266,6 +1215,7 @@ export function ProjectDetailWorkspace({
                               setDispatchInputs(init);
                             }}
                           >
+                            <Play className="mr-1 h-3 w-3" />
                             Dispatch
                           </Button>
                         )}
@@ -1273,52 +1223,134 @@ export function ProjectDetailWorkspace({
                     ))}
                   </div>
                 )}
-              </div>
 
-              {dispatchWf && (
-                <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
-                  <p className="font-semibold">Run {dispatchWf.name}</p>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Branch / Ref</Label>
-                    <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
-                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {inspectRepoDetails.branches.map((b) => (
-                          <SelectItem key={b} value={b}>
-                            {b}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {dispatchWf.inputs.map((inp) => (
-                    <div key={inp.name} className="space-y-1">
-                      <Label className="text-xs">{inp.name}</Label>
-                      <Input
-                        value={dispatchInputs[inp.name] ?? ""}
-                        onChange={(e) =>
-                          setDispatchInputs((prev) => ({
-                            ...prev,
-                            [inp.name]: e.target.value,
-                          }))
-                        }
-                        placeholder={inp.description ?? ""}
-                      />
+                {dispatchWf && (
+                  <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3.5">
+                    <p className="font-semibold">Run {dispatchWf.name}</p>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Branch / Ref</Label>
+                      <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
+                        <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {inspectRepoDetails.branches.map((b) => (
+                            <SelectItem key={b} value={b}>
+                              {b}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
-                  ))}
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => setDispatchWf(null)}>
-                      Cancel
-                    </Button>
-                    <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>
-                      Trigger Workflow
-                    </Button>
+                    {dispatchWf.inputs.map((inp) => (
+                      <div key={inp.name} className="space-y-1">
+                        <Label className="text-xs">{inp.name}</Label>
+                        <Input
+                          value={dispatchInputs[inp.name] ?? ""}
+                          onChange={(e) =>
+                            setDispatchInputs((prev) => ({
+                              ...prev,
+                              [inp.name]: e.target.value,
+                            }))
+                          }
+                          placeholder={inp.description ?? ""}
+                        />
+                      </div>
+                    ))}
+                    <div className="flex justify-end gap-2">
+                      <Button size="sm" variant="outline" onClick={() => setDispatchWf(null)}>
+                        Cancel
+                      </Button>
+                      <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>
+                        Trigger Workflow
+                      </Button>
+                    </div>
                   </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="docs" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-muted-foreground">
+                    {inspectRepoDetails.docFiles.length} markdown file(s) discovered
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending || selectedDocPaths.length === 0}
+                    onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
+                  >
+                    Import Selected ({selectedDocPaths.length})
+                  </Button>
                 </div>
-              )}
-            </div>
+
+                {inspectRepoDetails.docFiles.length === 0 ? (
+                  <p className="rounded-md border border-dashed border-border px-3 py-4 text-muted-foreground">
+                    No markdown files discovered in this repository.
+                  </p>
+                ) : (
+                  <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                    {inspectRepoDetails.docFiles.map((doc) => {
+                      const checked = selectedDocPaths.includes(doc.path);
+                      return (
+                        <div
+                          key={doc.path}
+                          className="flex items-center justify-between gap-2 px-3 py-2"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedDocPaths((prev) =>
+                                  checked
+                                    ? prev.filter((p) => p !== doc.path)
+                                    : [...prev, doc.path],
+                                )
+                              }
+                            />
+                            <span className="truncate font-mono">{doc.path}</span>
+                          </label>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-[11px]"
+                            disabled={loadingPreview}
+                            onClick={() =>
+                              handlePreviewRepoDoc(inspectRepoDetails.repository.id, doc.path)
+                            }
+                          >
+                            <Eye className="mr-1 h-3 w-3" />
+                            Preview
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {previewDoc && (
+                  <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-medium">
+                        {previewDoc.path} (Read-only Preview)
+                      </span>
+                      <button
+                        type="button"
+                        className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                        onClick={() => setPreviewDoc(null)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap text-[11px] text-muted-foreground">
+                      {previewDoc.content}
+                    </pre>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
           )}
         </DialogContent>
       </Dialog>

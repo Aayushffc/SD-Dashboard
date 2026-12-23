@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { PageHeader } from "@/components/shared/page-header";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ReleasesWorkspace } from "@/components/releases/releases-workspace";
@@ -20,7 +21,12 @@ async function ReleasesContent() {
   }
 
   return (
-    <div className="animate-enter">
+    <div className="space-y-6 animate-enter">
+      <PageHeader
+        title="Release Management"
+        description="Manage versions, change collection, release notes, and publishing across channels."
+      />
+
       {!data ? (
         <DbSetupNotice errorMessage={dbError} />
       ) : (

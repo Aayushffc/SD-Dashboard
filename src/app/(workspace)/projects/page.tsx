@@ -50,7 +50,7 @@ async function ProjectsContent({
     <div className="space-y-8">
       <PageHeader
         title="Projects"
-        description="Central hub for every software project — connect GitHub repositories, Azure Boards, Release Notes, and delivery channels."
+        description="Central hub for every software project with connected GitHub repositories, Azure Boards, Release Notes, and delivery channels."
       />
 
       {!projectsData ? (

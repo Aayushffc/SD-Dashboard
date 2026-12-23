@@ -102,7 +102,7 @@ function IntegrationRow({
       {active ? (
         <Badge
           variant="outline"
-          className="shrink-0 gap-1 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+          className="shrink-0 gap-1 border-status-success/30 bg-status-success/10 text-status-success"
         >
           <CheckCircle2 className="h-3 w-3" />
           Configured
@@ -285,7 +285,7 @@ export function SettingsWorkspace({
         <TabsContent value="general">
           <form
             onSubmit={handleSaveWorkspace}
-            className="max-w-2xl space-y-4 rounded-lg border border-border/60 bg-background p-5"
+            className="max-w-2xl space-y-4 rounded-[10px] border border-border bg-card p-6"
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -370,7 +370,7 @@ export function SettingsWorkspace({
                 {backendStatus.state === "online" && (
                   <Badge
                     variant="outline"
-                    className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                    className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
                   >
                     Active ({backendStatus.latencyMs}ms)
                   </Badge>

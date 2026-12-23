@@ -46,7 +46,9 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { useToast } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
+import { PageHeader } from "@/components/shared/page-header";
 import {
   approveDeliveryAction,
   cancelDeliveryAction,
@@ -174,19 +176,19 @@ function extractVariables(subject: string, body: string): string[] {
 }
 
 function ChannelIcon({ channel }: { channel: DeliveryChannelType }) {
-  if (channel === "EMAIL") return <Mail className="h-3.5 w-3.5 shrink-0 text-sky-500" />;
+  if (channel === "EMAIL") return <Mail className="h-3.5 w-3.5 shrink-0 text-status-info" />;
   if (channel === "MICROSOFT_TEAMS")
-    return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-indigo-500" />;
-  return <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />;
+    return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-brand-text" />;
+  return <FileText className="h-3.5 w-3.5 shrink-0 text-status-success" />;
 }
 
 function ScheduleStatusBadge({ status }: { status: ScheduleStatus }) {
   const styles: Record<ScheduleStatus, string> = {
-    ACTIVE: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-    PAUSED: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+    ACTIVE: "bg-status-success/10 text-status-success border-status-success/30",
+    PAUSED: "bg-status-warning/10 text-status-warning border-status-warning/30",
     DRAFT: "bg-muted text-muted-foreground border-border",
-    COMPLETED: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
-    CANCELLED: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30",
+    COMPLETED: "bg-status-info/10 text-status-info border-status-info/30",
+    CANCELLED: "bg-status-error/10 text-status-error border-status-error/30",
   };
   return (
     <Badge variant="outline" className={`text-[11px] font-medium ${styles[status]}`}>
@@ -197,12 +199,12 @@ function ScheduleStatusBadge({ status }: { status: ScheduleStatus }) {
 
 function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
   const styles: Record<DeliveryStatus, string> = {
-    SENT: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-    FAILED: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30",
-    PARTIALLY_FAILED: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-    RETRY_SCHEDULED: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-    AWAITING_APPROVAL: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/30",
-    PROCESSING: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
+    SENT: "bg-status-success/10 text-status-success border-status-success/30",
+    FAILED: "bg-status-error/10 text-status-error border-status-error/30",
+    PARTIALLY_FAILED: "bg-status-warning/10 text-status-warning border-status-warning/30",
+    RETRY_SCHEDULED: "bg-status-warning/10 text-status-warning border-status-warning/30",
+    AWAITING_APPROVAL: "bg-brand-subtle text-brand-text border-brand/30",
+    PROCESSING: "bg-status-info/10 text-status-info border-status-info/30",
     QUEUED: "bg-muted text-muted-foreground border-border",
     CANCELLED: "bg-muted text-muted-foreground border-border",
   };
@@ -228,14 +230,7 @@ export function SchedulerWorkspace({
   const [deliveryFilter, setDeliveryFilter] = useState<string>("ALL");
   const [deliverySearch, setDeliverySearch] = useState("");
   const [deliveryTypeFilter, setDeliveryTypeFilter] = useState<string>("ALL");
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
-
-  const notify = {
-    success: (message: string) => setFeedback({ type: "success", message }),
-    error: (message: string) => setFeedback({ type: "error", message }),
-  };
+  const notify = useToast();
 
   // Composer modal (handles Send Now & New Schedule)
   const [composerOpen, setComposerOpen] = useState(false);
@@ -706,55 +701,29 @@ export function SchedulerWorkspace({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-0.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Scheduling & Delivery
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Schedule engineering updates, release notes, and event alerts across Email, Microsoft
-            Teams, and the dashboard.
-          </p>
-        </div>
-        {canEdit && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => openComposer(true)}
-              disabled={isPending}
-            >
-              <Send className="mr-1.5 h-3.5 w-3.5" />
-              Send Now
-            </Button>
-            <Button size="sm" onClick={() => openComposer(false)} disabled={isPending}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              New Schedule
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-md border px-3.5 py-2 text-xs ${
-            feedback.type === "error"
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            className="ml-4 font-medium opacity-75 hover:opacity-100"
-            onClick={() => setFeedback(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      <PageHeader
+        title="Scheduling & Delivery"
+        description="Schedule engineering updates, release notes, and event alerts across Email, Microsoft Teams, and the dashboard."
+        actions={
+          canEdit ? (
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => openComposer(true)}
+                disabled={isPending}
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                Send Now
+              </Button>
+              <Button size="sm" onClick={() => openComposer(false)} disabled={isPending}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                New Schedule
+              </Button>
+            </div>
+          ) : undefined
+        }
+      />
 
       {/* Shared Underline Tab Bar */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabKey)}>
@@ -791,7 +760,7 @@ export function SchedulerWorkspace({
             <span className="inline-flex items-center gap-1.5">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  initialData.providerStatus.smtpConfigured ? "bg-emerald-500" : "bg-amber-500"
+                  initialData.providerStatus.smtpConfigured ? "bg-status-success" : "bg-status-warning"
                 }`}
               />
               Email ({initialData.providerStatus.smtpConfigured ? "SMTP Connected" : "Simulated"})
@@ -803,14 +772,14 @@ export function SchedulerWorkspace({
                   initialData.destinations.some(
                     (d) => d.channelType === "MICROSOFT_TEAMS" && Boolean(d.teamsWebhookUrl),
                   )
-                    ? "bg-emerald-500"
-                    : "bg-amber-500"
+                    ? "bg-status-success"
+                    : "bg-status-warning"
                 }`}
               />
               Microsoft Teams
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="h-2 w-2 rounded-full bg-status-success" />
               Dashboard Log
             </span>
           </div>
@@ -865,7 +834,7 @@ export function SchedulerWorkspace({
                   View history
                 </button>
               </div>
-              <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-background">
+              <HairlineList>
                 {initialData.executions.length === 0 ? (
                   <p className="p-4 text-xs text-muted-foreground">No deliveries recorded yet.</p>
                 ) : (
@@ -886,7 +855,7 @@ export function SchedulerWorkspace({
                     </div>
                   ))
                 )}
-              </div>
+              </HairlineList>
             </div>
           </div>
         </div>
@@ -1416,7 +1385,7 @@ export function SchedulerWorkspace({
           <DialogHeader>
             <DialogTitle>{isAdHocMode ? "Send Update" : "New Schedule"}</DialogTitle>
             <DialogDescription>
-              Pick a content type and project — matching template and project channels load
+              Pick a content type and project. Matching template and project channels load
               automatically.
             </DialogDescription>
           </DialogHeader>
@@ -2035,7 +2004,7 @@ export function SchedulerWorkspace({
                   onChange={(e) => setDestName(e.target.value)}
                   placeholder={
                     destChannel === "MICROSOFT_TEAMS"
-                      ? "e.g., Tapsy – Releases Channel"
+                      ? "e.g., Releases Channel"
                       : "e.g., Client Stakeholders"
                   }
                 />
@@ -2098,7 +2067,7 @@ export function SchedulerWorkspace({
               <div className="space-y-4">
                 <div className="space-y-1.5">
                   <Label className="text-xs text-muted-foreground">
-                    Recipients (To — comma or newline separated)
+                    Recipients (To, comma or newline separated)
                   </Label>
                   <Textarea
                     rows={3}

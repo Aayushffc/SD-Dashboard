@@ -483,77 +483,108 @@ export function ProjectsWorkspace({
           }
         />
       ) : (
-        <HairlineList>
+        <div className="divide-y divide-border/70 border-y border-border/70">
           {projects.map((proj) => (
             <div
               key={proj.id}
               onClick={() => router.push(`/projects/${proj.id}`)}
-              className="flex cursor-pointer flex-col gap-3 px-4 py-4 transition-colors hover:bg-muted/30 sm:flex-row sm:items-center sm:justify-between"
+              className="group flex cursor-pointer flex-col justify-between gap-4 px-2 py-4 transition-colors hover:bg-card/80 lg:flex-row lg:items-center"
             >
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-semibold text-primary">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h3 className="truncate text-[15px] font-semibold text-foreground transition-colors group-hover:text-brand-text">
+                    {proj.name}
+                  </h3>
+                  <span className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
                     {proj.code}
                   </span>
-                  <span className="text-sm font-semibold text-foreground">
-                    {proj.name}
-                  </span>
-                  <Badge variant="outline" className="text-[11px] font-normal">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        proj.status === "ACTIVE"
+                          ? "bg-status-success"
+                          : proj.status === "MAINTENANCE"
+                            ? "bg-status-warning"
+                            : proj.status === "ARCHIVED"
+                              ? "bg-muted-foreground/50"
+                              : "bg-status-info"
+                      }`}
+                    />
                     {PROJECT_STATUS_LABELS[proj.status]}
-                  </Badge>
+                  </span>
                   {proj.techStack && (
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span className="hidden font-mono text-[11px] text-muted-foreground sm:inline-block">
                       · {proj.techStack}
                     </span>
                   )}
                 </div>
 
-                {proj.description && (
-                  <p className="line-clamp-1 text-xs text-muted-foreground">{proj.description}</p>
+                {proj.description ? (
+                  <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground">
+                    {proj.description}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground/75">
+                    Connect repositories, Azure Boards, and delivery channels inside this project.
+                  </p>
                 )}
-
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1">
-                    <GitBranch className="h-3.5 w-3.5" />
-                    {proj.repositories.length}{" "}
-                    {proj.repositories.length === 1 ? "repo" : "repos"}
-                    {proj.repositories.length > 0 &&
-                      ` (${proj.repositories.map((r) => r.fullName.split("/")[1] || r.fullName).join(", ")})`}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Kanban className="h-3.5 w-3.5" />
-                    {proj.azureConnection
-                      ? `${proj.azureConnection.azureProject} (${proj._count.azureWorkItems} items)`
-                      : "No Azure Board"}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Bell className="h-3.5 w-3.5" />
-                    {proj._count.destinations ?? proj.destinations?.length ?? 0} channels
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Rocket className="h-3.5 w-3.5" />
-                    {proj._count.projectReleases ?? 0} releases
-                  </span>
-                  {proj.azureConnection?.lastSyncedAt && (
-                    <span>Synced {formatRelativeTime(proj.azureConnection.lastSyncedAt)}</span>
-                  )}
-                </div>
               </div>
 
-              <div
-                className="flex shrink-0 items-center"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <Button variant="outline" size="sm" asChild>
-                  <Link href={`/projects/${proj.id}`}>
-                    Open Project
-                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                  </Link>
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-5 text-xs text-muted-foreground lg:shrink-0">
+                <div className="flex flex-wrap items-center gap-5">
+                  <span className="inline-flex items-center gap-1.5" title="GitHub Repositories">
+                    <GitBranch className="h-3.5 w-3.5 text-muted-foreground/80" />
+                    <span className="font-mono font-medium text-foreground tabular-nums">
+                      {proj.repositories.length}
+                    </span>
+                    <span>{proj.repositories.length === 1 ? "repo" : "repos"}</span>
+                  </span>
+
+                  <span className="inline-flex items-center gap-1.5" title="Azure DevOps Board">
+                    <Kanban className="h-3.5 w-3.5 text-muted-foreground/80" />
+                    {proj.azureConnection ? (
+                      <span>
+                        <span className="font-medium text-foreground">
+                          {proj.azureConnection.azureProject}
+                        </span>{" "}
+                        <span className="font-mono tabular-nums">
+                          · {proj._count.azureWorkItems}
+                        </span>
+                        {proj.azureConnection.lastSyncedAt && (
+                          <span className="hidden text-[11px] text-muted-foreground xl:inline">
+                            {" "}
+                            · {formatRelativeTime(proj.azureConnection.lastSyncedAt)}
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span>No board</span>
+                    )}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1.5" title="Delivery Channels">
+                    <Bell className="h-3.5 w-3.5 text-muted-foreground/80" />
+                    <span className="font-mono font-medium text-foreground tabular-nums">
+                      {proj._count.destinations ?? proj.destinations?.length ?? 0}
+                    </span>
+                  </span>
+
+                  <span className="inline-flex items-center gap-1.5" title="Releases">
+                    <Rocket className="h-3.5 w-3.5 text-muted-foreground/80" />
+                    <span className="font-mono font-medium text-foreground tabular-nums">
+                      {proj._count.projectReleases ?? 0}
+                    </span>
+                  </span>
+                </div>
+
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors group-hover:border-brand/40 group-hover:text-brand-text">
+                  Open
+                  <ArrowRight className="h-3 w-3" />
+                </span>
               </div>
             </div>
           ))}
-        </HairlineList>
+        </div>
       )}
 
       {/* Full-Height Freely Navigable Create Project Wizard */}
@@ -776,13 +807,27 @@ export function ProjectsWorkspace({
                             Load Repositories
                           </Button>
                         </div>
-                        {availableRepos.length > 0 && (
-                          <div className="max-h-48 flex-1 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
-                            {availableRepos.slice(0, 30).map((r) => {
-                              const alreadyAdded =
-                                queuedRepos.includes(r.fullName) ||
-                                connectedRepos.some((c) => c.fullName === r.fullName);
-                              return (
+                        {availableRepos.length > 0 && (() => {
+                          const existingSet = new Set([
+                            ...projects.flatMap((p) =>
+                              p.repositories.map((pr) => pr.fullName.toLowerCase()),
+                            ),
+                            ...queuedRepos.map((q) => q.toLowerCase()),
+                            ...connectedRepos.map((c) => c.fullName.toLowerCase()),
+                          ]);
+                          const unlinked = availableRepos.filter(
+                            (r) => !existingSet.has(r.fullName.toLowerCase()),
+                          );
+                          if (unlinked.length === 0) {
+                            return (
+                              <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                                All accessible repositories are already connected or staged.
+                              </p>
+                            );
+                          }
+                          return (
+                            <div className="max-h-48 flex-1 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
+                              {unlinked.slice(0, 30).map((r) => (
                                 <div
                                   key={r.id}
                                   className="flex items-center justify-between px-3 py-2 text-xs"
@@ -791,17 +836,17 @@ export function ProjectsWorkspace({
                                   <Button
                                     type="button"
                                     size="sm"
-                                    variant="ghost"
-                                    disabled={isPending || alreadyAdded}
+                                    variant="outline"
+                                    disabled={isPending}
                                     onClick={() => handleAddRepoInWizard(r.fullName)}
                                   >
-                                    {alreadyAdded ? "Added" : "Add"}
+                                    Add
                                   </Button>
                                 </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -871,7 +916,7 @@ export function ProjectsWorkspace({
                       <div className="space-y-1.5">
                         <Label>
                           Personal Access Token{" "}
-                          {azureDefaults.hasEnvPat ? "(optional — env PAT set)" : ""}
+                          {azureDefaults.hasEnvPat ? "(optional, env PAT set)" : ""}
                         </Label>
                         <Input
                           type="password"
@@ -942,7 +987,7 @@ export function ProjectsWorkspace({
                       <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
                         <CheckCircle2 className="h-4 w-4 shrink-0" />
                         {connectedAzureSummary ||
-                          `Staged ${azOrg.trim()}/${selectedAzProject.trim()} — will sync when project is created.`}
+                          `Staged ${azOrg.trim()}/${selectedAzProject.trim()}. Will sync when project is created.`}
                       </div>
                     )}
                   </div>
@@ -1001,7 +1046,7 @@ export function ProjectsWorkspace({
                     ) : (
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
-                          <Label>Recipient Emails (To — comma separated)</Label>
+                          <Label>Recipient Emails (To, comma separated)</Label>
                           <Input
                             value={channelEmails}
                             onChange={(e) => setChannelEmails(e.target.value)}

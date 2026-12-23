@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ThemeProvider } from "@/components/layout/theme-provider";
+import { ToastProvider } from "@/components/shared/floating-toast";
 import "./globals.css";
 
 const inter = Inter({
@@ -28,10 +30,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${inter.className} ${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-background text-foreground selection:bg-zinc-900 selection:text-white">
-        <TooltipProvider>{children}</TooltipProvider>
+      <body className="min-h-full bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
+        <ThemeProvider>
+          <ToastProvider>
+            <TooltipProvider>{children}</TooltipProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

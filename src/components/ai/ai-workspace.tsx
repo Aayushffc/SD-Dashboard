@@ -9,17 +9,13 @@ import {
   Copy,
   Download,
   FileCode2,
-  FileText,
-  FolderKanban,
   GitBranch,
-  Kanban,
   Link2,
   Loader2,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,6 +35,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { HairlineList } from "@/components/shared/hairline-list";
+import { useToast } from "@/components/shared/floating-toast";
 import {
   generateAiMomAction,
   generateAiTicketsAction,
@@ -63,21 +61,6 @@ interface AiWorkspaceProps {
   azureConnections: AiWorkspaceAzureOption[];
   canEdit: boolean;
 }
-
-const STARTER_PROMPTS = [
-  {
-    label: "New feature across FE & BE",
-    text: "Build a notification preferences feature where users can toggle email and Teams alerts per project, including backend API endpoints, database persistence, and frontend settings UI.",
-  },
-  {
-    label: "API & validation hardening",
-    text: "Audit existing API routes for missing input validation, error handling, and role checks, and create backend + QA verification tasks.",
-  },
-  {
-    label: "Bug fix + regression QA",
-    text: "Investigate sync timeout issues, move long-running imports to background jobs with progress tracking, and add end-to-end test tasks.",
-  },
-];
 
 function escapeCsvCell(value: string): string {
   const normalized = value.replace(/\r\n/g, "\n");
@@ -127,17 +110,15 @@ function buildCsvFromTickets(tickets: GeneratedTicketItem[]): string {
 
 function TicketTypeBadge({ type }: { type: string }) {
   const lower = type.toLowerCase();
-  const cls = lower.includes("epic")
-    ? "border-violet-500/30 bg-violet-500/10 text-violet-700"
-    : lower.includes("feature")
-    ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700"
+  const cls = lower.includes("epic") || lower.includes("feature")
+    ? "border-brand/30 bg-brand-subtle text-brand-text"
     : lower.includes("story")
-    ? "border-sky-500/30 bg-sky-500/10 text-sky-700"
-    : lower.includes("bug")
-    ? "border-red-500/30 bg-red-500/10 text-red-700"
-    : lower.includes("qa")
-    ? "border-amber-500/30 bg-amber-500/10 text-amber-700"
-    : "border-border bg-muted/50 text-foreground";
+      ? "border-status-info/30 bg-status-info/10 text-status-info"
+      : lower.includes("bug")
+        ? "border-status-error/30 bg-status-error/10 text-status-error"
+        : lower.includes("qa")
+          ? "border-status-warning/30 bg-status-warning/10 text-status-warning"
+          : "border-border bg-muted/60 text-foreground";
 
   return (
     <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium ${cls}`}>
@@ -156,15 +137,15 @@ export function AiWorkspace({
   canEdit,
 }: AiWorkspaceProps) {
   const router = useRouter();
+  const toast = useToast();
   const [isPending, startTransition] = useTransition();
-  const [activeTab, setActiveTab] = useState<"tickets" | "mom" | "connections">("tickets");
+  const [activeTab, setActiveTab] = useState<"tickets" | "mom">("tickets");
 
   // AI MOM Generator state
   const [momTranscript, setMomTranscript] = useState("");
   const [momTitleHint, setMomTitleHint] = useState("");
   const [momDate, setMomDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [momResult, setMomResult] = useState<GeneratedMomResponse | null>(null);
-  const [momError, setMomError] = useState<string | null>(null);
   const [copiedMom, setCopiedMom] = useState(false);
 
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
@@ -184,8 +165,6 @@ export function AiWorkspace({
     "balanced"
   );
   const [requirement, setRequirement] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [linkMessage, setLinkMessage] = useState<string | null>(null);
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
   const [tickets, setTickets] = useState<GeneratedTicketItem[]>([]);
   const [copiedCsv, setCopiedCsv] = useState(false);
@@ -200,7 +179,6 @@ export function AiWorkspace({
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
-    setLinkMessage(null);
     const proj = projects.find((p) => p.id === nextId);
     if (proj) {
       if (proj.repositories.length > 0) {
@@ -220,11 +198,9 @@ export function AiWorkspace({
 
   function handleLinkPair() {
     if (selectedProjectId === "NONE") {
-      setError("Pick a Project first to link repositories and an Azure Board.");
+      toast.error("Pick a Project first to link repositories and an Azure Board.");
       return;
     }
-    setError(null);
-    setLinkMessage(null);
     startTransition(async () => {
       const res = await linkAiContextAction({
         projectId: selectedProjectId,
@@ -232,10 +208,10 @@ export function AiWorkspace({
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
       if (!res.ok) {
-        setError(res.error);
+        toast.error(res.error);
         return;
       }
-      setLinkMessage(
+      toast.success(
         `Saved link: ${selectedRepoIds.length} repo(s) and Azure Board connected to ${res.projectCode}.`
       );
       router.refresh();
@@ -244,8 +220,6 @@ export function AiWorkspace({
 
   function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    setLinkMessage(null);
     startTransition(async () => {
       const res = await generateAiTicketsAction({
         requirement,
@@ -258,7 +232,7 @@ export function AiWorkspace({
         ticketGranularity: granularity,
       });
       if (!res.ok) {
-        setError(res.error);
+        toast.error(res.error);
         return;
       }
       setResult(res.data);
@@ -297,32 +271,17 @@ export function AiWorkspace({
     setTimeout(() => setCopiedCsv(false), 1800);
   }
 
-  function openProjectInGenerator(proj: AiWorkspaceProject) {
-    handleProjectChange(proj.id);
-    setActiveTab("tickets");
-  }
-
   return (
     <div className="space-y-6 animate-enter">
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "tickets" | "mom" | "connections")}
-        className="space-y-5"
+        onValueChange={(v) => setActiveTab(v as "tickets" | "mom")}
+        className="space-y-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
           <TabsList className="w-auto border-b-0">
-            <TabsTrigger value="tickets">
-              <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-              Ticket Generator
-            </TabsTrigger>
-            <TabsTrigger value="mom">
-              <FileText className="mr-1.5 h-3.5 w-3.5" />
-              MOM from Transcript
-            </TabsTrigger>
-            <TabsTrigger value="connections">
-              <FolderKanban className="mr-1.5 h-3.5 w-3.5" />
-              Project Context
-            </TabsTrigger>
+            <TabsTrigger value="tickets">Ticket Generator</TabsTrigger>
+            <TabsTrigger value="mom">MOM from Transcript</TabsTrigger>
           </TabsList>
 
           <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
@@ -331,16 +290,73 @@ export function AiWorkspace({
         </div>
 
         {/* Sub-page 1: Ticket Generator */}
-        <TabsContent value="tickets" className="space-y-6">
-          <Card className="border-border bg-card shadow-2xs">
-            <CardContent className="p-6">
-              <form onSubmit={handleGenerate} className="space-y-6">
-                {/* Step 1: Project & Azure Board */}
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
-                  <div className="space-y-1.5 md:col-span-5">
-                    <Label className="text-xs font-medium">Project</Label>
+        <TabsContent value="tickets" className="space-y-8">
+          <form onSubmit={handleGenerate} className="grid gap-8 lg:grid-cols-12">
+            {/* Left: Prompt Composer */}
+            <div className="space-y-4 lg:col-span-8">
+              <div className="overflow-hidden rounded-[10px] border border-border bg-card">
+                <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
+                  <Label htmlFor="ai-req" className="text-xs font-medium text-foreground">
+                    Requirement Prompt
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground">
+                    {activeProject
+                      ? `${activeProject.code} · ${activeProject._count.documents} docs · ${activeProject._count.azureWorkItems} Azure items`
+                      : "Exports an Azure Boards-ready CSV"}
+                  </span>
+                </div>
+
+                <Textarea
+                  id="ai-req"
+                  rows={8}
+                  value={requirement}
+                  onChange={(e) => setRequirement(e.target.value)}
+                  placeholder="Describe the feature, improvement, or bug fix in plain language..."
+                  className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
+                  required
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-4 py-2.5">
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {selectedRepoIds.length} repo{selectedRepoIds.length === 1 ? "" : "s"} selected
+                  </span>
+                  <Button type="submit" size="sm" disabled={isPending || !aiConfigured || !canEdit}>
+                    {isPending ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Generate Tickets
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Context & Generation Configuration Rail */}
+            <div className="space-y-5 lg:col-span-4">
+              <div className="space-y-3 border-b border-border/70 pb-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Workspace Context
+                  </h3>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      disabled={isPending || selectedProjectId === "NONE"}
+                      onClick={handleLinkPair}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-brand-text hover:underline disabled:opacity-40"
+                    >
+                      <Link2 className="h-3 w-3" />
+                      Save Link
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Project</Label>
                     <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-                      <SelectTrigger className="h-9 w-full text-xs">
+                      <SelectTrigger className="h-9 w-full bg-card text-xs">
                         <SelectValue placeholder="Choose project" />
                       </SelectTrigger>
                       <SelectContent>
@@ -354,10 +370,10 @@ export function AiWorkspace({
                     </Select>
                   </div>
 
-                  <div className="space-y-1.5 md:col-span-5">
-                    <Label className="text-xs font-medium">Azure DevOps Board</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Azure DevOps Board</Label>
                     <Select value={selectedAzureId} onValueChange={setSelectedAzureId}>
-                      <SelectTrigger className="h-9 w-full text-xs">
+                      <SelectTrigger className="h-9 w-full bg-card text-xs">
                         <SelectValue placeholder="Choose Azure project" />
                       </SelectTrigger>
                       <SelectContent>
@@ -370,218 +386,150 @@ export function AiWorkspace({
                       </SelectContent>
                     </Select>
                   </div>
-
-                  {canEdit && (
-                    <div className="md:col-span-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-9 w-full text-xs"
-                        disabled={isPending || selectedProjectId === "NONE"}
-                        onClick={handleLinkPair}
-                      >
-                        <Link2 className="mr-1.5 h-3.5 w-3.5" />
-                        Save Link
-                      </Button>
-                    </div>
-                  )}
                 </div>
+              </div>
 
-                {/* Step 2: Multi-Repository Picker (e.g., Backend + Frontend) */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-medium">
-                      Repositories ({selectedRepoIds.length} selected — pick Backend, Frontend, or both)
-                    </Label>
-                    {selectedRepoIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedRepoIds([])}
-                        className="text-[11px] text-muted-foreground hover:text-foreground"
-                      >
-                        Clear selection
-                      </button>
-                    )}
-                  </div>
-
-                  {repositories.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                      No GitHub repositories connected yet. Connect a repo on the GitHub page first.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {repositories.map((repo) => {
-                        const selected = selectedRepoIds.includes(repo.id);
-                        return (
-                          <button
-                            key={repo.id}
-                            type="button"
-                            onClick={() => toggleRepo(repo.id)}
-                            className={cn(
-                              "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-all",
-                              selected
-                                ? "border-foreground bg-foreground text-background shadow-2xs"
-                                : "border-border bg-background text-foreground hover:border-foreground/40"
-                            )}
-                          >
-                            {selected ? (
-                              <Check className="h-3.5 w-3.5 shrink-0" />
-                            ) : (
-                              <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            )}
-                            <span className="font-mono">{repo.fullName}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Step 3: Plain-English Requirement */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Label htmlFor="ai-req" className="text-xs font-medium">
-                      What do you want to build or fix?
-                    </Label>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {STARTER_PROMPTS.map((sp) => (
-                        <button
-                          key={sp.label}
-                          type="button"
-                          onClick={() => setRequirement(sp.text)}
-                          className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        >
-                          {sp.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <Textarea
-                    id="ai-req"
-                    rows={4}
-                    value={requirement}
-                    onChange={(e) => setRequirement(e.target.value)}
-                    placeholder="Describe the feature, improvement, or bug in plain language..."
-                    required
-                  />
-                </div>
-
-                {/* Options Row */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-4 py-2.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-5">
-                    <label className="flex cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={includeCodeContext}
-                        onChange={(e) => setIncludeCodeContext(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-border"
-                      />
-                      <span>Use repository code</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={includeDocsContext}
-                        onChange={(e) => setIncludeDocsContext(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-border"
-                      />
-                      <span>Use project docs</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={includeAzureContext}
-                        onChange={(e) => setIncludeAzureContext(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-border"
-                      />
-                      <span>Avoid duplicate Azure tickets</span>
-                    </label>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground">Detail level:</span>
-                    <Select
-                      value={granularity}
-                      onValueChange={(v) => setGranularity(v as typeof granularity)}
+              <div className="space-y-2.5 border-b border-border/70 pb-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Repositories
+                  </h3>
+                  {selectedRepoIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRepoIds([])}
+                      className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      <SelectTrigger className="h-8 w-40 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="high_level">Quick Overview</SelectItem>
-                        <SelectItem value="balanced">Standard Breakdown</SelectItem>
-                        <SelectItem value="detailed">Detailed Tasks</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {repositories.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No repositories connected yet.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {repositories.map((repo) => {
+                      const selected = selectedRepoIds.includes(repo.id);
+                      return (
+                        <button
+                          key={repo.id}
+                          type="button"
+                          onClick={() => toggleRepo(repo.id)}
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                            selected
+                              ? "border-brand/40 bg-brand-subtle font-medium text-brand-text"
+                              : "border-border bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground"
+                          )}
+                        >
+                          {selected ? (
+                            <Check className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <GitBranch className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="font-mono text-[11px]">{repo.fullName}</span>
+                        </button>
+                      );
+                    })}
                   </div>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Generation Options
+                </h3>
+
+                <div className="space-y-2 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2 text-foreground/90">
+                    <input
+                      type="checkbox"
+                      checked={includeCodeContext}
+                      onChange={(e) => setIncludeCodeContext(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border accent-brand"
+                    />
+                    <span>Use repository code</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-foreground/90">
+                    <input
+                      type="checkbox"
+                      checked={includeDocsContext}
+                      onChange={(e) => setIncludeDocsContext(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border accent-brand"
+                    />
+                    <span>Use project docs</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-foreground/90">
+                    <input
+                      type="checkbox"
+                      checked={includeAzureContext}
+                      onChange={(e) => setIncludeAzureContext(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border accent-brand"
+                    />
+                    <span>Avoid duplicate Azure tickets</span>
+                  </label>
                 </div>
 
-                {error && (
-                  <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    {error}
-                  </p>
-                )}
-                {linkMessage && (
-                  <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700">
-                    {linkMessage}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">
-                    {activeProject
-                      ? `${activeProject.name}: ${activeProject._count.documents} docs, ${activeProject._count.azureWorkItems} Azure items`
-                      : "Generates an Azure Boards-ready CSV without modifying your board directly."}
-                  </span>
-                  <Button type="submit" disabled={isPending || !aiConfigured || !canEdit}>
-                    {isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="mr-2 h-4 w-4" />
-                    )}
-                    Generate Tickets
-                  </Button>
+                <div className="space-y-1.5 pt-1">
+                  <Label className="text-xs text-muted-foreground">Detail Level</Label>
+                  <Select
+                    value={granularity}
+                    onValueChange={(v) => setGranularity(v as typeof granularity)}
+                  >
+                    <SelectTrigger className="h-9 w-full bg-card text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="high_level">Quick Overview</SelectItem>
+                      <SelectItem value="balanced">Standard Breakdown</SelectItem>
+                      <SelectItem value="detailed">Detailed Tasks</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-              </form>
-            </CardContent>
-          </Card>
+              </div>
+            </div>
+          </form>
 
           {/* Generated Tickets Breakdown */}
           {result && (
-            <div className="space-y-4 animate-enter">
-              <Card className="border-border bg-card shadow-2xs">
-                <CardHeader className="flex flex-col gap-3 border-b border-border/60 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <CardTitle className="text-base font-semibold">
-                      {tickets.length} Tickets Ready for Export
-                    </CardTitle>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Click any ticket below to inspect, edit, or remove it before downloading your CSV.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={handleCopyCsv}>
-                      {copiedCsv ? (
-                        <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="mr-1.5 h-3.5 w-3.5" />
-                      )}
-                      {copiedCsv ? "Copied" : "Copy CSV"}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={handleDownloadCsv}
-                      disabled={tickets.length === 0}
-                    >
-                      <Download className="mr-1.5 h-3.5 w-3.5" />
-                      Download CSV
-                    </Button>
-                  </div>
-                </CardHeader>
+            <section className="space-y-4 border-t border-border/70 pt-6 animate-enter">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-foreground">
+                    {tickets.length} Tickets Ready for Export
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Click any row to inspect, edit, or remove it before downloading your CSV.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={handleCopyCsv}>
+                    {copiedCsv ? (
+                      <Check className="mr-1.5 h-3.5 w-3.5 text-status-success" />
+                    ) : (
+                      <Copy className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {copiedCsv ? "Copied" : "Copy CSV"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleDownloadCsv}
+                    disabled={tickets.length === 0}
+                  >
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                    Download CSV
+                  </Button>
+                </div>
+              </div>
 
-                <CardContent className="space-y-3 pt-4 text-xs">
+              {(result.analysis.summary ||
+                result.analysis.affectedModules.length > 0 ||
+                result.analysis.duplicateWarnings.length > 0) && (
+                <div className="space-y-2.5 text-xs">
                   {result.analysis.summary && (
                     <p className="leading-relaxed text-foreground/90">
                       {result.analysis.summary}
@@ -594,7 +542,7 @@ export function AiWorkspace({
                       {result.analysis.affectedModules.map((mod) => (
                         <span
                           key={mod}
-                          className="rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground"
+                          className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground"
                         >
                           {mod}
                         </span>
@@ -603,87 +551,135 @@ export function AiWorkspace({
                   )}
 
                   {result.analysis.duplicateWarnings.length > 0 && (
-                    <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-amber-900">
+                    <div className="rounded-[10px] border border-status-warning/30 bg-status-warning/10 p-3 text-status-warning">
                       <p className="flex items-center gap-1.5 font-semibold">
                         <AlertTriangle className="h-3.5 w-3.5" />
                         Possible Overlaps with Existing Tickets
                       </p>
-                      <ul className="mt-1 list-disc pl-4">
+                      <ul className="mt-1 list-disc pl-4 text-foreground/85">
                         {result.analysis.duplicateWarnings.map((w, idx) => (
                           <li key={idx}>{w}</li>
                         ))}
                       </ul>
                     </div>
                   )}
-                </CardContent>
-              </Card>
+                </div>
+              )}
 
-              {/* Interactive Work-Item Cards */}
-              <div className="grid gap-3 md:grid-cols-2">
+              <HairlineList>
                 {tickets.map((ticket) => (
                   <button
                     key={ticket.ref}
                     type="button"
                     onClick={() => setActiveTicket({ ...ticket })}
-                    className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 text-left shadow-2xs transition-all hover:border-foreground/35 hover:shadow-xs"
+                    className="group flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/35"
                   >
-                    <div className="w-full space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <TicketTypeBadge type={ticket.workItemType} />
-                          <span className="font-mono text-xs font-medium text-muted-foreground">
-                            {ticket.ref}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <TicketTypeBadge type={ticket.workItemType} />
+                        <span className="font-mono text-xs font-medium text-muted-foreground">
+                          {ticket.ref}
+                        </span>
+                        {ticket.parentRef && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            ↳ {ticket.parentRef}
                           </span>
-                          {ticket.parentRef && (
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              ↳ {ticket.parentRef}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                          <span>P{ticket.priority}</span>
-                          {ticket.effort !== null && <span>{ticket.effort} pts</span>}
-                        </div>
+                        )}
+                        <span className="truncate text-[13.5px] font-medium text-foreground group-hover:text-brand-text">
+                          {ticket.title}
+                        </span>
                       </div>
-
-                      <h4 className="text-sm font-semibold leading-snug text-foreground group-hover:underline">
-                        {ticket.title}
-                      </h4>
-
                       {ticket.description && (
-                        <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                        <p className="line-clamp-1 text-xs text-muted-foreground">
                           {ticket.description}
                         </p>
                       )}
                     </div>
 
-                    <div className="mt-3 flex w-full items-center justify-between border-t border-border/60 pt-2.5 text-[11px] text-muted-foreground">
-                      <span className="truncate">
-                        {ticket.relevantFiles.length > 0
-                          ? `${ticket.relevantFiles.length} linked file(s)`
-                          : ticket.areaPath}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                        Inspect
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </span>
+                    <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-muted-foreground">
+                      <span>P{ticket.priority}</span>
+                      {ticket.effort !== null && <span>{ticket.effort} pts</span>}
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70 group-hover:text-brand-text" />
                     </div>
                   </button>
                 ))}
-              </div>
-            </div>
+              </HairlineList>
+            </section>
           )}
         </TabsContent>
 
         {/* Sub-page 2: AI MOM from Transcript */}
-        <TabsContent value="mom" className="space-y-6">
-          <Card className="border-border bg-card shadow-2xs">
-            <CardContent className="space-y-4 p-6">
-              <div className="grid gap-4 sm:grid-cols-3">
+        <TabsContent value="mom" className="space-y-8">
+          <div className="grid gap-8 lg:grid-cols-12">
+            {/* Left: Transcript Composer */}
+            <div className="space-y-4 lg:col-span-8">
+              <div className="overflow-hidden rounded-[10px] border border-border bg-card">
+                <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
+                  <Label htmlFor="mom-transcript" className="text-xs font-medium text-foreground">
+                    Meeting Transcript
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground">
+                    Teams, Zoom, or Google Meet transcript
+                  </span>
+                </div>
+
+                <Textarea
+                  id="mom-transcript"
+                  rows={10}
+                  value={momTranscript}
+                  onChange={(e) => setMomTranscript(e.target.value)}
+                  placeholder="Paste the raw meeting transcript..."
+                  className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
+                />
+
+                <div className="flex items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-4 py-2.5">
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {momTranscript.trim().length} characters
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={
+                      !canEdit || !aiConfigured || isPending || momTranscript.trim().length < 20
+                    }
+                    onClick={() => {
+                      startTransition(async () => {
+                        const res = await generateAiMomAction({
+                          transcript: momTranscript.trim(),
+                          projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
+                          meetingTitle: momTitleHint.trim() || null,
+                          meetingDate: momDate || null,
+                        });
+                        if (!res.ok) {
+                          toast.error(res.error);
+                          return;
+                        }
+                        setMomResult(res.data);
+                      });
+                    }}
+                  >
+                    {isPending ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Generate Detailed MOM
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Meeting Metadata */}
+            <div className="space-y-4 lg:col-span-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Meeting Context
+              </h3>
+
+              <div className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Project Context (optional)</Label>
+                  <Label className="text-xs text-muted-foreground">Project (optional)</Label>
                   <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-                    <SelectTrigger className="h-9 w-full min-w-0 text-xs [&>span]:truncate">
+                    <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs [&>span]:truncate">
                       <SelectValue placeholder="Choose project" />
                     </SelectTrigger>
                     <SelectContent>
@@ -696,79 +692,35 @@ export function AiWorkspace({
                     </SelectContent>
                   </Select>
                 </div>
+
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Meeting Title (optional)</Label>
+                  <Label className="text-xs text-muted-foreground">Meeting Title (optional)</Label>
                   <Input
                     value={momTitleHint}
                     onChange={(e) => setMomTitleHint(e.target.value)}
                     placeholder="e.g., Sprint Planning / Architecture Sync"
-                    className="h-9 text-xs"
+                    className="h-9 bg-card text-xs"
                   />
                 </div>
+
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Meeting Date</Label>
+                  <Label className="text-xs text-muted-foreground">Meeting Date</Label>
                   <Input
                     type="date"
                     value={momDate}
                     onChange={(e) => setMomDate(e.target.value)}
-                    className="h-9 text-xs"
+                    className="h-9 bg-card text-xs"
                   />
                 </div>
               </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Meeting Transcript</Label>
-                <Textarea
-                  rows={8}
-                  value={momTranscript}
-                  onChange={(e) => setMomTranscript(e.target.value)}
-                  placeholder="Paste the raw meeting transcript (Teams / Zoom / Google Meet)..."
-                  className="text-xs"
-                />
-              </div>
-
-              {momError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">{momError}</p>
-              )}
-
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!canEdit || !aiConfigured || isPending || momTranscript.trim().length < 20}
-                  onClick={() => {
-                    setMomError(null);
-                    startTransition(async () => {
-                      const res = await generateAiMomAction({
-                        transcript: momTranscript.trim(),
-                        projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
-                        meetingTitle: momTitleHint.trim() || null,
-                        meetingDate: momDate || null,
-                      });
-                      if (!res.ok) {
-                        setMomError(res.error);
-                        return;
-                      }
-                      setMomResult(res.data);
-                    });
-                  }}
-                >
-                  {isPending ? (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                  )}
-                  Generate Detailed MOM
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {momResult && (
-            <Card className="border-border bg-card shadow-2xs">
-              <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
+            <section className="space-y-3 border-t border-border/70 pt-6 animate-enter">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <CardTitle className="text-base">{momResult.subject}</CardTitle>
+                  <h2 className="text-[15px] font-semibold text-foreground">{momResult.subject}</h2>
                   <p className="text-xs text-muted-foreground">
                     Attendees: {momResult.attendees.join(", ") || "Not detected"}
                   </p>
@@ -785,106 +737,22 @@ export function AiWorkspace({
                     }}
                   >
                     {copiedMom ? (
-                      <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                      <Check className="mr-1.5 h-3.5 w-3.5 text-status-success" />
                     ) : (
                       <Copy className="mr-1.5 h-3.5 w-3.5" />
                     )}
                     {copiedMom ? "Copied" : "Copy MOM"}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => router.push("/scheduler")}
-                  >
+                  <Button type="button" size="sm" onClick={() => router.push("/scheduler")}>
                     Distribute in Scheduler
                   </Button>
                 </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-4 text-xs leading-relaxed">
-                  {momResult.markdownBody}
-                </pre>
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
+              </div>
 
-        {/* Sub-page 3: Project Context Overview */}
-        <TabsContent value="connections">
-          {projects.length === 0 ? (
-            <Card className="border-border bg-card shadow-2xs">
-              <CardContent className="p-8 text-center text-xs text-muted-foreground">
-                No Hub Projects yet. Import a GitHub repository or Azure DevOps project first.
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {projects.map((proj) => (
-                <Card key={proj.id} className="border-border bg-card shadow-2xs">
-                  <CardContent className="flex h-full flex-col justify-between space-y-4 p-5">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-muted-foreground">
-                          {proj.code}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {proj._count.documents} docs · {proj._count.azureWorkItems} Azure items
-                        </span>
-                      </div>
-                      <h3 className="text-base font-semibold text-foreground">{proj.name}</h3>
-                      {proj.description && (
-                        <p className="line-clamp-2 text-xs text-muted-foreground">
-                          {proj.description}
-                        </p>
-                      )}
-
-                      <div className="space-y-1.5 pt-1 text-xs">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-                          {proj.repositories.length === 0 ? (
-                            <span className="text-muted-foreground">No GitHub repos linked</span>
-                          ) : (
-                            proj.repositories.map((r) => (
-                              <span
-                                key={r.id}
-                                className="rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px]"
-                              >
-                                {r.fullName}
-                              </span>
-                            ))
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 text-muted-foreground">
-                          <Kanban className="h-3.5 w-3.5" />
-                          {proj.azureConnection ? (
-                            <span className="text-foreground">
-                              {proj.azureConnection.organization} /{" "}
-                              {proj.azureConnection.azureProject}
-                            </span>
-                          ) : (
-                            <span>No Azure Board linked</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="border-t border-border/60 pt-3">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-8 w-full text-xs"
-                        onClick={() => openProjectInGenerator(proj)}
-                      >
-                        <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                        Use in Ticket Generator
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+              <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-[10px] border border-border bg-card p-5 text-xs leading-relaxed text-foreground">
+                {momResult.markdownBody}
+              </pre>
+            </section>
           )}
         </TabsContent>
       </Tabs>
@@ -905,19 +773,14 @@ export function AiWorkspace({
                   <span className="font-mono text-xs text-muted-foreground">
                     {activeTicket.ref}
                   </span>
-                  {activeTicket.parentRef && (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      Parent: {activeTicket.parentRef}
-                    </span>
-                  )}
                 </div>
-                <DialogTitle className="pt-1 text-base">{activeTicket.title}</DialogTitle>
-                <DialogDescription>
-                  Review or adjust fields before exporting your Azure Boards CSV.
+                <DialogTitle className="text-base">{activeTicket.title}</DialogTitle>
+                <DialogDescription className="text-xs">
+                  {activeTicket.areaPath} · {activeTicket.iterationPath}
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-4">
+              <div className="space-y-4 py-2">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Title</Label>
                   <Input
@@ -939,7 +802,7 @@ export function AiWorkspace({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Priority (1–4)</Label>
+                    <Label className="text-xs">Priority (1 to 4)</Label>
                     <Input
                       type="number"
                       min={1}

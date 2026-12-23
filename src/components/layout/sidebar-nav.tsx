@@ -12,9 +12,13 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Rocket,
   Settings,
   Sparkles,
+  Sun,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -27,6 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useTheme } from "@/components/layout/theme-provider";
 import { ROLE_LABELS } from "@/lib/rbac";
 import type { UserRole } from "@/lib/domain-types";
 
@@ -44,13 +49,19 @@ interface NavSection {
 
 const NAV_SECTIONS: NavSection[] = [
   {
-    id: "operations",
-    label: "Operations",
+    id: "workspace",
+    label: "Workspace",
     items: [
       { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/projects", icon: FolderKanban },
       { label: "AI Workspace", href: "/ai", icon: Sparkles },
-      { label: "Release Notes", href: "/releases", icon: Rocket },
+    ],
+  },
+  {
+    id: "engineering",
+    label: "Engineering",
+    items: [
+      { label: "Release Management", href: "/releases", icon: Rocket },
       { label: "Scheduling & Delivery", href: "/scheduler", icon: CalendarClock },
     ],
   },
@@ -60,12 +71,8 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Modules & Roadmap", href: "/modules", icon: Boxes },
       { label: "Documentation", href: "/documentation", icon: BookOpen },
+      { label: "Settings", href: "/settings", icon: Settings },
     ],
-  },
-  {
-    id: "system",
-    label: "System",
-    items: [{ label: "Settings", href: "/settings", icon: Settings }],
   },
 ];
 
@@ -84,35 +91,94 @@ function getInitials(name: string): string {
 
 export function SidebarNav({
   user,
+  collapsed = false,
+  onToggleCollapse,
   onNavigate,
 }: {
   user: SidebarUserProps;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === "dark";
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand header */}
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-4">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shadow-xs">
-          <Layers className="h-4 w-4" />
+    <div className="flex h-full w-[244px] flex-col bg-sidebar text-sidebar-foreground select-none">
+      {/* Brand header — seamless top without cutting line */}
+      <div className="flex h-14 shrink-0 items-center justify-between px-3 pt-1">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {collapsed && onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="flex h-9 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          ) : (
+            <Link
+              href="/dashboard"
+              className="flex h-9 w-10 shrink-0 items-center justify-center"
+              aria-label="EngOps Hub"
+            >
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-logo text-white shadow-xs">
+                <Layers className="h-3.5 w-3.5" />
+              </div>
+            </Link>
+          )}
+
+          <div
+            className={cn(
+              "min-w-0 transition-opacity duration-150",
+              collapsed ? "pointer-events-none opacity-0" : "opacity-100"
+            )}
+          >
+            <p className="truncate text-[13px] font-semibold tracking-tight text-foreground">
+              EngOps Hub
+            </p>
+            <p className="truncate text-[11px] text-muted-foreground">
+              Engineering Operations
+            </p>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold tracking-tight text-foreground">
-            EngOps Hub
-          </p>
-          <p className="truncate text-[11px] text-muted-foreground">Engineering Operations</p>
-        </div>
+
+        {onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className={cn(
+              "flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:bg-muted/70 hover:text-foreground",
+              collapsed ? "pointer-events-none opacity-0" : "opacity-100"
+            )}
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
-      {/* Navigation Sections */}
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Primary Navigation">
+      {/* Navigation Sections — fixed geometry eliminates snapping */}
+      <nav
+        className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-3"
+        aria-label="Primary Navigation"
+      >
         {NAV_SECTIONS.map((section) => (
           <div key={section.id} className="space-y-1">
-            <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-              {section.label}
-            </p>
+            <div className="flex h-5 items-center px-3">
+              <span
+                className={cn(
+                  "whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80 transition-opacity duration-150",
+                  collapsed ? "opacity-0" : "opacity-100"
+                )}
+              >
+                {section.label}
+              </span>
+            </div>
             <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const isActive =
@@ -124,20 +190,29 @@ export function SidebarNav({
                     <Link
                       href={item.href}
                       onClick={onNavigate}
+                      title={collapsed ? item.label : undefined}
+                      aria-label={item.label}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] transition-all duration-150",
+                        "flex h-8.5 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors duration-150",
                         isActive
-                          ? "bg-muted font-medium text-foreground shadow-2xs ring-1 ring-border/80"
-                          : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                          ? "bg-brand-subtle font-medium text-brand-text"
+                          : "font-normal text-foreground/75 hover:bg-muted/70 hover:text-foreground"
                       )}
                     >
                       <Icon
                         className={cn(
-                          "h-4 w-4 shrink-0",
-                          isActive ? "text-foreground" : "text-muted-foreground/80"
+                          "h-4 w-4 shrink-0 transition-colors",
+                          isActive ? "text-brand-text" : "text-muted-foreground"
                         )}
                       />
-                      <span className="truncate">{item.label}</span>
+                      <span
+                        className={cn(
+                          "truncate whitespace-nowrap transition-opacity duration-150",
+                          collapsed ? "pointer-events-none opacity-0" : "opacity-100"
+                        )}
+                      >
+                        {item.label}
+                      </span>
                     </Link>
                   </li>
                 );
@@ -147,26 +222,56 @@ export function SidebarNav({
         ))}
       </nav>
 
-      {/* Current User Footer */}
-      <div className="border-t border-sidebar-border p-3">
+      {/* Bottom Theme Toggle & Account Area */}
+      <div className="space-y-1.5 border-t border-sidebar-border/80 p-3">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          className="flex h-8.5 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          {isDark ? (
+            <Sun className="h-4 w-4 shrink-0" />
+          ) : (
+            <Moon className="h-4 w-4 shrink-0" />
+          )}
+          <span
+            className={cn(
+              "whitespace-nowrap transition-opacity duration-150",
+              collapsed ? "pointer-events-none opacity-0" : "opacity-100"
+            )}
+          >
+            {isDark ? "Light Mode" : "Dark Mode"}
+          </span>
+        </button>
+
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border/70 hover:bg-muted/60"
+              title={collapsed ? `${user.name} (${ROLE_LABELS[user.role]})` : undefined}
+              className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors hover:bg-muted/60"
             >
-              <Avatar className="h-8 w-8 border border-border">
-                <AvatarFallback className="bg-muted text-xs font-semibold text-foreground">
+              <Avatar className="h-7 w-7 shrink-0 border border-border">
+                <AvatarFallback className="bg-brand-subtle text-[11px] font-semibold text-brand-text">
                   {getInitials(user.name)}
                 </AvatarFallback>
               </Avatar>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium text-foreground">{user.name}</p>
-                <p className="truncate text-[11px] text-muted-foreground">
-                  {ROLE_LABELS[user.role]}
-                </p>
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150",
+                  collapsed ? "pointer-events-none opacity-0" : "opacity-100"
+                )}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">{user.name}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {ROLE_LABELS[user.role]}
+                  </p>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               </div>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
@@ -176,13 +281,6 @@ export function SidebarNav({
                 <p className="truncate text-xs text-muted-foreground">{user.email}</p>
               </div>
             </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <Link href="/settings" className="cursor-pointer">
-                <Settings className="mr-2 h-4 w-4" />
-                Settings
-              </Link>
-            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => void signOut({ callbackUrl: "/login" })}
