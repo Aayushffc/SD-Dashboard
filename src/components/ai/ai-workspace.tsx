@@ -38,6 +38,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HairlineList } from "@/components/shared/hairline-list";
 import { useToast } from "@/components/shared/floating-toast";
 import {
+  AiFileAttachments,
+  type UploadedAiFile,
+} from "@/components/ai/ai-file-attachments";
+import {
   generateAiMomAction,
   generateAiTicketsAction,
   linkAiContextAction,
@@ -49,6 +53,7 @@ import type {
   AiWorkspaceRepoOption,
   GenerateTicketsResponse,
   GeneratedTicketItem,
+  TicketLayer,
 } from "@/lib/services/operations";
 import { cn } from "@/lib/utils";
 
@@ -74,6 +79,7 @@ function buildCsvFromTickets(tickets: GeneratedTicketItem[]): string {
   const headers = [
     "ID",
     "Work Item Type",
+    "Layer",
     "Title",
     "Description",
     "Acceptance Criteria",
@@ -90,6 +96,7 @@ function buildCsvFromTickets(tickets: GeneratedTicketItem[]): string {
   const rows = tickets.map((t) => [
     t.ref,
     t.workItemType,
+    t.layer ?? "General",
     t.title,
     t.description,
     t.acceptanceCriteria,
@@ -127,6 +134,22 @@ function TicketTypeBadge({ type }: { type: string }) {
   );
 }
 
+function LayerBadge({ layer }: { layer?: TicketLayer }) {
+  if (!layer || layer === "General") return null;
+  const cls =
+    layer === "BE"
+      ? "border-status-info/30 bg-status-info/10 text-status-info"
+      : layer === "FE"
+        ? "border-brand/30 bg-brand-subtle text-brand-text"
+        : "border-status-warning/30 bg-status-warning/10 text-status-warning";
+
+  return (
+    <span className={`inline-block rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${cls}`}>
+      {layer}
+    </span>
+  );
+}
+
 export function AiWorkspace({
   aiConfigured,
   provider,
@@ -145,6 +168,7 @@ export function AiWorkspace({
   const [momTranscript, setMomTranscript] = useState("");
   const [momTitleHint, setMomTitleHint] = useState("");
   const [momDate, setMomDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [momFiles, setMomFiles] = useState<UploadedAiFile[]>([]);
   const [momResult, setMomResult] = useState<GeneratedMomResponse | null>(null);
   const [copiedMom, setCopiedMom] = useState(false);
 
@@ -165,12 +189,42 @@ export function AiWorkspace({
     "balanced"
   );
   const [requirement, setRequirement] = useState("");
+  const [ticketFiles, setTicketFiles] = useState<UploadedAiFile[]>([]);
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
   const [tickets, setTickets] = useState<GeneratedTicketItem[]>([]);
+  const [ticketFilter, setTicketFilter] = useState<"ALL" | "HIERARCHY" | "BE" | "FE" | "QA">("ALL");
   const [copiedCsv, setCopiedCsv] = useState(false);
 
   // Ticket detail modal state
   const [activeTicket, setActiveTicket] = useState<GeneratedTicketItem | null>(null);
+
+  const filteredTickets = useMemo(() => {
+    if (ticketFilter === "ALL") return tickets;
+    if (ticketFilter === "HIERARCHY") {
+      return tickets.filter((t) => {
+        const type = t.workItemType.toLowerCase();
+        return type.includes("feature") || type.includes("story") || type.includes("epic");
+      });
+    }
+    return tickets.filter((t) => (t.layer ?? "General") === ticketFilter);
+  }, [tickets, ticketFilter]);
+
+  const layerCounts = useMemo(() => {
+    let hierarchy = 0;
+    let be = 0;
+    let fe = 0;
+    let qa = 0;
+    for (const t of tickets) {
+      const type = t.workItemType.toLowerCase();
+      if (type.includes("feature") || type.includes("story") || type.includes("epic")) {
+        hierarchy += 1;
+      }
+      if (t.layer === "BE") be += 1;
+      else if (t.layer === "FE") fe += 1;
+      else if (t.layer === "QA") qa += 1;
+    }
+    return { hierarchy, be, fe, qa };
+  }, [tickets]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -220,6 +274,10 @@ export function AiWorkspace({
 
   function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    if (requirement.trim().length < 5 && ticketFiles.length === 0) {
+      toast.error("Describe the requirement or upload at least one reference file.");
+      return;
+    }
     startTransition(async () => {
       const res = await generateAiTicketsAction({
         requirement,
@@ -230,6 +288,11 @@ export function AiWorkspace({
         includeDocsContext,
         includeAzureContext,
         ticketGranularity: granularity,
+        attachedFiles: ticketFiles.map((f) => ({
+          name: f.name,
+          mimeType: f.mimeType,
+          content: f.extractedText,
+        })),
       });
       if (!res.ok) {
         toast.error(res.error);
@@ -311,16 +374,34 @@ export function AiWorkspace({
                   rows={8}
                   value={requirement}
                   onChange={(e) => setRequirement(e.target.value)}
-                  placeholder="Describe the feature, improvement, or bug fix in plain language..."
+                  placeholder="Describe the feature, improvement, or bug fix in plain language (or attach a PRD/spec file below)..."
                   className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
-                  required
                 />
+
+                <div className="border-t border-border/60 px-4 py-3">
+                  <AiFileAttachments
+                    files={ticketFiles}
+                    onChange={setTicketFiles}
+                    disabled={isPending || !canEdit}
+                    helperText="Upload PRDs, architecture specs, PDFs, DOCX, Markdown, or logs"
+                  />
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-4 py-2.5">
                   <span className="font-mono text-[11px] text-muted-foreground">
-                    {selectedRepoIds.length} repo{selectedRepoIds.length === 1 ? "" : "s"} selected
+                    {selectedRepoIds.length} repo{selectedRepoIds.length === 1 ? "" : "s"}
+                    {ticketFiles.length > 0 ? ` · ${ticketFiles.length} file${ticketFiles.length === 1 ? "" : "s"}` : ""}
                   </span>
-                  <Button type="submit" size="sm" disabled={isPending || !aiConfigured || !canEdit}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={
+                      isPending ||
+                      !aiConfigured ||
+                      !canEdit ||
+                      (requirement.trim().length < 5 && ticketFiles.length === 0)
+                    }
+                  >
                     {isPending ? (
                       <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                     ) : (
@@ -566,43 +647,91 @@ export function AiWorkspace({
                 </div>
               )}
 
-              <HairlineList>
-                {tickets.map((ticket) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "ALL" as const, label: `All (${tickets.length})` },
+                  { id: "HIERARCHY" as const, label: `Features & Stories (${layerCounts.hierarchy})` },
+                  { id: "BE" as const, label: `Backend (${layerCounts.be})` },
+                  { id: "FE" as const, label: `Frontend (${layerCounts.fe})` },
+                  { id: "QA" as const, label: `QA (${layerCounts.qa})` },
+                ].map((f) => (
                   <button
-                    key={ticket.ref}
+                    key={f.id}
                     type="button"
-                    onClick={() => setActiveTicket({ ...ticket })}
-                    className="group flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/35"
+                    onClick={() => setTicketFilter(f.id)}
+                    className={cn(
+                      "cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                      ticketFilter === f.id
+                        ? "border-brand/40 bg-brand-subtle text-brand-text"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                    )}
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <TicketTypeBadge type={ticket.workItemType} />
-                        <span className="font-mono text-xs font-medium text-muted-foreground">
-                          {ticket.ref}
-                        </span>
-                        {ticket.parentRef && (
-                          <span className="font-mono text-[11px] text-muted-foreground">
-                            ↳ {ticket.parentRef}
-                          </span>
-                        )}
-                        <span className="truncate text-[13.5px] font-medium text-foreground group-hover:text-brand-text">
-                          {ticket.title}
-                        </span>
-                      </div>
-                      {ticket.description && (
-                        <p className="line-clamp-1 text-xs text-muted-foreground">
-                          {ticket.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-muted-foreground">
-                      <span>P{ticket.priority}</span>
-                      {ticket.effort !== null && <span>{ticket.effort} pts</span>}
-                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70 group-hover:text-brand-text" />
-                    </div>
+                    {f.label}
                   </button>
                 ))}
+              </div>
+
+              <HairlineList>
+                {filteredTickets.length === 0 ? (
+                  <p className="p-4 text-xs text-muted-foreground">
+                    No generated items match this filter.
+                  </p>
+                ) : (
+                  filteredTickets.map((ticket) => {
+                    const typeLower = ticket.workItemType.toLowerCase();
+                    const indentClass =
+                      ticketFilter === "ALL"
+                        ? typeLower.includes("task") || typeLower.includes("bug")
+                          ? ticket.parentRef
+                            ? "sm:pl-10"
+                            : "sm:pl-6"
+                          : typeLower.includes("story") && ticket.parentRef
+                            ? "sm:pl-6"
+                            : ""
+                        : "";
+
+                    return (
+                      <button
+                        key={ticket.ref}
+                        type="button"
+                        onClick={() => setActiveTicket({ ...ticket })}
+                        className={cn(
+                          "group flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/35",
+                          indentClass
+                        )}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <TicketTypeBadge type={ticket.workItemType} />
+                            <LayerBadge layer={ticket.layer} />
+                            <span className="font-mono text-xs font-medium text-muted-foreground">
+                              {ticket.ref}
+                            </span>
+                            {ticket.parentRef && (
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                ↳ {ticket.parentRef}
+                              </span>
+                            )}
+                            <span className="truncate text-[13.5px] font-medium text-foreground group-hover:text-brand-text">
+                              {ticket.title}
+                            </span>
+                          </div>
+                          {ticket.description && (
+                            <p className="line-clamp-1 text-xs text-muted-foreground">
+                              {ticket.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-muted-foreground">
+                          <span>P{ticket.priority}</span>
+                          {ticket.effort !== null && <span>{ticket.effort} pts</span>}
+                          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70 group-hover:text-brand-text" />
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
               </HairlineList>
             </section>
           )}
@@ -628,19 +757,33 @@ export function AiWorkspace({
                   rows={10}
                   value={momTranscript}
                   onChange={(e) => setMomTranscript(e.target.value)}
-                  placeholder="Paste the raw meeting transcript..."
+                  placeholder="Paste the raw meeting transcript (or upload a .vtt, .srt, .docx, .pdf, or .txt transcript file below)..."
                   className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
                 />
 
+                <div className="border-t border-border/60 px-4 py-3">
+                  <AiFileAttachments
+                    files={momFiles}
+                    onChange={setMomFiles}
+                    disabled={isPending || !canEdit}
+                    helperText="Upload Teams/Zoom .vtt, .srt, .docx, .pdf, or .txt transcripts and meeting notes"
+                  />
+                </div>
+
                 <div className="flex items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-4 py-2.5">
                   <span className="font-mono text-[11px] text-muted-foreground">
-                    {momTranscript.trim().length} characters
+                    {momTranscript.trim().length} chars
+                    {momFiles.length > 0 ? ` · ${momFiles.length} file${momFiles.length === 1 ? "" : "s"}` : ""}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     disabled={
-                      !canEdit || !aiConfigured || isPending || momTranscript.trim().length < 20
+                      !canEdit ||
+                      !aiConfigured ||
+                      isPending ||
+                      (momTranscript.trim().length < 20 &&
+                        momFiles.reduce((sum, f) => sum + f.extractedText.trim().length, 0) < 20)
                     }
                     onClick={() => {
                       startTransition(async () => {
@@ -649,6 +792,11 @@ export function AiWorkspace({
                           projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
                           meetingTitle: momTitleHint.trim() || null,
                           meetingDate: momDate || null,
+                          attachedFiles: momFiles.map((f) => ({
+                            name: f.name,
+                            mimeType: f.mimeType,
+                            content: f.extractedText,
+                          })),
                         });
                         if (!res.ok) {
                           toast.error(res.error);
@@ -791,7 +939,7 @@ export function AiWorkspace({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="space-y-1.5">
                     <Label className="text-xs">Type</Label>
                     <Input
@@ -800,6 +948,25 @@ export function AiWorkspace({
                         setActiveTicket({ ...activeTicket, workItemType: e.target.value })
                       }
                     />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Layer</Label>
+                    <Select
+                      value={activeTicket.layer ?? "General"}
+                      onValueChange={(v) =>
+                        setActiveTicket({ ...activeTicket, layer: v as TicketLayer })
+                      }
+                    >
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="General">General</SelectItem>
+                        <SelectItem value="BE">Backend (BE)</SelectItem>
+                        <SelectItem value="FE">Frontend (FE)</SelectItem>
+                        <SelectItem value="QA">QA</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs">Priority (1 to 4)</Label>

@@ -469,6 +469,12 @@ export async function linkAiContextAction(input: {
   }
 }
 
+export interface AiAttachedFileInput {
+  name: string;
+  mimeType: string;
+  content: string;
+}
+
 export async function generateAiTicketsAction(input: {
   requirement: string;
   projectId?: string | null;
@@ -479,6 +485,7 @@ export async function generateAiTicketsAction(input: {
   includeDocsContext?: boolean;
   includeAzureContext?: boolean;
   ticketGranularity?: "balanced" | "detailed" | "high_level";
+  attachedFiles?: AiAttachedFileInput[];
 }) {
   try {
     const session = await requirePermission("module:write");
@@ -516,6 +523,7 @@ export async function generateAiMomAction(input: {
   projectId?: string | null;
   meetingTitle?: string | null;
   meetingDate?: string | null;
+  attachedFiles?: AiAttachedFileInput[];
 }) {
   try {
     const session = await requirePermission("module:write");

@@ -346,10 +346,13 @@ export interface AiWorkspaceResponse {
   };
 }
 
+export type TicketLayer = 'FE' | 'BE' | 'QA' | 'General';
+
 export interface GeneratedTicketItem {
   ref: string;
   parentRef: string;
   workItemType: string;
+  layer?: TicketLayer;
   title: string;
   description: string;
   acceptanceCriteria: string;
@@ -381,6 +384,8 @@ export interface GenerateTicketsResponse {
     docsCount: number;
     azureProject: string | null;
     existingWorkItemsChecked: number;
+    attachedFilesCount?: number;
+    attachedFileNames?: string[];
   };
 }
 
