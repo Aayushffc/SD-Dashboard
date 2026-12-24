@@ -41,6 +41,7 @@ export interface SettingsDataResponse {
   envStatus: {
     githubOAuth: boolean;
     githubToken: boolean;
+    azureOAuth?: boolean;
     azurePat: boolean;
     azureOrg: string | null;
     groqConfigured: boolean;

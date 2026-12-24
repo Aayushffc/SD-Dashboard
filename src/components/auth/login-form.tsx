@@ -208,7 +208,7 @@ export function LoginForm({ oauthProviders, backendReachable }: LoginFormProps) 
                     {oauthLoading === "microsoft-entra-id" && (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     )}
-                    Microsoft Entra ID
+                    Microsoft / Azure Entra ID
                   </Button>
                 )}
                 {oauthProviders.github && (

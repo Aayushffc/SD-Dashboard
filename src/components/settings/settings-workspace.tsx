@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   GitBranch,
+  Kanban,
   KeyRound,
   Loader2,
   MinusCircle,
@@ -34,11 +35,13 @@ import {
   updateWorkspaceSettingsAction,
 } from "@/lib/actions/documentation";
 import {
+  getAzureOAuthUrlAction,
   getGitHubOAuthUrlAction,
+  removeAzureAccountAction,
   removeGitHubAccountAction,
   saveGitHubPatAction,
 } from "@/lib/actions/operations";
-import type { GitHubOAuthStatus } from "@/lib/services/operations";
+import type { AzureOAuthStatus, GitHubOAuthStatus } from "@/lib/services/operations";
 import { ROLE_LABELS } from "@/lib/rbac";
 import type { UserRole } from "@/lib/domain-types";
 
@@ -69,6 +72,7 @@ interface SettingsWorkspaceProps {
   envStatus: {
     githubOAuth: boolean;
     githubToken: boolean;
+    azureOAuth?: boolean;
     azurePat: boolean;
     azureOrg: string | null;
     groqConfigured: boolean;
@@ -78,6 +82,7 @@ interface SettingsWorkspaceProps {
     teamsWebhookConfigured: boolean;
   };
   githubOAuth: GitHubOAuthStatus | null;
+  azureOAuth?: AzureOAuthStatus | null;
   initialNotice?: string | null;
   initialError?: string | null;
   isAdmin: boolean;
@@ -122,6 +127,7 @@ export function SettingsWorkspace({
   users,
   envStatus,
   githubOAuth,
+  azureOAuth,
   initialNotice,
   initialError,
   isAdmin,
@@ -228,6 +234,31 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Removed GitHub connection (@${username}).` });
+      router.refresh();
+    });
+  }
+
+  function handleConnectAzureOAuth() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await getAzureOAuthUrlAction("/settings");
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      window.location.href = res.url;
+    });
+  }
+
+  function handleRemoveAzureAccount(accountId: string, username: string) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await removeAzureAccountAction(accountId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Removed Azure account (${username}).` });
       router.refresh();
     });
   }
@@ -410,7 +441,90 @@ export function SettingsWorkspace({
 
           {/* GitHub Multi-Account & Multi-Org Connections */}
           <div className="space-y-3">
+            {/* Azure DevOps OAuth Accounts (Microsoft Entra ID) */}
+          <div className="space-y-3 border-t border-border/70 pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Azure DevOps Accounts (Microsoft Entra ID)
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Connect Microsoft / Azure accounts via OAuth to discover Azure DevOps organizations and sync boards without pasting PATs.
+                </p>
+              </div>
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!azureOAuth?.oauthConfigured || isPending}
+                  onClick={handleConnectAzureOAuth}
+                >
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  Add Azure Account
+                </Button>
+              )}
+            </div>
+
+            {azureOAuth?.accounts && azureOAuth.accounts.length > 0 ? (
+              <HairlineList>
+                {azureOAuth.accounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Kanban className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span className="font-mono font-semibold text-foreground">
+                          {acc.username}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          OAuth
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span>Organizations:</span>
+                        {acc.organizations.length > 0 ? (
+                          acc.organizations.map((org) => (
+                            <Badge key={org} variant="secondary" className="text-[10px]">
+                              {org}
+                            </Badge>
+                          ))
+                        ) : (
+                          <span>Connected (enter org name in Projects if hidden)</span>
+                        )}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        disabled={isPending}
+                        onClick={() => handleRemoveAzureAccount(acc.id, acc.username)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border px-4 py-4 text-xs text-muted-foreground">
+                No Azure OAuth accounts connected yet.{" "}
+                {azureOAuth?.oauthConfigured
+                  ? "Click Add Azure Account to sign in with Microsoft."
+                  : "Set AZURE_CLIENT_ID and AZURE_CLIENT_SECRET on the backend to enable Azure OAuth."}
+                {azureOAuth?.callbackUrl && (
+                  <p className="mt-1.5 font-mono text-[11px]">
+                    Redirect URI: {azureOAuth.callbackUrl}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-6">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">
                   GitHub Accounts &amp; Organizations
@@ -513,7 +627,90 @@ export function SettingsWorkspace({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Azure DevOps OAuth Accounts (Microsoft Entra ID) */}
+          <div className="space-y-3 border-t border-border/70 pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Azure DevOps Accounts (Microsoft Entra ID)
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Connect Microsoft / Azure accounts via OAuth to discover Azure DevOps organizations and sync boards without pasting PATs.
+                </p>
+              </div>
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!azureOAuth?.oauthConfigured || isPending}
+                  onClick={handleConnectAzureOAuth}
+                >
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  Add Azure Account
+                </Button>
+              )}
+            </div>
+
+            {azureOAuth?.accounts && azureOAuth.accounts.length > 0 ? (
+              <HairlineList>
+                {azureOAuth.accounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Kanban className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span className="font-mono font-semibold text-foreground">
+                          {acc.username}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          OAuth
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span>Organizations:</span>
+                        {acc.organizations.length > 0 ? (
+                          acc.organizations.map((org) => (
+                            <Badge key={org} variant="secondary" className="text-[10px]">
+                              {org}
+                            </Badge>
+                          ))
+                        ) : (
+                          <span>Connected (enter org name in Projects if hidden)</span>
+                        )}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        disabled={isPending}
+                        onClick={() => handleRemoveAzureAccount(acc.id, acc.username)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border px-4 py-4 text-xs text-muted-foreground">
+                No Azure OAuth accounts connected yet.{" "}
+                {azureOAuth?.oauthConfigured
+                  ? "Click Add Azure Account to sign in with Microsoft."
+                  : "Set AZURE_CLIENT_ID and AZURE_CLIENT_SECRET on the backend to enable Azure OAuth."}
+                {azureOAuth?.callbackUrl && (
+                  <p className="mt-1.5 font-mono text-[11px]">
+                    Redirect URI: {azureOAuth.callbackUrl}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-6">
             <p className="text-sm text-muted-foreground">
               Backend environment readiness for repositories, boards, AI, and delivery channels.
             </p>
@@ -542,7 +739,12 @@ export function SettingsWorkspace({
               active={envStatus.githubToken}
             />
             <IntegrationRow
-              label="Azure DevOps"
+              label="Azure DevOps OAuth (Microsoft Entra ID)"
+              detail="AZURE_CLIENT_ID / AZURE_CLIENT_SECRET"
+              active={Boolean(envStatus.azureOAuth)}
+            />
+            <IntegrationRow
+              label="Azure DevOps Fallback PAT"
               detail={`AZURE_DEVOPS_PAT${envStatus.azureOrg ? ` · Org: ${envStatus.azureOrg}` : ""}`}
               active={envStatus.azurePat}
             />

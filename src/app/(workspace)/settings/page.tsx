@@ -4,14 +4,19 @@ import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SettingsWorkspace } from "@/components/settings/settings-workspace";
 import { getSettingsData } from "@/lib/services/documentation";
-import { getGitHubData } from "@/lib/services/operations";
+import { getAzureDevOpsData, getGitHubData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace, isAdmin } from "@/lib/rbac";
 
 async function SettingsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ github?: string; github_error?: string }>;
+  searchParams: Promise<{
+    github?: string;
+    github_error?: string;
+    azure?: string;
+    azure_error?: string;
+  }>;
 }) {
   const session = await requireAuthSession();
   const admin = isAdmin(session.role);
@@ -20,15 +25,18 @@ async function SettingsContent({
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
   let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
   let dbError: string | undefined;
 
   try {
-    const [settingsRes, ghRes] = await Promise.all([
+    const [settingsRes, ghRes, azRes] = await Promise.all([
       getSettingsData(),
       getGitHubData().catch(() => null),
+      getAzureDevOpsData().catch(() => null),
     ]);
     data = settingsRes;
     githubOAuth = ghRes?.oauthStatus ?? null;
+    azureOAuth = azRes?.oauthStatus ?? null;
   } catch (err) {
     dbError = err instanceof Error ? err.message : "Database query failed.";
   }
@@ -37,7 +45,7 @@ async function SettingsContent({
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="Workspace configuration, GitHub multi-account & organization connections, and access control."
+        description="Workspace configuration, GitHub & Azure OAuth connections, and access control."
       />
 
       {!data ? (
@@ -48,12 +56,15 @@ async function SettingsContent({
           users={data.users}
           envStatus={data.envStatus}
           githubOAuth={githubOAuth}
+          azureOAuth={azureOAuth}
           initialNotice={
             params.github === "connected"
               ? "GitHub account connected successfully."
-              : null
+              : params.azure === "connected"
+                ? "Azure account connected successfully."
+                : null
           }
-          initialError={params.github_error ?? null}
+          initialError={params.github_error ?? params.azure_error ?? null}
           isAdmin={admin}
           canEdit={canEdit}
         />
@@ -65,7 +76,12 @@ async function SettingsContent({
 export default function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ github?: string; github_error?: string }>;
+  searchParams: Promise<{
+    github?: string;
+    github_error?: string;
+    azure?: string;
+    azure_error?: string;
+  }>;
 }) {
   return (
     <Suspense fallback={<PageSkeleton />}>

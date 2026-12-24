@@ -14,7 +14,12 @@ import { canEditWorkspace } from "@/lib/rbac";
 async function ProjectsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ github?: string; github_error?: string }>;
+  searchParams: Promise<{
+    github?: string;
+    github_error?: string;
+    azure?: string;
+    azure_error?: string;
+  }>;
 }) {
   const session = await requireAuthSession();
   const canEdit = canEditWorkspace(session.role);
@@ -22,6 +27,7 @@ async function ProjectsContent({
 
   let projectsData: Awaited<ReturnType<typeof getProjectsData>> | null = null;
   let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
   let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
     defaultOrganization: "",
     hasEnvPat: false,
@@ -36,6 +42,7 @@ async function ProjectsContent({
     ]);
     projectsData = projRes;
     githubOAuth = ghRes?.oauthStatus ?? null;
+    azureOAuth = azRes?.oauthStatus ?? null;
     if (azRes) {
       azureDefaults = {
         defaultOrganization: azRes.defaultOrganization ?? "",
@@ -60,13 +67,16 @@ async function ProjectsContent({
           projects={projectsData.projects}
           users={projectsData.users}
           githubOAuth={githubOAuth}
+          azureOAuth={azureOAuth}
           azureDefaults={azureDefaults}
           initialNotice={
             params.github === "connected"
               ? "GitHub OAuth connected successfully."
-              : null
+              : params.azure === "connected"
+                ? "Azure OAuth connected successfully."
+                : null
           }
-          initialError={params.github_error ?? null}
+          initialError={params.github_error ?? params.azure_error ?? null}
           canEdit={canEdit}
         />
       )}
@@ -77,7 +87,12 @@ async function ProjectsContent({
 export default function ProjectsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ github?: string; github_error?: string }>;
+  searchParams: Promise<{
+    github?: string;
+    github_error?: string;
+    azure?: string;
+    azure_error?: string;
+  }>;
 }) {
   return (
     <Suspense fallback={<PageSkeleton />}>
