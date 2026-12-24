@@ -46,7 +46,9 @@ import {
   createProjectAction,
   discoverAzureProjectsAction,
   fetchAvailableGitHubReposAction,
+  getAzureOAuthUrlAction,
   getGitHubOAuthUrlAction,
+  removeAzureAccountAction,
   removeGitHubAccountAction,
   saveGitHubPatAction,
 } from "@/lib/actions/operations";
@@ -54,6 +56,7 @@ import { createDestinationAction } from "@/lib/actions/scheduler";
 import { formatRelativeTime } from "@/lib/constants";
 import type { ProjectStatus } from "@/lib/domain-types";
 import type {
+  AzureOAuthStatus,
   DiscoveredAzureProject,
   GitHubOAuthStatus,
   ProjectItem,
@@ -71,6 +74,7 @@ interface ProjectsWorkspaceProps {
   projects: ProjectItem[];
   users: { id: string; name: string }[];
   githubOAuth: GitHubOAuthStatus | null;
+  azureOAuth?: AzureOAuthStatus | null;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   initialNotice?: string | null;
   initialError?: string | null;
@@ -81,6 +85,7 @@ export function ProjectsWorkspace({
   projects,
   users,
   githubOAuth,
+  azureOAuth,
   azureDefaults,
   initialNotice,
   initialError,
@@ -103,8 +108,9 @@ export function ProjectsWorkspace({
     }
   }, [initialNotice, initialError]);
 
-  // GitHub Auth modal
+  // GitHub & Azure Auth modals
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [azureAuthDialogOpen, setAzureAuthDialogOpen] = useState(false);
   const [patInput, setPatInput] = useState("");
 
   // Step-by-Step Create Project Wizard
@@ -407,6 +413,17 @@ export function ProjectsWorkspace({
     });
   }
 
+  function handleAzureOAuthConnect() {
+    startTransition(async () => {
+      const res = await getAzureOAuthUrlAction("/projects");
+      if (!res.ok) {
+        setBanner({ type: "error", message: res.error });
+        return;
+      }
+      window.location.href = res.url;
+    });
+  }
+
   function handleSavePat() {
     if (!patInput.trim()) return;
     startTransition(async () => {
@@ -444,12 +461,27 @@ export function ProjectsWorkspace({
                 : ""}
             </span>
           )}
+          {azureOAuth && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1">
+              <Kanban className="h-3 w-3" />
+              Azure:{" "}
+              {azureOAuth.accounts?.length
+                ? `${azureOAuth.accounts.length} connected`
+                : azureDefaults.hasEnvPat
+                  ? "PAT ready"
+                  : "Not connected"}
+            </span>
+          )}
         </div>
         {canEdit && (
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setAuthDialogOpen(true)}>
               <KeyRound className="mr-1.5 h-3.5 w-3.5" />
               GitHub Auth
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setAzureAuthDialogOpen(true)}>
+              <Kanban className="mr-1.5 h-3.5 w-3.5" />
+              Azure Auth
             </Button>
             <Button size="sm" onClick={openCreateWizard}>
               <Plus className="mr-1.5 h-4 w-4" />
@@ -896,12 +928,45 @@ export function ProjectsWorkspace({
 
                 {wizardStep === 3 && (
                   <div className="flex flex-1 flex-col space-y-5">
-                    <div>
-                      <h3 className="text-sm font-semibold text-foreground">Azure DevOps Board</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Discover your organization&apos;s Azure projects and link one to sync work items.
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-foreground">Azure DevOps Board</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Discover your organization&apos;s Azure projects and link one to sync work items.
+                        </p>
+                      </div>
+                      {azureOAuth?.oauthConfigured && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleAzureOAuthConnect}
+                        >
+                          {azureOAuth.connected ? "Add Azure Account" : "Connect Azure Auth"}
+                        </Button>
+                      )}
                     </div>
+
+                    {azureOAuth?.organizations && azureOAuth.organizations.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">Discovered orgs:</span>
+                        {azureOAuth.organizations.map((org) => (
+                          <button
+                            key={org}
+                            type="button"
+                            onClick={() => setAzOrg(org)}
+                            className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                              azOrg === org
+                                ? "border-brand/40 bg-brand-subtle text-brand-text"
+                                : "border-border bg-card text-foreground hover:bg-muted"
+                            }`}
+                          >
+                            {org}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="space-y-1.5">
@@ -916,13 +981,23 @@ export function ProjectsWorkspace({
                       <div className="space-y-1.5">
                         <Label>
                           Personal Access Token{" "}
-                          {azureDefaults.hasEnvPat ? "(optional, env PAT set)" : ""}
+                          {azureOAuth?.connected
+                            ? "(optional, Azure Auth connected)"
+                            : azureDefaults.hasEnvPat
+                              ? "(optional, env PAT set)"
+                              : ""}
                         </Label>
                         <Input
                           type="password"
                           value={azPat}
                           onChange={(e) => setAzPat(e.target.value)}
-                          placeholder={azureDefaults.hasEnvPat ? "Using configured PAT" : "Paste Azure PAT"}
+                          placeholder={
+                            azureOAuth?.connected
+                              ? "Using Azure OAuth"
+                              : azureDefaults.hasEnvPat
+                                ? "Using configured PAT"
+                                : "Paste Azure PAT"
+                          }
                           autoComplete="new-password"
                         />
                       </div>
@@ -1231,6 +1306,78 @@ export function ProjectsWorkspace({
                 </Button>
               </div>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Azure OAuth Dialog */}
+      <Dialog open={azureAuthDialogOpen} onOpenChange={setAzureAuthDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Azure DevOps Authentication</DialogTitle>
+            <DialogDescription>
+              Connect Microsoft Entra ID OAuth accounts to discover Azure DevOps organizations and sync boards securely.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-md border border-border p-3 text-xs">
+              <div>
+                <p className="font-medium">Azure OAuth (Microsoft Entra ID)</p>
+                <p className="text-muted-foreground">
+                  {azureOAuth?.accounts?.length
+                    ? `${azureOAuth.accounts.length} account(s) connected`
+                    : azureOAuth?.oauthConfigured
+                      ? "Not connected"
+                      : "Set AZURE_CLIENT_ID & AZURE_CLIENT_SECRET on backend"}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                disabled={!azureOAuth?.oauthConfigured || isPending}
+                onClick={handleAzureOAuthConnect}
+              >
+                Add Azure Account
+                <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            {azureOAuth?.accounts && azureOAuth.accounts.length > 0 && (
+              <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border text-xs">
+                {azureOAuth.accounts.map((acc) => (
+                  <div key={acc.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold">{acc.username}</span>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {acc.organizations.length > 0
+                          ? `Orgs: ${acc.organizations.join(", ")}`
+                          : "Connected"}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 w-7 p-0 text-destructive"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          await removeAzureAccountAction(acc.id);
+                          router.refresh();
+                        })
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {azureOAuth?.callbackUrl && (
+              <div className="rounded-md border border-border/70 bg-muted/25 p-3 text-[11px] text-muted-foreground">
+                <p className="font-medium text-foreground">Azure App Registration Redirect URI</p>
+                <p className="mt-0.5 break-all font-mono">{azureOAuth.callbackUrl}</p>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

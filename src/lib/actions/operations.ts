@@ -120,6 +120,41 @@ export async function removeGitHubAccountAction(accountId: string) {
   }
 }
 
+export async function getAzureOAuthUrlAction(returnTo?: string) {
+  try {
+    const session = await requirePermission("module:write");
+    const suffix = returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : "";
+    const res = await apiGet<{ url: string }>(
+      `/azure-devops/oauth/url${suffix}`,
+      session.accessToken
+    );
+    return { ok: true as const, url: res.url };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to start Azure OAuth",
+    };
+  }
+}
+
+export async function removeAzureAccountAction(accountId: string) {
+  try {
+    const session = await requirePermission("module:write");
+    await apiDelete(
+      `/azure-devops/accounts/${encodeURIComponent(accountId)}`,
+      session.accessToken
+    );
+    revalidatePath("/projects");
+    revalidatePath("/settings");
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to remove Azure account",
+    };
+  }
+}
+
 export interface AccessibleGitHubRepo {
   id: number;
   fullName: string;

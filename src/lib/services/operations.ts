@@ -284,6 +284,23 @@ export interface AzureBriefDoc {
   updatedAt: Date | string;
 }
 
+export interface AzureConnectedAccount {
+  id: string;
+  username: string;
+  scopes: string | null;
+  organizations: string[];
+  updatedAt: string;
+}
+
+export interface AzureOAuthStatus {
+  oauthConfigured: boolean;
+  connected: boolean;
+  azureUsername: string | null;
+  callbackUrl: string;
+  accounts?: AzureConnectedAccount[];
+  organizations?: string[];
+}
+
 export interface AzureDevOpsWorkspaceResponse {
   connections: AzureConnectionItem[];
   workItems: AzureWorkItemEntry[];
@@ -291,6 +308,7 @@ export interface AzureDevOpsWorkspaceResponse {
   briefs?: AzureBriefDoc[];
   hasEnvPat: boolean;
   defaultOrganization?: string;
+  oauthStatus?: AzureOAuthStatus | null;
 }
 
 export interface AiWorkspaceProject {
