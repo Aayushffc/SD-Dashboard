@@ -507,17 +507,6 @@ export type RequirementTypeKey =
   | 'INTEGRATION'
   | 'UX_UI';
 
-export interface RequirementOption {
-  id: string;
-  code: string;
-  title: string;
-  description: string;
-  type: RequirementTypeKey;
-  priority: number;
-  priorityLabel: string;
-  acceptanceCriteria: string | null;
-}
-
 export interface GenerateTicketsResponse {
   model: string;
   analysis: {
@@ -699,7 +688,4 @@ export async function getAiWorkspaceData(): Promise<AiWorkspaceResponse> {
   return apiGet<AiWorkspaceResponse>('/ai/workspace', session.accessToken);
 }
 
-export async function getRequirementsList(): Promise<RequirementOption[]> {
-  const session = await requireAuthSession();
-  return apiGet<RequirementOption[]>('/requirements', session.accessToken);
-}
+

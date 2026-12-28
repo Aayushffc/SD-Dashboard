@@ -19,7 +19,6 @@ import type {
   AiWorkspaceAzureOption,
   AiWorkspaceProject,
   GenerateTicketsResponse,
-  RequirementOption,
   RequirementTypeKey,
 } from "@/lib/services/operations";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
@@ -44,22 +43,18 @@ const PRIORITIES: { value: number; label: string }[] = [
 export function TemplateTicketMode({
   projects,
   azureConnections,
-  requirements,
   canEdit,
 }: {
   projects: AiWorkspaceProject[];
   azureConnections: AiWorkspaceAzureOption[];
-  requirements: RequirementOption[];
   canEdit: boolean;
 }) {
   const toast = useToast();
   const [isPending, startTransition] = useTransition();
 
-  const [selectedRequirementId, setSelectedRequirementId] = useState("CUSTOM");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
-  const [requirementCode, setRequirementCode] = useState("");
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
   const [priority, setPriority] = useState(2);
 
@@ -70,22 +65,6 @@ export function TemplateTicketMode({
 
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
   const [resultVersion, setResultVersion] = useState(0);
-
-  function handleRequirementPick(id: string) {
-    setSelectedRequirementId(id);
-    const req = requirements.find((r) => r.id === id);
-    if (!req) {
-      setRequirementCode("");
-      return;
-    }
-    setTitle(req.title);
-    setDescription(req.description);
-    setAcceptanceCriteria(req.acceptanceCriteria ?? "");
-    setRequirementCode(req.code);
-    setRequirementType(req.type);
-    setPriority(Math.min(4, Math.max(1, req.priority)));
-    setResult(null);
-  }
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
@@ -112,7 +91,6 @@ export function TemplateTicketMode({
         requirementType,
         priority,
         acceptanceCriteria,
-        requirementCode: requirementCode.trim() || undefined,
         projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
@@ -138,33 +116,6 @@ export function TemplateTicketMode({
               <span className="text-[11px] text-muted-foreground">
                 Built-in fixed blueprints · no AI used
               </span>
-            </div>
-
-            <div className="border-b border-border/60 px-4 py-3">
-              <Label className="text-xs text-muted-foreground">
-                Saved Requirement (optional)
-              </Label>
-              <Select value={selectedRequirementId} onValueChange={handleRequirementPick}>
-                <SelectTrigger
-                  aria-label="Saved requirement"
-                  className="mt-1.5 h-9 w-full min-w-0 bg-card text-xs"
-                >
-                  <SelectValue placeholder="Pick a saved requirement" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="CUSTOM">Custom (enter manually)</SelectItem>
-                  {requirements.map((req) => (
-                    <SelectItem key={req.id} value={req.id}>
-                      {req.code} · {req.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {requirements.length === 0 && (
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
-                  No saved requirements yet — you can still fill in the fields below.
-                </p>
-              )}
             </div>
 
             <div className="border-b border-border/60 px-4 py-3">
@@ -220,7 +171,6 @@ export function TemplateTicketMode({
 
             <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/25 px-4 py-2.5">
               <span className="font-mono text-[11px] text-muted-foreground">
-                {requirementCode ? `${requirementCode} · ` : ""}
                 {title.trim().length} title chars · {description.trim().length} scope chars
               </span>
               <Button

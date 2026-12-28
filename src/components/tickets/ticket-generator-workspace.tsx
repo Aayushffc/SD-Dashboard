@@ -7,7 +7,6 @@ import type {
   AiWorkspaceAzureOption,
   AiWorkspaceProject,
   AiWorkspaceRepoOption,
-  RequirementOption,
 } from "@/lib/services/operations";
 
 export interface TicketGeneratorWorkspaceProps {
@@ -17,7 +16,6 @@ export interface TicketGeneratorWorkspaceProps {
   projects: AiWorkspaceProject[];
   repositories: AiWorkspaceRepoOption[];
   azureConnections: AiWorkspaceAzureOption[];
-  requirements: RequirementOption[];
   canEdit: boolean;
 }
 
@@ -28,7 +26,6 @@ export function TicketGeneratorWorkspace({
   projects,
   repositories,
   azureConnections,
-  requirements,
   canEdit,
 }: TicketGeneratorWorkspaceProps) {
   return (
@@ -58,7 +55,6 @@ export function TicketGeneratorWorkspace({
         <TemplateTicketMode
           projects={projects}
           azureConnections={azureConnections}
-          requirements={requirements}
           canEdit={canEdit}
         />
       </TabsContent>
