@@ -573,11 +573,42 @@ export interface RepoTestProfileData {
 }
 
 export interface GitHubRepoWorkspaceData extends Omit<GitHubRepoIntelligence, 'summary'> {
+  projectRepositories: Array<{
+    id: string;
+    fullName: string;
+    defaultBranch: string;
+    language: string | null;
+  }>;
   summary: GitHubRepoIntelligence['summary'] & {
     testFilesCount: number;
     commitsCount: number;
     openPrCount: number;
     workflowsCount: number;
+  };
+  qaSummary?: {
+    totalCases: number;
+    passedCases: number;
+    failedCases: number;
+    pendingCases: number;
+    automatedCases: number;
+    cases: Array<{
+      id: string;
+      code: string;
+      title: string;
+      testType: string;
+      automationStatus: string;
+      automatedFilePath: string | null;
+      lastStatus: string;
+      lastRunAt: string | null;
+      priority: string;
+    }>;
+    suites: Array<{
+      id: string;
+      code: string;
+      name: string;
+      suiteType: string;
+      _count: { cases: number; runs: number };
+    }>;
   };
   commits: RepoCommitItem[];
   pullRequests: RepoPullRequestAnalyzed[];

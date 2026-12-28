@@ -264,6 +264,7 @@ export async function syncGitHubRepoAction(
       runsCount: number;
       prsCount: number;
       docsImportedCount?: number;
+      indexingQueued?: boolean;
     }>(
       `/github/repos/${repositoryId}/sync`,
       { token: optionalToken ?? null },
