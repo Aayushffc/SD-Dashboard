@@ -19,9 +19,7 @@ import type {
   AiWorkspaceAzureOption,
   AiWorkspaceProject,
   GenerateTicketsResponse,
-  RequirementOption,
   RequirementTypeKey,
-  TemplateGenerationStrategy,
 } from "@/lib/services/operations";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
 
@@ -42,34 +40,23 @@ const PRIORITIES: { value: number; label: string }[] = [
   { value: 4, label: "P4 · Low" },
 ];
 
-const STRATEGIES: { value: TemplateGenerationStrategy; label: string }[] = [
-  { value: "FULL_TREE", label: "Full Tree (Feature → Story → Tasks)" },
-  { value: "STORY_TASKS", label: "Story + Tasks" },
-  { value: "SINGLE", label: "Single User Story" },
-];
-
 export function TemplateTicketMode({
   projects,
   azureConnections,
-  requirements,
   canEdit,
 }: {
   projects: AiWorkspaceProject[];
   azureConnections: AiWorkspaceAzureOption[];
-  requirements: RequirementOption[];
   canEdit: boolean;
 }) {
   const toast = useToast();
   const [isPending, startTransition] = useTransition();
 
-  const [selectedRequirementId, setSelectedRequirementId] = useState("CUSTOM");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
-  const [requirementCode, setRequirementCode] = useState("");
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
   const [priority, setPriority] = useState(2);
-  const [strategy, setStrategy] = useState<TemplateGenerationStrategy>("FULL_TREE");
 
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
   const [selectedAzureId, setSelectedAzureId] = useState(
@@ -78,22 +65,6 @@ export function TemplateTicketMode({
 
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
   const [resultVersion, setResultVersion] = useState(0);
-
-  function handleRequirementPick(id: string) {
-    setSelectedRequirementId(id);
-    const req = requirements.find((r) => r.id === id);
-    if (!req) {
-      setRequirementCode("");
-      return;
-    }
-    setTitle(req.title);
-    setDescription(req.description);
-    setAcceptanceCriteria(req.acceptanceCriteria ?? "");
-    setRequirementCode(req.code);
-    setRequirementType(req.type);
-    setPriority(Math.min(4, Math.max(1, req.priority)));
-    setResult(null);
-  }
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
@@ -120,8 +91,6 @@ export function TemplateTicketMode({
         requirementType,
         priority,
         acceptanceCriteria,
-        strategy,
-        requirementCode: requirementCode.trim() || undefined,
         projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
@@ -147,38 +116,6 @@ export function TemplateTicketMode({
               <span className="text-[11px] text-muted-foreground">
                 Built-in fixed blueprints · no AI used
               </span>
-            </div>
-
-            <div className="border-b border-border/60 px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label className="text-xs text-muted-foreground">
-                  Saved Requirement (optional)
-                </Label>
-                <span className="text-[11px] text-muted-foreground">
-                  Prefills fields from saved requirements
-                </span>
-              </div>
-              <Select value={selectedRequirementId} onValueChange={handleRequirementPick}>
-                <SelectTrigger
-                  aria-label="Saved requirement"
-                  className="mt-1.5 h-9 w-full min-w-0 bg-card text-xs"
-                >
-                  <SelectValue placeholder="Pick a saved requirement" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="CUSTOM">Custom (enter manually)</SelectItem>
-                  {requirements.map((req) => (
-                    <SelectItem key={req.id} value={req.id}>
-                      {req.code} · {req.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {requirements.length === 0 && (
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
-                  No saved requirements yet — you can still fill in the fields below.
-                </p>
-              )}
             </div>
 
             <div className="border-b border-border/60 px-4 py-3">
@@ -234,7 +171,6 @@ export function TemplateTicketMode({
 
             <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/25 px-4 py-2.5">
               <span className="font-mono text-[11px] text-muted-foreground">
-                {requirementCode ? `${requirementCode} · ` : ""}
                 {title.trim().length} title chars · {description.trim().length} scope chars
               </span>
               <Button
@@ -264,25 +200,6 @@ export function TemplateTicketMode({
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Template Options
             </h3>
-
-            <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Breakdown Structure</Label>
-              <Select
-                value={strategy}
-                onValueChange={(v) => setStrategy(v as TemplateGenerationStrategy)}
-              >
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STRATEGIES.map((s) => (
-                    <SelectItem key={s.value} value={s.value}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
 
             <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Requirement Type</Label>
@@ -364,9 +281,9 @@ export function TemplateTicketMode({
           </div>
 
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Each requirement type maps to a fixed set of Backend, Frontend, and QA task
-            templates. Output is deterministic, uses no AI model, and can be edited, exported
-            as CSV, or pushed to Azure DevOps exactly like AI-generated tickets.
+            Output always follows Epic → Feature → Story → Tasks. Each requirement type maps to
+            fixed Backend, Frontend, and QA task templates. Deterministic, no AI model, and can be
+            edited, exported as CSV, or pushed to Azure DevOps like AI-generated tickets.
           </p>
         </div>
       </form>

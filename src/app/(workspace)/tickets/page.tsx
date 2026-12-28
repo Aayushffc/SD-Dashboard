@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { TicketGeneratorWorkspace } from "@/components/tickets/ticket-generator-workspace";
-import { getAiWorkspaceData, getRequirementsList } from "@/lib/services/operations";
+import { getAiWorkspaceData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { hasPermission } from "@/lib/rbac";
 
@@ -19,8 +19,6 @@ async function TicketsContent() {
   } catch (err) {
     dbError = err instanceof Error ? err.message : "Database query failed.";
   }
-
-  const requirements = data ? await getRequirementsList().catch(() => []) : [];
 
   return (
     <div className="space-y-6 animate-enter">
@@ -39,7 +37,6 @@ async function TicketsContent() {
           projects={data.projects}
           repositories={data.repositories}
           azureConnections={data.azureConnections}
-          requirements={requirements}
           canEdit={canEdit}
         />
       )}
