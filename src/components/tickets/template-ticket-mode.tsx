@@ -155,7 +155,7 @@ export function TemplateTicketMode({
                   Saved Requirement (optional)
                 </Label>
                 <span className="text-[11px] text-muted-foreground">
-                  Prefills fields from Modules &amp; Roadmap
+                  Prefills fields from saved requirements
                 </span>
               </div>
               <Select value={selectedRequirementId} onValueChange={handleRequirementPick}>

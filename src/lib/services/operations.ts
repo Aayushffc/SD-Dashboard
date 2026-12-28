@@ -518,7 +518,6 @@ export interface RequirementOption {
   priority: number;
   priorityLabel: string;
   acceptanceCriteria: string | null;
-  module: { id: string; name: string } | null;
 }
 
 export interface GenerateTicketsResponse {
