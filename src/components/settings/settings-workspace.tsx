@@ -10,9 +10,11 @@ import {
   Kanban,
   KeyRound,
   Loader2,
+  Mail,
   MinusCircle,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -31,9 +33,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { HairlineList } from "@/components/shared/hairline-list";
 import {
+  updateEmailProviderSettingsAction,
   updateUserRoleAction,
   updateWorkspaceSettingsAction,
 } from "@/lib/actions/documentation";
+import type { EmailProviderOption } from "@/lib/services/documentation";
 import {
   getAzureOAuthUrlAction,
   getGitHubOAuthUrlAction,
@@ -60,6 +64,9 @@ interface SettingsWorkspaceProps {
     currentPhase: string;
     description: string | null;
     defaultTimezone?: string;
+    activeEmailProvider?: EmailProviderOption;
+    smtpEnabled?: boolean;
+    resendEnabled?: boolean;
   };
   users: {
     id: string;
@@ -79,6 +86,8 @@ interface SettingsWorkspaceProps {
     groqModel: string;
     smtpConfigured: boolean;
     smtpFrom: string | null;
+    resendConfigured?: boolean;
+    resendFrom?: string | null;
     teamsWebhookConfigured: boolean;
   };
   githubOAuth: GitHubOAuthStatus | null;
@@ -141,6 +150,15 @@ export function SettingsWorkspace({
     workspace.defaultTimezone || "Asia/Kolkata",
   );
   const [description, setDescription] = useState(workspace.description ?? "");
+  const [emailProviderState, setEmailProviderState] = useState<{
+    activeEmailProvider: EmailProviderOption;
+    smtpEnabled: boolean;
+    resendEnabled: boolean;
+  }>({
+    activeEmailProvider: workspace.activeEmailProvider ?? "NONE",
+    smtpEnabled: Boolean(workspace.smtpEnabled),
+    resendEnabled: Boolean(workspace.resendEnabled),
+  });
   const [patInput, setPatInput] = useState("");
   const [feedback, setFeedback] = useState<ToastMessage | null>(
     initialError
@@ -278,6 +296,31 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "Workspace settings saved." });
+      router.refresh();
+    });
+  }
+
+  function handleEmailProviderUpdate(patch: {
+    activeEmailProvider?: EmailProviderOption;
+    smtpEnabled?: boolean;
+    resendEnabled?: boolean;
+  }) {
+    if (!isAdmin) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await updateEmailProviderSettingsAction(patch);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setEmailProviderState(res.workspace);
+      setFeedback({
+        type: "success",
+        message:
+          res.workspace.activeEmailProvider === "NONE"
+            ? "Email delivery disabled."
+            : `Active email provider set to ${res.workspace.activeEmailProvider}.`,
+      });
       router.refresh();
     });
   }
@@ -710,6 +753,195 @@ export function SettingsWorkspace({
             )}
           </div>
 
+          <div className="space-y-3 border-t border-border/70 pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-muted-foreground" />
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Email Delivery Service
+                  </h3>
+                  <Badge
+                    variant="outline"
+                    className={
+                      emailProviderState.activeEmailProvider !== "NONE"
+                        ? "border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                        : "text-[10px] text-muted-foreground"
+                    }
+                  >
+                    {emailProviderState.activeEmailProvider === "RESEND"
+                      ? "Active: Resend"
+                      : emailProviderState.activeEmailProvider === "SMTP"
+                        ? "Active: SMTP"
+                        : "Disabled"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Choose between Resend or SMTP for scheduled updates and release notifications.
+                  Providers can only be enabled when server credentials are configured.
+                </p>
+              </div>
+              {!isAdmin && (
+                <Badge variant="outline" className="gap-1 text-[11px] text-muted-foreground">
+                  <ShieldAlert className="h-3 w-3" />
+                  Admin only
+                </Badge>
+              )}
+            </div>
+
+            <HairlineList>
+              {/* Resend Email Provider Row */}
+              <div className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-foreground">Resend Email</span>
+                    {!envStatus.resendConfigured ? (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Not available
+                      </Badge>
+                    ) : emailProviderState.activeEmailProvider === "RESEND" ? (
+                      <Badge
+                        variant="outline"
+                        className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                      >
+                        Active Provider
+                      </Badge>
+                    ) : emailProviderState.resendEnabled ? (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Enabled
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Disabled
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="font-mono text-[11px] text-muted-foreground">
+                    {envStatus.resendConfigured
+                      ? `RESEND_API_KEY set${envStatus.resendFrom ? ` · From: ${envStatus.resendFrom}` : " · Using default sender"}`
+                      : "Not available — set RESEND_API_KEY on the backend server to enable"}
+                  </p>
+                </div>
+
+                {isAdmin && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        emailProviderState.activeEmailProvider === "RESEND"
+                          ? "default"
+                          : "outline"
+                      }
+                      disabled={
+                        isPending ||
+                        !envStatus.resendConfigured ||
+                        emailProviderState.activeEmailProvider === "RESEND"
+                      }
+                      onClick={() =>
+                        handleEmailProviderUpdate({ activeEmailProvider: "RESEND" })
+                      }
+                      className="h-8 text-xs"
+                    >
+                      {emailProviderState.activeEmailProvider === "RESEND"
+                        ? "Using Resend"
+                        : "Use Resend"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending || !envStatus.resendConfigured}
+                      onClick={() =>
+                        handleEmailProviderUpdate({
+                          resendEnabled: !emailProviderState.resendEnabled,
+                        })
+                      }
+                      className="h-8 text-xs"
+                    >
+                      {emailProviderState.resendEnabled ? "Disable" : "Enable"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {/* SMTP Email Provider Row */}
+              <div className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-foreground">SMTP Mailer</span>
+                    {!envStatus.smtpConfigured ? (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Not available
+                      </Badge>
+                    ) : emailProviderState.activeEmailProvider === "SMTP" ? (
+                      <Badge
+                        variant="outline"
+                        className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                      >
+                        Active Provider
+                      </Badge>
+                    ) : emailProviderState.smtpEnabled ? (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Enabled
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Disabled
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="font-mono text-[11px] text-muted-foreground">
+                    {envStatus.smtpConfigured
+                      ? `SMTP configured${envStatus.smtpFrom ? ` · From: ${envStatus.smtpFrom}` : ""}`
+                      : "Not available — set SMTP_HOST, SMTP_USER, and SMTP_PASS on the backend server"}
+                  </p>
+                </div>
+
+                {isAdmin && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        emailProviderState.activeEmailProvider === "SMTP"
+                          ? "default"
+                          : "outline"
+                      }
+                      disabled={
+                        isPending ||
+                        !envStatus.smtpConfigured ||
+                        emailProviderState.activeEmailProvider === "SMTP"
+                      }
+                      onClick={() =>
+                        handleEmailProviderUpdate({ activeEmailProvider: "SMTP" })
+                      }
+                      className="h-8 text-xs"
+                    >
+                      {emailProviderState.activeEmailProvider === "SMTP"
+                        ? "Using SMTP"
+                        : "Use SMTP"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending || !envStatus.smtpConfigured}
+                      onClick={() =>
+                        handleEmailProviderUpdate({
+                          smtpEnabled: !emailProviderState.smtpEnabled,
+                        })
+                      }
+                      className="h-8 text-xs"
+                    >
+                      {emailProviderState.smtpEnabled ? "Disable" : "Enable"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </HairlineList>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-6">
             <p className="text-sm text-muted-foreground">
               Backend environment readiness for repositories, boards, AI, and delivery channels.
@@ -747,6 +979,11 @@ export function SettingsWorkspace({
               label="Azure DevOps Fallback PAT"
               detail={`AZURE_DEVOPS_PAT${envStatus.azureOrg ? ` · Org: ${envStatus.azureOrg}` : ""}`}
               active={envStatus.azurePat}
+            />
+            <IntegrationRow
+              label="Email Delivery (Resend)"
+              detail={`RESEND_API_KEY${envStatus.resendFrom ? ` · From: ${envStatus.resendFrom}` : ""}`}
+              active={Boolean(envStatus.resendConfigured)}
             />
             <IntegrationRow
               label="Email Delivery (SMTP)"

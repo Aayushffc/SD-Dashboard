@@ -760,10 +760,19 @@ export function SchedulerWorkspace({
             <span className="inline-flex items-center gap-1.5">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  initialData.providerStatus.smtpConfigured ? "bg-status-success" : "bg-status-warning"
+                  initialData.providerStatus.emailReady ? "bg-status-success" : "bg-status-warning"
                 }`}
               />
-              Email ({initialData.providerStatus.smtpConfigured ? "SMTP Connected" : "Simulated"})
+              Email (
+              {initialData.providerStatus.activeEmailProvider === "RESEND"
+                ? "Resend Active"
+                : initialData.providerStatus.activeEmailProvider === "SMTP"
+                  ? "SMTP Active"
+                  : !initialData.providerStatus.smtpConfigured &&
+                      !initialData.providerStatus.resendConfigured
+                    ? "Not Available"
+                    : "Disabled in Settings"}
+              )
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span

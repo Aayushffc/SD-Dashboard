@@ -87,6 +87,34 @@ export async function updateWorkspaceSettingsAction(input: {
   }
 }
 
+export async function updateEmailProviderSettingsAction(input: {
+  activeEmailProvider?: "NONE" | "SMTP" | "RESEND";
+  smtpEnabled?: boolean;
+  resendEnabled?: boolean;
+}) {
+  try {
+    const session = await requirePermission("settings:manage");
+    const updated = await apiPatch<{
+      workspace: {
+        activeEmailProvider: "NONE" | "SMTP" | "RESEND";
+        smtpEnabled: boolean;
+        resendEnabled: boolean;
+      };
+    }>("/settings/email-provider", input, session.accessToken);
+    revalidatePath("/settings");
+    revalidatePath("/scheduler");
+    return { ok: true as const, workspace: updated.workspace };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to update email provider settings",
+    };
+  }
+}
+
 export async function updateUserRoleAction(userId: string, role: UserRole) {
   try {
     const session = await requirePermission("team:manage");

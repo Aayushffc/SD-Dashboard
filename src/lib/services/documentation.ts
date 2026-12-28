@@ -22,6 +22,8 @@ export interface AiContextDataResponse {
   aiConfigured: boolean;
 }
 
+export type EmailProviderOption = 'NONE' | 'SMTP' | 'RESEND';
+
 export interface SettingsDataResponse {
   workspace: {
     id: string;
@@ -29,6 +31,9 @@ export interface SettingsDataResponse {
     currentPhase: string;
     description: string | null;
     defaultTimezone: string;
+    activeEmailProvider: EmailProviderOption;
+    smtpEnabled: boolean;
+    resendEnabled: boolean;
   };
   users: {
     id: string;
@@ -48,6 +53,8 @@ export interface SettingsDataResponse {
     groqModel: string;
     smtpConfigured: boolean;
     smtpFrom: string | null;
+    resendConfigured: boolean;
+    resendFrom: string | null;
     teamsWebhookConfigured: boolean;
   };
 }

@@ -5,15 +5,19 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
+  FileSpreadsheet,
   GitBranch,
   Link2,
   Loader2,
   Sparkles,
   Trash2,
+  UploadCloud,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +31,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -45,7 +55,10 @@ import {
   generateAiMomAction,
   generateAiTicketsAction,
   linkAiContextAction,
+  pushAiTicketsToAzureAction,
   type GeneratedMomResponse,
+  type PushAiTicketsResponse,
+  type PushedAzureTicketInfo,
 } from "@/lib/actions/operations";
 import type {
   AiWorkspaceAzureOption,
@@ -194,6 +207,9 @@ export function AiWorkspace({
   const [tickets, setTickets] = useState<GeneratedTicketItem[]>([]);
   const [ticketFilter, setTicketFilter] = useState<"ALL" | "HIERARCHY" | "BE" | "FE" | "QA">("ALL");
   const [copiedCsv, setCopiedCsv] = useState(false);
+  const [isPushingAzure, setIsPushingAzure] = useState(false);
+  const [pushedMap, setPushedMap] = useState<Record<string, PushedAzureTicketInfo>>({});
+  const [pushSummary, setPushSummary] = useState<PushAiTicketsResponse | null>(null);
 
   // Ticket detail modal state
   const [activeTicket, setActiveTicket] = useState<GeneratedTicketItem | null>(null);
@@ -300,7 +316,74 @@ export function AiWorkspace({
       }
       setResult(res.data);
       setTickets(res.data.tickets);
+      setPushedMap({});
+      setPushSummary(null);
     });
+  }
+
+  async function handlePushToAzure() {
+    if (selectedAzureId === "NONE") {
+      toast.error("Select an Azure DevOps Board in Workspace Context before pushing.");
+      return;
+    }
+    const unpushed = tickets.filter((t) => !pushedMap[t.ref]);
+    if (unpushed.length === 0) {
+      toast.success("All generated tickets are already pushed to Azure DevOps.");
+      return;
+    }
+
+    setIsPushingAzure(true);
+    try {
+      const res = await pushAiTicketsToAzureAction({
+        azureConnectionId: selectedAzureId,
+        tickets: unpushed.map((t) => ({
+          ref: t.ref,
+          parentRef: t.parentRef,
+          workItemType: t.workItemType,
+          layer: t.layer ?? "General",
+          title: t.title,
+          description: t.description,
+          acceptanceCriteria: t.acceptanceCriteria,
+          priority: t.priority,
+          effort: t.effort,
+          tags: t.tags,
+          relevantFiles: t.relevantFiles,
+        })),
+      });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+
+      setPushedMap((prev) => {
+        const next = { ...prev };
+        for (const item of res.data.createdItems) {
+          next[item.ref] = item;
+        }
+        return next;
+      });
+      setPushSummary((prev) => ({
+        ...res.data,
+        createdItems: [
+          ...(prev?.createdItems ?? []),
+          ...res.data.createdItems.filter(
+            (item) => !(prev?.createdItems ?? []).some((p) => p.ref === item.ref)
+          ),
+        ],
+      }));
+      if (res.data.failedCount > 0) {
+        toast.error(
+          `Created ${res.data.createdCount} work item(s), ${res.data.failedCount} failed.`
+        );
+      } else {
+        toast.success(
+          `Pushed ${res.data.createdCount} ticket(s) to ${res.data.organization}/${res.data.azureProject}.`
+        );
+      }
+      router.refresh();
+    } finally {
+      setIsPushingAzure(false);
+    }
   }
 
   function handleUpdateTicket(updated: GeneratedTicketItem) {
@@ -586,26 +669,108 @@ export function AiWorkspace({
                     Click any row to inspect, edit, or remove it before downloading your CSV.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={handleCopyCsv}>
-                    {copiedCsv ? (
-                      <Check className="mr-1.5 h-3.5 w-3.5 text-status-success" />
-                    ) : (
-                      <Copy className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    {copiedCsv ? "Copied" : "Copy CSV"}
-                  </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={tickets.length === 0}
+                      >
+                        <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
+                        CSV
+                        <ChevronDown className="ml-1.5 h-3.5 w-3.5 text-muted-foreground" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem
+                        onClick={handleDownloadCsv}
+                        className="cursor-pointer gap-2"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download CSV</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => void handleCopyCsv()}
+                        className="cursor-pointer gap-2"
+                      >
+                        {copiedCsv ? (
+                          <Check className="h-3.5 w-3.5 text-status-success" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedCsv ? "Copied CSV" : "Copy CSV"}</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
                   <Button
                     type="button"
                     size="sm"
-                    onClick={handleDownloadCsv}
-                    disabled={tickets.length === 0}
+                    onClick={() => void handlePushToAzure()}
+                    disabled={
+                      isPushingAzure ||
+                      isPending ||
+                      !canEdit ||
+                      tickets.length === 0 ||
+                      tickets.every((t) => Boolean(pushedMap[t.ref]))
+                    }
                   >
-                    <Download className="mr-1.5 h-3.5 w-3.5" />
-                    Download CSV
+                    {isPushingAzure ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <UploadCloud className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {isPushingAzure
+                      ? "Pushing..."
+                      : tickets.length > 0 && tickets.every((t) => Boolean(pushedMap[t.ref]))
+                        ? `Pushed (${Object.keys(pushedMap).length})`
+                        : "Push to Azure DevOps"}
                   </Button>
                 </div>
               </div>
+
+              {pushSummary && pushSummary.createdItems.length > 0 && (
+                <div className="space-y-2.5 rounded-[10px] border border-status-success/30 bg-status-success/10 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-status-success">
+                      Created {pushSummary.createdItems.length} work item(s) in{" "}
+                      {pushSummary.organization}/{pushSummary.azureProject}
+                    </p>
+                    <span className="text-[11px] text-muted-foreground">
+                      Click any ticket number to inspect details
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {pushSummary.createdItems.map((item) => {
+                      const matched = tickets.find((t) => t.ref === item.ref);
+                      return (
+                        <button
+                          key={item.ref}
+                          type="button"
+                          onClick={() => {
+                            if (matched) setActiveTicket({ ...matched });
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-status-success/35 bg-card px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-brand/50 hover:text-brand-text"
+                        >
+                          <span className="font-mono font-semibold text-status-success">
+                            #{item.externalId}
+                          </span>
+                          <span className="text-muted-foreground">{item.workItemType}</span>
+                          <span className="max-w-[180px] truncate">{item.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {pushSummary.errors.length > 0 && (
+                    <p className="text-[11px] text-destructive">
+                      Failed items:{" "}
+                      {pushSummary.errors.map((e) => `${e.ref} (${e.error})`).join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {(result.analysis.summary ||
                 result.analysis.affectedModules.length > 0 ||
@@ -704,6 +869,11 @@ export function AiWorkspace({
                           <div className="flex flex-wrap items-center gap-2">
                             <TicketTypeBadge type={ticket.workItemType} />
                             <LayerBadge layer={ticket.layer} />
+                            {pushedMap[ticket.ref] && (
+                              <span className="inline-flex items-center rounded border border-status-success/35 bg-status-success/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-status-success">
+                                #{pushedMap[ticket.ref].externalId}
+                              </span>
+                            )}
                             <span className="font-mono text-xs font-medium text-muted-foreground">
                               {ticket.ref}
                             </span>
@@ -916,11 +1086,37 @@ export function AiWorkspace({
           {activeTicket && (
             <>
               <DialogHeader>
-                <div className="flex items-center gap-2">
-                  <TicketTypeBadge type={activeTicket.workItemType} />
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {activeTicket.ref}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <TicketTypeBadge type={activeTicket.workItemType} />
+                    <LayerBadge layer={activeTicket.layer} />
+                    {pushedMap[activeTicket.ref] && (
+                      <span className="inline-flex items-center gap-1 rounded border border-status-success/35 bg-status-success/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-status-success">
+                        #{pushedMap[activeTicket.ref].externalId} · {pushedMap[activeTicket.ref].state}
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {activeTicket.ref}
+                    </span>
+                    {pushedMap[activeTicket.ref]?.parentExternalId && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        ↳ Parent #{pushedMap[activeTicket.ref].parentExternalId}
+                      </span>
+                    )}
+                  </div>
+
+                  {pushedMap[activeTicket.ref] && (
+                    <Button size="sm" variant="outline" className="h-7 text-xs" asChild>
+                      <a
+                        href={pushedMap[activeTicket.ref].url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <ExternalLink className="mr-1.5 h-3 w-3" />
+                        Open in Azure DevOps
+                      </a>
+                    </Button>
+                  )}
                 </div>
                 <DialogTitle className="text-base">{activeTicket.title}</DialogTitle>
                 <DialogDescription className="text-xs">

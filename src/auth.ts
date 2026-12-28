@@ -87,7 +87,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
               null,
               {
                 "x-internal-secret": internalSecret,
-              }
+              },
             );
             token.id = synced.user.id;
             token.email = synced.user.email;
@@ -98,7 +98,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             delete token.picture;
             return token;
           } catch (err) {
-            console.error("[auth] Failed to sync OAuth user with backend:", err);
+            console.error(
+              "[auth] Failed to sync OAuth user with backend:",
+              err,
+            );
             return token;
           }
         }

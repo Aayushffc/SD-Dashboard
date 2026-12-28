@@ -538,6 +538,68 @@ export async function generateAiTicketsAction(input: {
   }
 }
 
+export interface PushedAzureTicketInfo {
+  ref: string;
+  parentRef: string;
+  externalId: number;
+  parentExternalId: number | null;
+  workItemType: string;
+  layer: string;
+  title: string;
+  state: string;
+  url: string;
+}
+
+export interface PushAiTicketsResponse {
+  organization: string;
+  azureProject: string;
+  projectId: string;
+  createdCount: number;
+  failedCount: number;
+  createdItems: PushedAzureTicketInfo[];
+  errors: { ref: string; title: string; error: string }[];
+}
+
+export async function pushAiTicketsToAzureAction(input: {
+  azureConnectionId: string;
+  tickets: {
+    ref: string;
+    parentRef?: string;
+    workItemType: string;
+    layer?: string;
+    title: string;
+    description?: string;
+    acceptanceCriteria?: string;
+    priority?: number;
+    effort?: number | null;
+    tags?: string;
+    relevantFiles?: string[];
+  }[];
+}) {
+  try {
+    const session = await requirePermission("module:write");
+    const res = await apiPost<PushAiTicketsResponse>(
+      "/ai/push-azure-tickets",
+      input,
+      session.accessToken,
+      undefined,
+      90000
+    );
+    revalidatePath("/ai");
+    revalidatePath("/azure-devops");
+    revalidatePath("/projects");
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to push tickets to Azure DevOps",
+    };
+  }
+}
+
 export interface GeneratedMomResponse {
   model: string;
   projectId: string | null;

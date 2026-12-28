@@ -218,6 +218,12 @@ export interface SchedulerWorkspaceData {
     smtpConfigured: boolean;
     smtpHost: string | null;
     smtpFrom: string;
+    resendConfigured?: boolean;
+    resendFrom?: string | null;
+    smtpEnabled?: boolean;
+    resendEnabled?: boolean;
+    activeEmailProvider?: 'NONE' | 'SMTP' | 'RESEND';
+    emailReady?: boolean;
     teamsWebhookConfigured: boolean;
   };
   schedules: DeliveryScheduleRecord[];

@@ -105,8 +105,9 @@ export function apiPost<T>(
   body: unknown,
   token?: string | null,
   headers?: Record<string, string>,
+  timeoutMs?: number,
 ): Promise<T> {
-  return request<T>('POST', path, { token, body, headers });
+  return request<T>('POST', path, { token, body, headers, timeoutMs });
 }
 
 export function apiPatch<T>(
