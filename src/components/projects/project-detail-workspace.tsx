@@ -61,6 +61,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
+import { DocumentationWorkspace } from "@/components/documentation/documentation-workspace";
 import {
   InfoTipButton,
   MarkdownDocPreviewBox,
@@ -118,7 +119,7 @@ interface ProjectDetailWorkspaceProps {
   initialTab?: string;
 }
 
-const VALID_TABS = new Set(["overview", "repositories", "board", "releases", "channels"]);
+const VALID_TABS = new Set(["overview", "repositories", "board", "releases", "channels", "documentation"]);
 
 export function ProjectDetailWorkspace({
   project,
@@ -732,6 +733,7 @@ export function ProjectDetailWorkspace({
           <TabsTrigger value="board">Azure Board</TabsTrigger>
           <TabsTrigger value="releases">Release Notes</TabsTrigger>
           <TabsTrigger value="channels">Channels &amp; Emails</TabsTrigger>
+          <TabsTrigger value="documentation">Documentation</TabsTrigger>
         </TabsList>
 
         {/* TAB 1: Overview */}
@@ -785,10 +787,10 @@ export function ProjectDetailWorkspace({
 
             <section className="space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Synced Project Documents</h3>
-                <Link href="/documentation" className="text-xs text-primary hover:underline">
-                  Open Docs
-                </Link>
+                <h3 className="text-sm font-semibold">Project Documents</h3>
+                <Button variant="link" size="sm" onClick={() => setActiveTab("documentation")}>
+                  Open project docs
+                </Button>
               </div>
               {project.documents.length === 0 ? (
                 <EmptySection
@@ -818,6 +820,15 @@ export function ProjectDetailWorkspace({
               )}
             </section>
           </div>
+        </TabsContent>
+
+        <TabsContent value="documentation" className="space-y-6">
+          <DocumentationWorkspace
+            documents={project.documents}
+            projects={[{ id: project.id, code: project.code, name: project.name }]}
+            canEdit={canEdit}
+            projectScopeId={project.id}
+          />
         </TabsContent>
 
         {/* TAB 2: Repositories & Actions */}

@@ -4,8 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  BookOpen,
-  Boxes,
   CalendarClock,
   FolderKanban,
   GitBranch,
@@ -27,8 +25,6 @@ const QUICK_ROUTES = [
   { label: "Scheduling & Delivery", group: "Engineering", href: "/scheduler", icon: CalendarClock },
   { label: "GitHub & Actions", group: "Integrations", href: "/github", icon: GitBranch },
   { label: "Azure DevOps", group: "Integrations", href: "/azure-devops", icon: Kanban },
-  { label: "Modules & Roadmap", group: "Platform", href: "/modules", icon: Boxes },
-  { label: "Documentation", group: "Platform", href: "/documentation", icon: BookOpen },
   { label: "Settings", group: "Platform", href: "/settings", icon: Settings },
 ] as const;
 

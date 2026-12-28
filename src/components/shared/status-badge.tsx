@@ -1,20 +1,14 @@
 import { cn } from "@/lib/utils";
 import type {
   DecisionStatus,
-  MilestoneStatus,
-  ModuleStatus,
   Priority,
-  ReleaseStatus,
   RequirementStatus,
   TaskStatus,
   WorkflowStatus,
 } from "@/lib/domain-types";
 import {
   DECISION_STATUS_LABELS,
-  MILESTONE_STATUS_LABELS,
-  MODULE_STATUS_LABELS,
   PRIORITY_LABELS,
-  RELEASE_STATUS_LABELS,
   REQUIREMENT_STATUS_LABELS,
   TASK_STATUS_LABELS,
   WORKFLOW_STATUS_LABELS,
@@ -63,18 +57,6 @@ function StatusPill({
   );
 }
 
-export function ModuleStatusBadge({ status }: { status: ModuleStatus }) {
-  const toneMap: Record<ModuleStatus, BadgeTone> = {
-    PROPOSED: "neutral",
-    PLANNED: "info",
-    IN_PROGRESS: "warning",
-    IN_REVIEW: "info",
-    COMPLETED: "success",
-    ON_HOLD: "danger",
-  };
-  return <StatusPill label={MODULE_STATUS_LABELS[status]} tone={toneMap[status]} />;
-}
-
 export function PriorityBadge({ priority }: { priority: Priority }) {
   const toneMap: Record<Priority, BadgeTone> = {
     CRITICAL: "danger",
@@ -83,26 +65,6 @@ export function PriorityBadge({ priority }: { priority: Priority }) {
     LOW: "neutral",
   };
   return <StatusPill label={PRIORITY_LABELS[priority]} tone={toneMap[priority]} showDot={false} />;
-}
-
-export function ReleaseStatusBadge({ status }: { status: ReleaseStatus }) {
-  const toneMap: Record<ReleaseStatus, BadgeTone> = {
-    PLANNED: "info",
-    IN_PROGRESS: "warning",
-    COMPLETED: "success",
-    ON_HOLD: "danger",
-  };
-  return <StatusPill label={RELEASE_STATUS_LABELS[status]} tone={toneMap[status]} />;
-}
-
-export function MilestoneStatusBadge({ status }: { status: MilestoneStatus }) {
-  const toneMap: Record<MilestoneStatus, BadgeTone> = {
-    NOT_STARTED: "neutral",
-    IN_PROGRESS: "warning",
-    COMPLETED: "success",
-    DELAYED: "danger",
-  };
-  return <StatusPill label={MILESTONE_STATUS_LABELS[status]} tone={toneMap[status]} />;
 }
 
 export function RequirementStatusBadge({ status }: { status: RequirementStatus }) {

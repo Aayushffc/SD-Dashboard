@@ -9,8 +9,7 @@ export async function createDocumentAction(input: {
   title: string;
   category: DocumentCategory;
   content: string;
-  projectId?: string | null;
-  moduleId?: string | null;
+  projectId: string;
 }) {
   try {
     const session = await requirePermission("documentation:write");
@@ -19,7 +18,7 @@ export async function createDocumentAction(input: {
       input,
       session.accessToken
     );
-    revalidatePath("/documentation");
+    revalidatePath(`/projects/${input.projectId}`);
     revalidatePath("/dashboard");
     return { ok: true as const, documentId: created.id };
   } catch (err) {
@@ -36,14 +35,13 @@ export async function updateDocumentAction(
     title: string;
     category: DocumentCategory;
     content: string;
-    projectId?: string | null;
-    moduleId?: string | null;
+    projectId: string;
   }
 ) {
   try {
     const session = await requirePermission("documentation:write");
     await apiPatch(`/documentation/${documentId}`, input, session.accessToken);
-    revalidatePath("/documentation");
+    revalidatePath(`/projects/${input.projectId}`);
     return { ok: true as const };
   } catch (err) {
     return {
@@ -57,7 +55,6 @@ export async function deleteDocumentAction(documentId: string) {
   try {
     const session = await requirePermission("documentation:write");
     await apiDelete(`/documentation/${documentId}`, session.accessToken);
-    revalidatePath("/documentation");
     return { ok: true as const };
   } catch (err) {
     return {

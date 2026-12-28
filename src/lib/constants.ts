@@ -1,10 +1,7 @@
 import type {
   ActivityAction,
   DecisionStatus,
-  MilestoneStatus,
-  ModuleStatus,
   Priority,
-  ReleaseStatus,
   RequirementStatus,
   RequirementType,
   TaskHierarchyType,
@@ -12,34 +9,11 @@ import type {
   WorkflowStatus,
 } from "@/lib/domain-types";
 
-export const MODULE_STATUS_LABELS: Record<ModuleStatus, string> = {
-  PROPOSED: "Proposed",
-  PLANNED: "Planned",
-  IN_PROGRESS: "In Progress",
-  IN_REVIEW: "In Review",
-  COMPLETED: "Completed",
-  ON_HOLD: "On Hold",
-};
-
 export const PRIORITY_LABELS: Record<Priority, string> = {
   CRITICAL: "Critical",
   HIGH: "High",
   MEDIUM: "Medium",
   LOW: "Low",
-};
-
-export const RELEASE_STATUS_LABELS: Record<ReleaseStatus, string> = {
-  PLANNED: "Planned",
-  IN_PROGRESS: "In Progress",
-  COMPLETED: "Completed",
-  ON_HOLD: "On Hold",
-};
-
-export const MILESTONE_STATUS_LABELS: Record<MilestoneStatus, string> = {
-  NOT_STARTED: "Not Started",
-  IN_PROGRESS: "In Progress",
-  COMPLETED: "Completed",
-  DELAYED: "Delayed",
 };
 
 export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
@@ -93,19 +67,12 @@ export const WORKFLOW_STATUS_LABELS: Record<WorkflowStatus, string> = {
 };
 
 export const ACTIVITY_ACTION_LABELS: Record<ActivityAction, string> = {
-  MODULE_CREATED: "Module created",
-  MODULE_UPDATED: "Module updated",
-  SUBMODULE_CREATED: "Submodule added",
-  SUBMODULE_UPDATED: "Submodule updated",
-  SUBMODULE_DELETED: "Submodule removed",
   REQUIREMENT_CREATED: "Requirement created",
   REQUIREMENT_UPDATED: "Requirement updated",
   TASK_CREATED: "Task created",
   TASK_UPDATED: "Task updated",
   TASK_COMPLETED: "Task completed",
   TASK_DELETED: "Task deleted",
-  ROADMAP_UPDATED: "Roadmap updated",
-  MILESTONE_COMPLETED: "Milestone completed",
   DOCUMENTATION_CREATED: "Documentation created",
   DOCUMENTATION_UPDATED: "Documentation updated",
   DECISION_RECORDED: "Decision recorded",

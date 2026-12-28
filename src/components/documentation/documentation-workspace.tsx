@@ -63,24 +63,22 @@ export interface DocumentListItem {
   version: number;
   updatedAt: Date | string;
   projectId: string | null;
-  moduleId: string | null;
   project: { id: string; code: string; name: string } | null;
-  module: { id: string; code: string; name: string } | null;
   author: { id: string; name: string } | null;
 }
 
 interface DocumentationWorkspaceProps {
   documents: DocumentListItem[];
   projects: { id: string; code: string; name: string }[];
-  modules: { id: string; code: string; name: string }[];
   canEdit: boolean;
+  projectScopeId?: string;
 }
 
 export function DocumentationWorkspace({
   documents,
   projects,
-  modules,
   canEdit,
+  projectScopeId,
 }: DocumentationWorkspaceProps) {
   const router = useRouter();
   const toast = useToast();
@@ -99,8 +97,7 @@ export function DocumentationWorkspace({
 
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<DocumentCategory>("PRODUCT_OVERVIEW");
-  const [projectId, setProjectId] = useState("NONE");
-  const [moduleId, setModuleId] = useState("NONE");
+  const [projectId, setProjectId] = useState(projectScopeId ?? "");
   const [content, setContent] = useState("");
 
   const filtered = useMemo(() => {
@@ -124,8 +121,7 @@ export function DocumentationWorkspace({
     setEditingDoc(null);
     setTitle("");
     setCategory("PRODUCT_OVERVIEW");
-    setProjectId("NONE");
-    setModuleId("NONE");
+    setProjectId(projectScopeId ?? "");
     setContent("");
     setIsEditorOpen(true);
   }
@@ -135,7 +131,6 @@ export function DocumentationWorkspace({
     setTitle(doc.title);
     setCategory(doc.category);
     setProjectId(doc.projectId ?? "NONE");
-    setModuleId(doc.moduleId ?? "NONE");
     setContent(doc.content);
     setIsEditorOpen(true);
   }
@@ -161,8 +156,7 @@ export function DocumentationWorkspace({
         title: title.trim(),
         category,
         content,
-        projectId: projectId === "NONE" ? null : projectId,
-        moduleId: moduleId === "NONE" ? null : moduleId,
+        projectId: projectScopeId ?? projectId,
       };
       const res = editingDoc
         ? await updateDocumentAction(editingDoc.id, payload)
@@ -259,7 +253,7 @@ export function DocumentationWorkspace({
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="min-w-0 space-y-1.5">
+            {!projectScopeId && <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Category</Label>
               <Select
                 value={category}
@@ -276,7 +270,7 @@ export function DocumentationWorkspace({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
 
             <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Project</Label>
@@ -295,22 +289,6 @@ export function DocumentationWorkspace({
               </Select>
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Module</Label>
-              <Select value={moduleId} onValueChange={setModuleId}>
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue placeholder="Select module" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NONE">No Module</SelectItem>
-                  {modules.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.code}: {m.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
           </div>
         </div>
 
@@ -417,9 +395,6 @@ export function DocumentationWorkspace({
                         </span>
                         {activeDoc.project && (
                           <span className="font-mono">{activeDoc.project.code}</span>
-                        )}
-                        {activeDoc.module && (
-                          <span className="font-mono">{activeDoc.module.code}</span>
                         )}
                         <span>v{activeDoc.version}</span>
                         <span>· Updated {formatShortDate(activeDoc.updatedAt)}</span>

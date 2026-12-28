@@ -164,7 +164,6 @@ export function QaWorkspace({
   const [tcAutomation, setTcAutomation] = useState<QaAutomationStatus>("MANUAL");
   const [tcFramework, setTcFramework] = useState("");
   const [tcFilePath, setTcFilePath] = useState("");
-  const [tcModuleId, setTcModuleId] = useState("NONE");
   const [tcWorkItemId, setTcWorkItemId] = useState("NONE");
   const [tcSuiteId, setTcSuiteId] = useState("NONE");
 
@@ -179,7 +178,6 @@ export function QaWorkspace({
 
   // AI Test Planner
   const [aiProjectId, setAiProjectId] = useState(data.projects[0]?.id ?? "");
-  const [aiModuleId, setAiModuleId] = useState("NONE");
   const [aiRepoId, setAiRepoId] = useState("NONE");
   const [aiWorkItemId, setAiWorkItemId] = useState("NONE");
   const [aiSuiteName, setAiSuiteName] = useState("");
@@ -189,7 +187,7 @@ export function QaWorkspace({
   const [runnerOpen, setRunnerOpen] = useState(false);
   const [runnerName, setRunnerName] = useState("");
   const [runnerScope, setRunnerScope] = useState<
-    "CASE" | "SUITE" | "MODULE" | "TICKET" | "PR" | "REGRESSION"
+    "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION"
   >("SUITE");
   const [runnerSuiteId, setRunnerSuiteId] = useState<string | null>(null);
   const [runnerProjectId, setRunnerProjectId] = useState(
@@ -295,7 +293,7 @@ export function QaWorkspace({
 
   function openManualRunner(params: {
     title: string;
-    scopeType: "CASE" | "SUITE" | "MODULE" | "TICKET" | "PR" | "REGRESSION";
+    scopeType: "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION";
     projectId: string;
     suiteId?: string | null;
     cases: QaTestCaseItem[];
@@ -350,7 +348,6 @@ export function QaWorkspace({
         automationStatus: tcAutomation,
         framework: tcFramework || null,
         automatedFilePath: tcFilePath || null,
-        moduleId: tcModuleId === "NONE" ? null : tcModuleId,
         azureWorkItemId: tcWorkItemId === "NONE" ? null : tcWorkItemId,
         suiteIds: tcSuiteId === "NONE" ? [] : [tcSuiteId],
       });
@@ -395,7 +392,6 @@ export function QaWorkspace({
     startTransition(async () => {
       const res = await generateAiTestPlanAction({
         projectId: aiProjectId,
-        moduleId: aiModuleId === "NONE" ? null : aiModuleId,
         repositoryId: aiRepoId === "NONE" ? null : aiRepoId,
         azureWorkItemId: aiWorkItemId === "NONE" ? null : aiWorkItemId,
         suiteName: aiSuiteName.trim() || undefined,
@@ -700,7 +696,6 @@ export function QaWorkspace({
                         </div>
                         <p className="text-[11px] text-muted-foreground">
                           {tc.project.code}
-                          {tc.module ? ` · ${tc.module.name}` : ""}
                           {tc.azureWorkItem ? ` · AB#${tc.azureWorkItem.externalId}` : ""}
                           {tc.automatedFilePath ? ` · ${tc.automatedFilePath}` : ""}
                         </p>
@@ -828,7 +823,6 @@ export function QaWorkspace({
                   </div>
                   <p className="text-[11px] text-muted-foreground">
                     {suite._count.cases} test case(s) · {suite._count.runs} execution(s)
-                    {suite.module ? ` · ${suite.module.name}` : ""}
                   </p>
                   {canWriteQa && suite.cases.length > 0 && (
                     <Button
@@ -1032,7 +1026,7 @@ export function QaWorkspace({
               <div>
                 <h3 className="text-sm font-semibold text-foreground">AI-Assisted Test Planning</h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Generates structured test cases from your connected codebase, module specifications, and Azure DevOps tickets.
+                  Generates structured test cases from your connected codebase, project documentation, and Azure DevOps tickets.
                 </p>
               </div>
             </div>
@@ -1045,18 +1039,6 @@ export function QaWorkspace({
                   <SelectContent>
                     {data.projects.map((p) => (
                       <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Module (Optional)</Label>
-                <Select value={aiModuleId} onValueChange={setAiModuleId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">All / General</SelectItem>
-                    {data.modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code} · {m.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1467,16 +1449,6 @@ export function QaWorkspace({
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Module</Label>
-                <Select value={tcModuleId} onValueChange={setTcModuleId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {data.modules.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
               <div className="space-y-1">
                 <Label className="text-xs">Linked Azure Ticket</Label>
                 <Select value={tcWorkItemId} onValueChange={setTcWorkItemId}>

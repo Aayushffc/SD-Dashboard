@@ -96,11 +96,9 @@ export interface QaTestCaseItem {
   lastRunAt: string | null;
   isAiGenerated: boolean;
   projectId: string;
-  moduleId: string | null;
   repositoryId: string | null;
   azureWorkItemId: string | null;
   project: { id: string; code: string; name: string };
-  module: { id: string; code: string; name: string } | null;
   repository: { id: string; fullName: string } | null;
   azureWorkItem: {
     id: string;
@@ -118,10 +116,8 @@ export interface QaTestSuiteItem {
   description: string | null;
   suiteType: QaTestType;
   projectId: string;
-  moduleId: string | null;
   repositoryId: string | null;
   project: { id: string; code: string; name: string };
-  module: { id: string; code: string; name: string } | null;
   repository: { id: string; fullName: string } | null;
   cases: Array<{
     testCase: {
@@ -194,7 +190,6 @@ export interface QaDefectItem {
   githubIssueUrl: string | null;
   createdAt: string;
   project: { id: string; code: string; name: string };
-  module: { id: string; code: string; name: string } | null;
   testCase: { id: string; code: string; title: string } | null;
   repository: { id: string; fullName: string } | null;
   reportedBy: { id: string; name: string } | null;
@@ -202,7 +197,6 @@ export interface QaDefectItem {
 
 export interface QaWorkspaceResponse {
   projects: QaProjectOption[];
-  modules: Array<{ id: string; code: string; name: string }>;
   workItems: Array<{
     id: string;
     externalId: number;
