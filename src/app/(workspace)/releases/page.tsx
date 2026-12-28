@@ -5,11 +5,11 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ReleasesWorkspace } from "@/components/releases/releases-workspace";
 import { getReleasesWorkspaceData } from "@/lib/services/releases";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 
 async function ReleasesContent() {
   const session = await requireAuthSession();
-  const canEdit = canEditWorkspace(session.permissions);
+  const canEdit = hasPermission(session, "release:write");
 
   let data: Awaited<ReturnType<typeof getReleasesWorkspaceData>> | null = null;
   let dbError: string | undefined;

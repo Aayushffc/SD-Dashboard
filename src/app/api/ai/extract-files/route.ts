@@ -9,7 +9,7 @@ export async function POST(request: Request) {
     if (!session) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
-    if (!hasPermission(session.permissions, "module:write")) {
+    if (!hasPermission(session, "integration:write")) {
       return NextResponse.json({ message: "Forbidden" }, { status: 403 });
     }
 

@@ -114,6 +114,7 @@ interface SettingsWorkspaceProps {
   initialNotice?: string | null;
   initialError?: string | null;
   isAdmin: boolean;
+  canManageTeam: boolean;
   canEdit: boolean;
 }
 
@@ -161,6 +162,7 @@ export function SettingsWorkspace({
   initialNotice,
   initialError,
   isAdmin,
+  canManageTeam,
   canEdit,
 }: SettingsWorkspaceProps) {
   const router = useRouter();
@@ -1126,7 +1128,7 @@ export function SettingsWorkspace({
                   <Select
                     value={user.roles[0]?.id ?? ""}
                     onValueChange={(v) => handleRoleChange(user.id, v)}
-                    disabled={!isAdmin || isPending}
+                    disabled={!canManageTeam || isPending}
                   >
                     <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
                       <SelectValue placeholder="No role" />

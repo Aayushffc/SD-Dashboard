@@ -24,8 +24,5 @@ export function canEditWorkspace(subject: PermissionSubject): boolean {
 }
 
 export function isAdmin(subject: PermissionSubject): boolean {
-  return (
-    hasPermission(subject, "settings:manage") ||
-    hasPermission(subject, "team:manage")
-  );
+  return hasPermission(subject, "settings:manage");
 }
