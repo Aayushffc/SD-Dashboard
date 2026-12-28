@@ -42,7 +42,6 @@ export interface SettingsDataResponse {
     designation: string | null;
     isActive: boolean;
   }[];
-  roles: { id: string; name: string; isSystem: boolean; isActive: boolean }[];
   envStatus: {
     githubOAuth: boolean;
     githubToken: boolean;

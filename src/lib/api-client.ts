@@ -33,7 +33,7 @@ async function fetchWithLocalhostFallback(
 }
 
 async function request<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   options: {
     token?: string | null;
@@ -108,6 +108,14 @@ export function apiPost<T>(
   timeoutMs?: number,
 ): Promise<T> {
   return request<T>('POST', path, { token, body, headers, timeoutMs });
+}
+
+export function apiPut<T>(
+  path: string,
+  body: unknown,
+  token?: string | null,
+): Promise<T> {
+  return request<T>('PUT', path, { token, body });
 }
 
 export function apiPatch<T>(
