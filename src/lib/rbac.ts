@@ -61,6 +61,6 @@ export function isAdmin(role: UserRole | undefined | null): boolean {
 export const ROLE_LABELS: Record<UserRole, string> = {
   ADMIN: "Admin",
   PROJECT_MANAGER: "Project Manager",
-  TEAM_MEMBER: "Team Member",
+  TEAM_MEMBER: "Developer",
   VIEWER: "Viewer",
 };

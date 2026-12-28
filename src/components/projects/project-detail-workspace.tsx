@@ -66,6 +66,7 @@ import {
   fetchAvailableGitHubReposAction,
   fetchGitHubRepoDetailsAction,
   fetchGitHubRepoFileAction,
+  getAzureOAuthUrlAction,
   importGitHubRepoDocsAction,
   rerunGitHubWorkflowRunAction,
   syncGitHubRepoAction,
@@ -78,6 +79,7 @@ import {
 import { formatRelativeTime } from "@/lib/constants";
 import type { ProjectStatus } from "@/lib/domain-types";
 import type {
+  AzureOAuthStatus,
   DiscoveredAzureProject,
   GitHubRepoDetails,
   GitHubWorkflowDef,
@@ -89,6 +91,7 @@ interface ProjectDetailWorkspaceProps {
   project: ProjectDetailResponse["project"];
   users: { id: string; name: string }[];
   hasGitHubAuth: boolean;
+  azureOAuth?: AzureOAuthStatus | null;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   canEdit: boolean;
   initialTab?: string;
@@ -100,6 +103,7 @@ export function ProjectDetailWorkspace({
   project,
   users,
   hasGitHubAuth,
+  azureOAuth,
   azureDefaults,
   canEdit,
   initialTab,
@@ -1365,6 +1369,54 @@ export function ProjectDetailWorkspace({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {azureOAuth?.oauthConfigured && (
+              <div className="flex items-center justify-between rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  {azureOAuth.connected
+                    ? `Azure OAuth connected (${azureOAuth.azureUsername ?? "Microsoft"})`
+                    : "Connect Azure Auth to sign in with Microsoft"}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() =>
+                    startTransition(async () => {
+                      const res = await getAzureOAuthUrlAction(`/projects/${project.id}?tab=board`);
+                      if (!res.ok) {
+                        setFeedback({ type: "error", message: res.error });
+                        return;
+                      }
+                      window.location.href = res.url;
+                    })
+                  }
+                >
+                  {azureOAuth.connected ? "Switch Account" : "Connect Azure Auth"}
+                </Button>
+              </div>
+            )}
+
+            {azureOAuth?.organizations && azureOAuth.organizations.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-muted-foreground">Discovered orgs:</span>
+                {azureOAuth.organizations.map((org) => (
+                  <button
+                    key={org}
+                    type="button"
+                    onClick={() => setAzOrg(org)}
+                    className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      azOrg === org
+                        ? "border-brand/40 bg-brand-subtle text-brand-text"
+                        : "border-border bg-card text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {org}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Organization</Label>
@@ -1376,12 +1428,25 @@ export function ProjectDetailWorkspace({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>PAT {azureDefaults.hasEnvPat ? "(optional)" : ""}</Label>
+                <Label>
+                  PAT{" "}
+                  {azureOAuth?.connected
+                    ? "(optional, Azure Auth connected)"
+                    : azureDefaults.hasEnvPat
+                      ? "(optional)"
+                      : ""}
+                </Label>
                 <Input
                   type="password"
                   value={azPat}
                   onChange={(e) => setAzPat(e.target.value)}
-                  placeholder={azureDefaults.hasEnvPat ? "Using env PAT" : "Paste Azure PAT"}
+                  placeholder={
+                    azureOAuth?.connected
+                      ? "Using Azure OAuth"
+                      : azureDefaults.hasEnvPat
+                        ? "Using env PAT"
+                        : "Paste Azure PAT"
+                  }
                   autoComplete="new-password"
                 />
               </div>

@@ -36,6 +36,15 @@ if (
       clientId: process.env.AUTH_MICROSOFT_ENTRA_ID_ID,
       clientSecret: process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET,
       issuer: process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER,
+      authorization: { params: { scope: "openid profile email" } },
+      profile(profile) {
+        return {
+          id: profile.sub,
+          name: profile.name ?? profile.preferred_username ?? profile.email ?? "Developer",
+          email: profile.email ?? profile.preferred_username ?? null,
+          image: null,
+        };
+      },
       allowDangerousEmailAccountLinking: true,
     })
   );

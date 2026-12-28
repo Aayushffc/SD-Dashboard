@@ -27,6 +27,7 @@ async function ProjectDetailContent({
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
   let hasGitHubAuth = false;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
   let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
     defaultOrganization: "",
     hasEnvPat: false,
@@ -43,6 +44,7 @@ async function ProjectDetailContent({
     hasGitHubAuth = Boolean(
       ghRes?.oauthStatus?.connected || ghRes?.oauthStatus?.patConfigured,
     );
+    azureOAuth = azRes?.oauthStatus ?? null;
     if (azRes) {
       azureDefaults = {
         defaultOrganization: azRes.defaultOrganization ?? "",
@@ -79,6 +81,7 @@ async function ProjectDetailContent({
           project={detail.project}
           users={detail.users}
           hasGitHubAuth={hasGitHubAuth}
+          azureOAuth={azureOAuth}
           azureDefaults={azureDefaults}
           canEdit={canEdit}
           initialTab={tab}

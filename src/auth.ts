@@ -59,30 +59,45 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
   callbacks: {
     ...authConfig.callbacks,
-    async jwt({ token, user, account }) {
-      if (account && account.provider !== "credentials" && user?.email) {
-        try {
-          const synced = await apiPost<BackendAuthResponse>(
-            "/auth/oauth-sync",
-            {
-              email: user.email,
-              name: user.name ?? undefined,
-              image: user.image ?? null,
-              provider: account.provider,
-              providerAccountId: account.providerAccountId,
-            },
-            null,
-            {
-              "x-internal-secret": process.env.INTERNAL_API_SECRET ?? "",
-            }
-          );
-          token.id = synced.user.id;
-          token.role = synced.user.role;
-          token.designation = synced.user.designation;
-          token.accessToken = synced.accessToken;
-          return token;
-        } catch {
-          return token;
+    async jwt({ token, user, account, profile }) {
+      if (account && account.provider !== "credentials") {
+        const entraProfile = profile as
+          | { email?: string; preferred_username?: string; name?: string }
+          | undefined;
+        const oauthEmail =
+          user?.email ||
+          entraProfile?.email ||
+          entraProfile?.preferred_username ||
+          token.email;
+        const oauthName = user?.name || entraProfile?.name || undefined;
+
+        if (oauthEmail) {
+          try {
+            const synced = await apiPost<BackendAuthResponse>(
+              "/auth/oauth-sync",
+              {
+                email: oauthEmail,
+                name: oauthName,
+                provider: account.provider,
+                providerAccountId: account.providerAccountId,
+              },
+              null,
+              {
+                "x-internal-secret": process.env.INTERNAL_API_SECRET ?? "",
+              }
+            );
+            token.id = synced.user.id;
+            token.email = synced.user.email;
+            token.name = synced.user.name;
+            token.role = synced.user.role;
+            token.designation = synced.user.designation;
+            token.accessToken = synced.accessToken;
+            delete token.picture;
+            return token;
+          } catch (err) {
+            console.error("[auth] Failed to sync OAuth user with backend:", err);
+            return token;
+          }
         }
       }
 
