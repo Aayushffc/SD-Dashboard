@@ -75,7 +75,7 @@ export async function deleteProjectAction(projectId: string) {
 
 export async function getGitHubOAuthUrlAction(returnTo?: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const suffix = returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : "";
     const res = await apiGet<{ url: string }>(`/github/oauth/url${suffix}`, session.accessToken);
     return { ok: true as const, url: res.url };
@@ -89,7 +89,7 @@ export async function getGitHubOAuthUrlAction(returnTo?: string) {
 
 export async function disconnectGitHubOAuthAction() {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     await apiDelete("/github/oauth", session.accessToken);
     revalidatePath("/projects");
     revalidatePath("/settings");
@@ -104,7 +104,7 @@ export async function disconnectGitHubOAuthAction() {
 
 export async function removeGitHubAccountAction(accountId: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     await apiDelete(
       `/github/accounts/${encodeURIComponent(accountId)}`,
       session.accessToken
@@ -122,7 +122,7 @@ export async function removeGitHubAccountAction(accountId: string) {
 
 export async function getAzureOAuthUrlAction(returnTo?: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const suffix = returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : "";
     const res = await apiGet<{ url: string }>(
       `/azure-devops/oauth/url${suffix}`,
@@ -139,7 +139,7 @@ export async function getAzureOAuthUrlAction(returnTo?: string) {
 
 export async function removeAzureAccountAction(accountId: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     await apiDelete(
       `/azure-devops/accounts/${encodeURIComponent(accountId)}`,
       session.accessToken
@@ -168,7 +168,7 @@ export interface AccessibleGitHubRepo {
 
 export async function fetchAvailableGitHubReposAction() {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const repos = await apiGet<AccessibleGitHubRepo[]>(
       "/github/available-repos",
       session.accessToken
@@ -190,7 +190,7 @@ import type {
 
 export async function saveGitHubPatAction(token: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{ saved: boolean; githubUsername: string }>(
       "/github/pat",
       { token },
@@ -209,7 +209,7 @@ export async function saveGitHubPatAction(token: string) {
 
 export async function clearGitHubPatAction() {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     await apiDelete("/github/pat", session.accessToken);
     revalidatePath("/projects");
     revalidatePath("/settings");
@@ -229,7 +229,7 @@ export async function connectAndSyncGitHubRepoAction(input: {
   importReadmeToDocs?: boolean;
 }) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{
       fullName: string;
       runsCount: number;
@@ -258,7 +258,7 @@ export async function syncGitHubRepoAction(
   optionalToken?: string | null
 ) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{
       fullName: string;
       runsCount: number;
@@ -320,7 +320,7 @@ export async function importGitHubRepoDocsAction(
   paths?: string[]
 ) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{ importedCount: number; titles: string[] }>(
       `/github/repos/${repositoryId}/import-docs`,
       { paths },
@@ -337,6 +337,210 @@ export async function importGitHubRepoDocsAction(
   }
 }
 
+export async function indexGitHubRepoAction(
+  repositoryId: string,
+  mode: "full" | "incremental" = "full",
+  background = true
+) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<{
+      repositoryId: string;
+      fullName: string;
+      mode: "full" | "incremental";
+      indexedCommitSha: string | null;
+      filesProcessed: number;
+      removedFiles: number;
+      embeddedChunks: number;
+      queued?: boolean;
+      indexingStatus?: "IDLE" | "INDEXING" | "INDEXED" | "FAILED";
+    }>(
+      `/github/repos/${repositoryId}/index`,
+      { mode, background },
+      session.accessToken,
+      undefined,
+      90000
+    );
+    revalidatePath("/projects");
+    revalidatePath("/ai");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to index repository",
+    };
+  }
+}
+
+export async function fetchGitHubRepoIntelligenceAction(repositoryId: string) {
+  try {
+    const session = await requireAuthSession();
+    const intelligence = await apiGet<
+      import("@/lib/services/operations").GitHubRepoIntelligence
+    >(`/github/repos/${repositoryId}/intelligence`, session.accessToken);
+    return { ok: true as const, intelligence };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load repository intelligence",
+    };
+  }
+}
+
+export async function searchProjectRepoContextAction(
+  projectId: string,
+  query: string,
+  repoIds?: string[]
+) {
+  try {
+    const session = await requireAuthSession();
+    const params = new URLSearchParams({ q: query });
+    if (repoIds && repoIds.length > 0) {
+      params.set("repoIds", repoIds.join(","));
+    }
+    const hits = await apiGet<
+      import("@/lib/services/operations").RepoSemanticSearchHit[]
+    >(`/github/projects/${projectId}/search?${params.toString()}`, session.accessToken);
+    return { ok: true as const, hits };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to search project repository context",
+    };
+  }
+}
+
+export async function updateGitHubRepoSettingsAction(
+  repositoryId: string,
+  docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED"
+) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPatch<{
+      id: string;
+      fullName: string;
+      docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED";
+    }>(`/github/repos/${repositoryId}/settings`, { docSyncMode }, session.accessToken);
+    revalidatePath("/projects");
+    revalidatePath("/documentation");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to update repository doc mode",
+    };
+  }
+}
+
+export async function registerGitHubWebhookAction(
+  repositoryId: string,
+  webhookBaseUrl?: string | null
+) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<{
+      registered: boolean;
+      webhookId: number | null;
+      webhookUrl: string;
+    }>(
+      `/github/repos/${repositoryId}/webhook`,
+      webhookBaseUrl ? { webhookBaseUrl } : {},
+      session.accessToken
+    );
+    revalidatePath("/projects");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to register repository webhook",
+    };
+  }
+}
+
+export async function askRepositoryCodebaseAction(
+  repositoryId: string,
+  question: string
+) {
+  try {
+    const session = await requireAuthSession();
+    const res = await apiPost<
+      import("@/lib/services/operations").AskCodebaseResponse
+    >(`/github/repos/${repositoryId}/ask`, { question }, session.accessToken);
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to query repository codebase",
+    };
+  }
+}
+
+export async function analyzeRepositoryPrAction(
+  repositoryId: string,
+  prNumber: number
+) {
+  try {
+    const session = await requirePermission("integration:write");
+    const pr = await apiPost<
+      import("@/lib/services/operations").RepoPullRequestAnalyzed
+    >(`/github/repos/${repositoryId}/prs/${prNumber}/analyze`, {}, session.accessToken);
+    revalidatePath("/projects");
+    return { ok: true as const, pr };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to analyze pull request",
+    };
+  }
+}
+
+export async function fetchRepoDocForEditAction(
+  repositoryId: string,
+  filePath: string
+) {
+  try {
+    const session = await requireAuthSession();
+    const doc = await apiGet<
+      import("@/lib/services/operations").RepoDocEditResponse
+    >(
+      `/github/repos/${repositoryId}/docs/edit?path=${encodeURIComponent(filePath)}`,
+      session.accessToken
+    );
+    return { ok: true as const, doc };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load documentation file",
+    };
+  }
+}
+
+export async function proposeRepoDocPrAction(
+  repositoryId: string,
+  input: {
+    filePath: string;
+    content: string;
+    title?: string;
+    summary?: string;
+    documentId?: string | null;
+  }
+) {
+  try {
+    const session = await requirePermission("documentation:write");
+    const res = await apiPost<
+      import("@/lib/services/operations").ProposeDocPrResponse
+    >(`/github/repos/${repositoryId}/docs/propose-pr`, input, session.accessToken);
+    revalidatePath("/projects");
+    revalidatePath("/documentation");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to save or propose documentation PR",
+    };
+  }
+}
+
 export async function dispatchGitHubWorkflowAction(
   repositoryId: string,
   workflowId: number | string,
@@ -344,7 +548,7 @@ export async function dispatchGitHubWorkflowAction(
   inputs?: Record<string, string>
 ) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{
       dispatched: boolean;
       workflowId: string;
@@ -371,7 +575,7 @@ export async function rerunGitHubWorkflowRunAction(
   failedOnly = false
 ) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const suffix = failedOnly ? "rerun-failed" : "rerun";
     const res = await apiPost<{
       rerun: boolean;
@@ -395,7 +599,7 @@ export async function rerunGitHubWorkflowRunAction(
 
 export async function deleteGitHubRepoAction(repositoryId: string) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     await apiDelete(`/github/repos/${repositoryId}`, session.accessToken);
     revalidatePath("/dashboard");
     revalidatePath("/projects");

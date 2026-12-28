@@ -12,7 +12,7 @@ import {
   getProjectDetailData,
 } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace } from "@/lib/rbac";
+import { canEditWorkspace, hasPermission } from "@/lib/rbac";
 
 async function ProjectDetailContent({
   params,
@@ -23,7 +23,9 @@ async function ProjectDetailContent({
 }) {
   const session = await requireAuthSession();
   const [{ id }, { tab }] = await Promise.all([params, searchParams]);
-  const canEdit = canEditWorkspace(session.role);
+  const canEdit = canEditWorkspace(session);
+  const canManageIntegrations = hasPermission(session, "integration:write");
+  const canManageRestricted = hasPermission(session, "settings:manage");
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
   let hasGitHubAuth = false;
@@ -84,6 +86,8 @@ async function ProjectDetailContent({
           azureOAuth={azureOAuth}
           azureDefaults={azureDefaults}
           canEdit={canEdit}
+          canManageIntegrations={canManageIntegrations}
+          canManageRestricted={canManageRestricted}
           initialTab={tab}
         />
       )}

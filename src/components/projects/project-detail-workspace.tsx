@@ -1,16 +1,21 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Bell,
   BookOpen,
+  CheckCircle2,
+  Code2,
   ExternalLink,
   Eye,
+  FileText,
   GitBranch,
   GitPullRequest,
   Kanban,
+  Layers,
   Loader2,
   Pencil,
   Play,
@@ -19,7 +24,9 @@ import {
   Rocket,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
+  Webhook,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +62,11 @@ import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
+  InfoTipButton,
+  MarkdownDocPreviewBox,
+  RepoFileTreeViewer,
+} from "@/components/projects/repo-workbench-panels";
+import {
   type AccessibleGitHubRepo,
   connectAndSyncAzureDevOpsAction,
   connectAndSyncGitHubRepoAction,
@@ -66,10 +78,15 @@ import {
   fetchAvailableGitHubReposAction,
   fetchGitHubRepoDetailsAction,
   fetchGitHubRepoFileAction,
+  fetchGitHubRepoIntelligenceAction,
   getAzureOAuthUrlAction,
   importGitHubRepoDocsAction,
+  indexGitHubRepoAction,
+  registerGitHubWebhookAction,
   rerunGitHubWorkflowRunAction,
+  searchProjectRepoContextAction,
   syncGitHubRepoAction,
+  updateGitHubRepoSettingsAction,
   updateProjectAction,
 } from "@/lib/actions/operations";
 import {
@@ -82,8 +99,10 @@ import type {
   AzureOAuthStatus,
   DiscoveredAzureProject,
   GitHubRepoDetails,
+  GitHubRepoIntelligence,
   GitHubWorkflowDef,
   ProjectDetailResponse,
+  RepoSemanticSearchHit,
 } from "@/lib/services/operations";
 import type { DeliveryChannelType } from "@/lib/services/scheduler";
 
@@ -94,6 +113,8 @@ interface ProjectDetailWorkspaceProps {
   azureOAuth?: AzureOAuthStatus | null;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   canEdit: boolean;
+  canManageIntegrations?: boolean;
+  canManageRestricted?: boolean;
   initialTab?: string;
 }
 
@@ -106,8 +127,11 @@ export function ProjectDetailWorkspace({
   azureOAuth,
   azureDefaults,
   canEdit,
+  canManageIntegrations: canManageIntegrationsProp,
+  canManageRestricted = false,
   initialTab,
 }: ProjectDetailWorkspaceProps) {
+  const canManageIntegrations = canManageIntegrationsProp ?? canEdit;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState(
@@ -132,9 +156,23 @@ export function ProjectDetailWorkspace({
   const [loadingAvailable, setLoadingAvailable] = useState(false);
   const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
 
-  // Repo Actions & Dispatch dialog
+  // Repo Actions, Intelligence & Semantic Search state (inline workbench)
+  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(
+    project.repositories[0]?.id ?? null,
+  );
+  const [workbenchTab, setWorkbenchTab] = useState("files");
+  const [loadingWorkbench, setLoadingWorkbench] = useState(false);
   const [inspectRepoDetails, setInspectRepoDetails] = useState<GitHubRepoDetails | null>(null);
-  const [inspectOpen, setInspectOpen] = useState(false);
+  const [inspectIntelligence, setInspectIntelligence] = useState<GitHubRepoIntelligence | null>(null);
+  const [symbolFilter, setSymbolFilter] = useState<"KEY" | "ALL">("KEY");
+  const [prStateFilter, setPrStateFilter] = useState<"ALL" | "open" | "merged" | "closed">("ALL");
+  const [queuedRepoIds, setQueuedRepoIds] = useState<string[]>([]);
+  const [updatingRepoSettings, setUpdatingRepoSettings] = useState(false);
+  const [registeringWebhook, setRegisteringWebhook] = useState(false);
+  const [repoSearchQuery, setRepoSearchQuery] = useState("");
+  const [repoSearchHits, setRepoSearchHits] = useState<RepoSemanticSearchHit[] | null>(null);
+  const [searchingRepoContext, setSearchingRepoContext] = useState(false);
+  const [indexingRepoId, setIndexingRepoId] = useState<string | null>(null);
   const [selectedDocPaths, setSelectedDocPaths] = useState<string[]>([]);
   const [previewDoc, setPreviewDoc] = useState<{ path: string; content: string } | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -285,7 +323,7 @@ export function ProjectDetailWorkspace({
       setConnectRepoOpen(false);
       setFeedback({
         type: "success",
-        message: `Connected ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs).`,
+        message: `Connected ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs). Code indexing is running in the background.`,
       });
       router.refresh();
     });
@@ -307,21 +345,183 @@ export function ProjectDetailWorkspace({
     });
   }
 
+  const selectedRepo = useMemo(
+    () =>
+      project.repositories.find((r) => r.id === selectedRepoId) ??
+      project.repositories[0] ??
+      null,
+    [project.repositories, selectedRepoId],
+  );
+
+  useEffect(() => {
+    if (activeTab !== "repositories" || !selectedRepo) return;
+    if (inspectRepoDetails?.repository.id === selectedRepo.id) return;
+
+    let cancelled = false;
+    async function loadWorkbench() {
+      if (!selectedRepo) return;
+      setLoadingWorkbench(true);
+      try {
+        const [detailsRes, intelRes] = await Promise.all([
+          fetchGitHubRepoDetailsAction(selectedRepo.id),
+          fetchGitHubRepoIntelligenceAction(selectedRepo.id),
+        ]);
+        if (cancelled) return;
+        if (detailsRes.ok) {
+          setInspectRepoDetails(detailsRes.details);
+          setDispatchBranch(detailsRes.details.repository.defaultBranch);
+        } else {
+          setInspectRepoDetails(null);
+        }
+        setInspectIntelligence(intelRes.ok ? intelRes.intelligence : null);
+        setSelectedDocPaths([]);
+        setPreviewDoc(null);
+        setDispatchWf(null);
+      } finally {
+        if (!cancelled) setLoadingWorkbench(false);
+      }
+    }
+    void loadWorkbench();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedRepo, inspectRepoDetails?.repository.id]);
+
+  const hasIndexingInFlight =
+    queuedRepoIds.length > 0 ||
+    project.repositories.some((r) => r.indexingStatus === "INDEXING") ||
+    inspectIntelligence?.repository.indexingStatus === "INDEXING";
+
+  useEffect(() => {
+    if (!hasIndexingInFlight) return;
+    const timer = setInterval(() => {
+      router.refresh();
+      if (selectedRepo?.id) {
+        void fetchGitHubRepoIntelligenceAction(selectedRepo.id).then((intelRes) => {
+          if (intelRes.ok) {
+            setInspectIntelligence(intelRes.intelligence);
+            if (intelRes.intelligence.repository.indexingStatus !== "INDEXING") {
+              setQueuedRepoIds((prev) =>
+                prev.filter((id) => id !== intelRes.intelligence.repository.id),
+              );
+            }
+          }
+        });
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [hasIndexingInFlight, router, selectedRepo?.id]);
+
+  async function refreshWorkbench(repoId: string) {
+    setLoadingWorkbench(true);
+    try {
+      const [detailsRes, intelRes] = await Promise.all([
+        fetchGitHubRepoDetailsAction(repoId),
+        fetchGitHubRepoIntelligenceAction(repoId),
+      ]);
+      if (detailsRes.ok) {
+        setInspectRepoDetails(detailsRes.details);
+        setDispatchBranch(detailsRes.details.repository.defaultBranch);
+      }
+      setInspectIntelligence(intelRes.ok ? intelRes.intelligence : null);
+    } finally {
+      setLoadingWorkbench(false);
+    }
+  }
+
   function handleInspectRepo(repoId: string) {
+    setSelectedRepoId(repoId);
+    setInspectRepoDetails(null);
+    void refreshWorkbench(repoId);
+  }
+
+  async function handleDocSyncModeChange(
+    repoId: string,
+    docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED",
+  ) {
     setFeedback(null);
-    startTransition(async () => {
-      const res = await fetchGitHubRepoDetailsAction(repoId);
+    setUpdatingRepoSettings(true);
+    try {
+      const res = await updateGitHubRepoSettingsAction(repoId, docSyncMode);
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
         return;
       }
-      setInspectRepoDetails(res.details);
-      setSelectedDocPaths([]);
-      setPreviewDoc(null);
-      setDispatchBranch(res.details.repository.defaultBranch);
-      setDispatchWf(null);
-      setInspectOpen(true);
-    });
+      setFeedback({
+        type: "success",
+        message: `Doc sync mode updated to ${res.docSyncMode} for ${res.fullName}.`,
+      });
+      await refreshWorkbench(repoId);
+      router.refresh();
+    } finally {
+      setUpdatingRepoSettings(false);
+    }
+  }
+
+  async function handleRegisterWebhook(repoId: string) {
+    setFeedback(null);
+    setRegisteringWebhook(true);
+    try {
+      const res = await registerGitHubWebhookAction(repoId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message: `Auto-Sync active (${res.webhookUrl}).`,
+      });
+      await refreshWorkbench(repoId);
+      router.refresh();
+    } finally {
+      setRegisteringWebhook(false);
+    }
+  }
+
+  async function handleIndexRepo(repoId: string, mode: "full" | "incremental") {
+    setFeedback(null);
+    setIndexingRepoId(repoId);
+    try {
+      const res = await indexGitHubRepoAction(repoId, mode, true);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      if (res.queued) {
+        setQueuedRepoIds((prev) => (prev.includes(repoId) ? prev : [...prev, repoId]));
+        setFeedback({
+          type: "success",
+          message: `Indexing ${res.fullName} in the background. You can keep using the hub while it finishes.`,
+        });
+      } else {
+        setFeedback({
+          type: "success",
+          message: `Indexed ${res.fullName} (${res.filesProcessed} files, ${res.embeddedChunks} chunks).`,
+        });
+      }
+      if (selectedRepo?.id === repoId) {
+        void refreshWorkbench(repoId);
+      }
+      router.refresh();
+    } finally {
+      setIndexingRepoId(null);
+    }
+  }
+
+  async function handleSearchProjectContext(e: React.FormEvent) {
+    e.preventDefault();
+    if (!repoSearchQuery.trim()) return;
+    setSearchingRepoContext(true);
+    try {
+      const res = await searchProjectRepoContextAction(project.id, repoSearchQuery.trim());
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setRepoSearchHits(res.hits);
+    } finally {
+      setSearchingRepoContext(false);
+    }
   }
 
   async function handlePreviewRepoDoc(repoId: string, filePath: string) {
@@ -622,11 +822,11 @@ export function ProjectDetailWorkspace({
 
         {/* TAB 2: Repositories & Actions */}
         <TabsContent value="repositories" className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
-              Repositories connected directly to {project.name}.
+              Connected repositories and 4-layer code intelligence for {project.name}.
             </p>
-            {canEdit && (
+            {canManageIntegrations && (
               <Button size="sm" onClick={() => setConnectRepoOpen(true)}>
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
                 Connect Repository
@@ -640,7 +840,7 @@ export function ProjectDetailWorkspace({
               title="No GitHub repositories linked"
               description="Connect one or more repositories (e.g. backend and frontend) inside this project."
               action={
-                canEdit ? (
+                canManageIntegrations ? (
                   <Button size="sm" onClick={() => setConnectRepoOpen(true)}>
                     Connect Repository
                   </Button>
@@ -648,71 +848,907 @@ export function ProjectDetailWorkspace({
               }
             />
           ) : (
-            <HairlineList>
-              {project.repositories.map((repo) => (
-                <div
-                  key={repo.id}
-                  className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={repo.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground hover:underline"
-                      >
-                        {repo.fullName}
-                        <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                      </a>
-                      <Badge variant="outline" className="text-[10px]">
-                        {repo.defaultBranch}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {repo._count.workflowRuns} workflow runs · {repo.openPrCount} open PRs
-                      {repo.lastSyncedAt ? ` · synced ${formatRelativeTime(repo.lastSyncedAt)}` : ""}
-                    </p>
-                  </div>
-                  {canEdit && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={isPending}
-                        onClick={() => handleSyncRepo(repo.id)}
-                      >
-                        <RefreshCw className="mr-1 h-3 w-3" />
-                        Sync
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={isPending}
+            <>
+              <HairlineList>
+                {project.repositories.map((repo) => {
+                  const isActiveRepo = selectedRepo?.id === repo.id;
+                  const isRepoIndexing =
+                    repo.indexingStatus === "INDEXING" ||
+                    queuedRepoIds.includes(repo.id);
+                  return (
+                    <div
+                      key={repo.id}
+                      className={`flex flex-col gap-3 px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                        isActiveRepo ? "bg-muted/35" : "hover:bg-muted/20"
+                      }`}
+                    >
+                      <div
+                        className="min-w-0 flex-1 cursor-pointer space-y-1"
                         onClick={() => handleInspectRepo(repo.id)}
                       >
-                        <Eye className="mr-1 h-3 w-3" />
-                        View
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 w-8 p-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={() => setDeletingRepoId(repo.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground">
+                            {repo.fullName}
+                          </span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {repo.defaultBranch}
+                          </Badge>
+                          {repo.language && (
+                            <Badge variant="secondary" className="text-[10px]">
+                              {repo.language}
+                            </Badge>
+                          )}
+                          {repo.githubWebhookId && (
+                            <Badge
+                              variant="outline"
+                              className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                            >
+                              Auto-Sync On
+                            </Badge>
+                          )}
+                          {isRepoIndexing ? (
+                            <Badge
+                              variant="outline"
+                              className="border-status-warning/30 bg-status-warning/10 text-[10px] text-status-warning"
+                            >
+                              <Loader2 className="mr-1 h-2.5 w-2.5 animate-spin" />
+                              Indexing in background
+                            </Badge>
+                          ) : repo.indexedCommitSha ? (
+                            <Badge
+                              variant="outline"
+                              className="border-status-success/30 bg-status-success/10 font-mono text-[10px] text-status-success"
+                            >
+                              Indexed @ {repo.indexedCommitSha.slice(0, 7)}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                              Not indexed
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {repo._count.workflowRuns} runs · {repo.openPrCount} open PRs
+                          {typeof repo._count.indexedFiles === "number" && repo._count.indexedFiles > 0
+                            ? ` · ${repo._count.indexedFiles} files · ${repo._count.codeSymbols ?? 0} code items`
+                            : ""}
+                          {repo.lastSyncedAt ? ` · synced ${formatRelativeTime(repo.lastSyncedAt)}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant={isActiveRepo ? "default" : "outline"}
+                          onClick={() => handleInspectRepo(repo.id)}
+                        >
+                          <Eye className="mr-1 h-3 w-3" />
+                          {isActiveRepo ? "Viewing" : "View"}
+                        </Button>
+                        <Button size="sm" variant="outline" asChild>
+                          <Link href={`/projects/${project.id}/repos/${repo.id}`}>
+                            Open Workspace
+                          </Link>
+                        </Button>
+                        {canManageIntegrations && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isPending || indexingRepoId === repo.id || isRepoIndexing}
+                              onClick={() =>
+                                void handleIndexRepo(
+                                  repo.id,
+                                  repo.indexedCommitSha ? "incremental" : "full",
+                                )
+                              }
+                            >
+                              {indexingRepoId === repo.id || isRepoIndexing ? (
+                                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                              ) : (
+                                <Layers className="mr-1 h-3 w-3" />
+                              )}
+                              {isRepoIndexing ? "Indexing..." : "Index"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isPending}
+                              onClick={() => handleSyncRepo(repo.id)}
+                            >
+                              <RefreshCw className="mr-1 h-3 w-3" />
+                              Sync
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-8 w-8 border-destructive/30 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => setDeletingRepoId(repo.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </div>
+                  );
+                })}
+              </HairlineList>
+
+              {/* Inline Repository Workbench */}
+              {selectedRepo && (
+                <div className="space-y-4 rounded-[10px] border border-border bg-card p-4">
+                  <div className="flex flex-col gap-3 border-b border-border pb-3.5 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={selectedRepo.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-foreground hover:underline"
+                        >
+                          {selectedRepo.fullName}
+                          <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                        </a>
+                        <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" asChild>
+                          <Link href={`/projects/${project.id}/repos/${selectedRepo.id}`}>
+                            Full Workspace →
+                          </Link>
+                        </Button>
+                        {inspectIntelligence?.freshness.indexedCommitSha ? (
+                          <Badge
+                            variant="outline"
+                            className={
+                              inspectIntelligence.freshness.isUpToDate
+                                ? "border-status-success/30 bg-status-success/10 font-mono text-[10px] text-status-success"
+                                : "border-status-warning/30 bg-status-warning/10 font-mono text-[10px] text-status-warning"
+                            }
+                          >
+                            {inspectIntelligence.freshness.isUpToDate
+                              ? `Fresh (${inspectIntelligence.freshness.indexedCommitSha.slice(0, 7)})`
+                              : `Stale (${inspectIntelligence.freshness.indexedCommitSha.slice(0, 7)} vs ${
+                                  inspectIntelligence.freshness.remoteHeadSha?.slice(0, 7) ?? "HEAD"
+                                })`}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                            Not indexed
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Browse repository files, code structure, documentation health, PRs, issues, and CI runs.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1">
+                        <div className="w-48 min-w-0">
+                          <Select
+                            value={selectedRepo.docSyncMode ?? "READ_ONLY"}
+                            disabled={
+                              !canManageIntegrations ||
+                              updatingRepoSettings ||
+                              (selectedRepo.docSyncMode === "RESTRICTED" && !canManageRestricted)
+                            }
+                            onValueChange={(v) =>
+                              void handleDocSyncModeChange(
+                                selectedRepo.id,
+                                v as "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED",
+                              )
+                            }
+                          >
+                            <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
+                              <SelectValue placeholder="Doc Handling" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="READ_ONLY">Import to Hub only</SelectItem>
+                              <SelectItem value="LOCAL_ONLY">Sync with Hub</SelectItem>
+                              <SelectItem value="PR_BASED">Open GitHub PR on edit</SelectItem>
+                              <SelectItem value="RESTRICTED" disabled={!canManageRestricted}>
+                                Admin-locked docs{!canManageRestricted ? " (Admin)" : ""}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <InfoTipButton
+                          title="Documentation Handling Mode"
+                          description="Controls how repository Markdown docs behave in EngOps Hub: Import only keeps a read-only copy, Sync with Hub updates from pushes, PR-based opens a GitHub PR when edited, and Admin-locked prevents non-admins from changing it."
+                        />
+                      </div>
+
+                      {canManageIntegrations && (
+                        <>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={registeringWebhook}
+                              onClick={() => void handleRegisterWebhook(selectedRepo.id)}
+                            >
+                              {registeringWebhook ? (
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Webhook className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              {selectedRepo.githubWebhookId ? "Refresh Auto-Sync" : "Enable Auto-Sync"}
+                            </Button>
+                            <InfoTipButton
+                              title="GitHub Push Auto-Sync"
+                              description="Attaches a GitHub webhook so code search, PRs, and CI runs stay updated automatically on every push. Only works from your deployed backend URL (not localhost)."
+                            />
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              indexingRepoId === selectedRepo.id ||
+                              selectedRepo.indexingStatus === "INDEXING" ||
+                              queuedRepoIds.includes(selectedRepo.id)
+                            }
+                            onClick={() => void handleIndexRepo(selectedRepo.id, "full")}
+                          >
+                            {indexingRepoId === selectedRepo.id ||
+                            selectedRepo.indexingStatus === "INDEXING" ||
+                            queuedRepoIds.includes(selectedRepo.id) ? (
+                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Layers className="mr-1.5 h-3.5 w-3.5" />
+                            )}
+                            {selectedRepo.indexingStatus === "INDEXING" ||
+                            queuedRepoIds.includes(selectedRepo.id)
+                              ? "Indexing..."
+                              : "Full Re-index"}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {loadingWorkbench ? (
+                    <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Loading repository details...
+                    </div>
+                  ) : (
+                    <Tabs value={workbenchTab} onValueChange={setWorkbenchTab} className="space-y-4">
+                      <TabsList className="flex-wrap">
+                        <TabsTrigger value="files">Files</TabsTrigger>
+                        <TabsTrigger value="code">Code &amp; Endpoints</TabsTrigger>
+                        <TabsTrigger value="docs">Docs Health</TabsTrigger>
+                        <TabsTrigger value="git">Branches, PRs &amp; Issues</TabsTrigger>
+                        <TabsTrigger value="actions">Actions</TabsTrigger>
+                      </TabsList>
+
+                      {/* Sub-tab 1: GitHub-style Folder Tree & File Viewer */}
+                      <TabsContent value="files" className="space-y-3">
+                        {!inspectIntelligence || inspectIntelligence.files.length === 0 ? (
+                          <p className="rounded-md border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
+                            {selectedRepo.indexingStatus === "INDEXING" ||
+                            queuedRepoIds.includes(selectedRepo.id)
+                              ? "Repository indexing is running in the background. Folder tree will appear automatically once complete."
+                              : "No indexed files yet. Click Index on this repository to browse its folder tree."}
+                          </p>
+                        ) : (
+                          <RepoFileTreeViewer
+                            repositoryId={selectedRepo.id}
+                            files={inspectIntelligence.files}
+                            onError={(msg) => setFeedback({ type: "error", message: msg })}
+                          />
+                        )}
+                      </TabsContent>
+
+                      {/* Sub-tab 2: Code Items, API Endpoints & Test Links */}
+                      <TabsContent value="code" className="space-y-4">
+                        {!inspectIntelligence ? (
+                          <p className="rounded-md border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
+                            Index this repository to explore its API endpoints, functions, classes, database models, and test coverage links.
+                          </p>
+                        ) : (
+                          <>
+                            <MetricStrip
+                              items={[
+                                { label: "Files Indexed", value: inspectIntelligence.summary.totalFiles },
+                                { label: "Code Items", value: inspectIntelligence.summary.symbolsCount },
+                                { label: "API Endpoints", value: inspectIntelligence.summary.routesCount },
+                                { label: "Test Links", value: inspectIntelligence.summary.testMappingsCount },
+                                { label: "Search Chunks", value: inspectIntelligence.summary.embeddedChunksCount },
+                              ]}
+                            />
+
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <Code2 className="h-3.5 w-3.5 text-muted-foreground" />
+                                  <p className="text-xs font-semibold text-foreground">
+                                    Code Structure &amp; API Endpoints
+                                  </p>
+                                  <InfoTipButton
+                                    title="What are Code Items?"
+                                    description="Code analysis reads your source files using a syntax parser (AST) to list every function, React component, class, database model, and API endpoint (NestJS or Next.js route). Frontend-only repos normally have 0 API endpoints."
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    size="sm"
+                                    variant={symbolFilter === "KEY" ? "default" : "outline"}
+                                    className="h-7 px-2.5 text-[11px]"
+                                    onClick={() => setSymbolFilter("KEY")}
+                                  >
+                                    Endpoints &amp; Models
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant={symbolFilter === "ALL" ? "default" : "outline"}
+                                    className="h-7 px-2.5 text-[11px]"
+                                    onClick={() => setSymbolFilter("ALL")}
+                                  >
+                                    All Code Items
+                                  </Button>
+                                </div>
+                              </div>
+
+                              {(() => {
+                                const visibleSymbols = inspectIntelligence.symbols
+                                  .filter((s) =>
+                                    symbolFilter === "KEY"
+                                      ? s.kind === "ROUTE" || s.kind === "MODEL"
+                                      : true,
+                                  )
+                                  .slice(0, 60);
+                                return visibleSymbols.length === 0 ? (
+                                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                                    {symbolFilter === "KEY"
+                                      ? "No backend API endpoints or Prisma models found in this repo. Switch to All Code Items to view functions, components, and classes."
+                                      : "No code items found yet."}
+                                  </p>
+                                ) : (
+                                  <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                    {visibleSymbols.map((sym) => (
+                                      <div
+                                        key={sym.id}
+                                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                                      >
+                                        <div className="min-w-0 truncate">
+                                          <Badge variant="outline" className="mr-2 font-mono text-[10px]">
+                                            {sym.routeMethod ? `${sym.routeMethod} ${sym.routePath}` : sym.kind}
+                                          </Badge>
+                                          <span className="font-mono font-medium">{sym.name}</span>
+                                        </div>
+                                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                          {sym.filePath}:{sym.startLine}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
+                            </div>
+
+                            {inspectIntelligence.testMappings.length > 0 && (
+                              <div className="space-y-1.5">
+                                <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-status-success" />
+                                  Test-to-Source Coverage Map ({inspectIntelligence.testMappings.length})
+                                </p>
+                                <div className="max-h-44 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                  {inspectIntelligence.testMappings.slice(0, 35).map((m, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="flex items-center justify-between gap-2 px-3 py-1.5 font-mono text-[11px]"
+                                    >
+                                      <span className="truncate text-foreground">{m.testFile}</span>
+                                      <span className="shrink-0 text-muted-foreground">
+                                        → {m.targetFile ?? "unmapped"}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </TabsContent>
+
+                      {/* Sub-tab 3: Layer 3 Docs Health & Markdown Import */}
+                      <TabsContent value="docs" className="space-y-4">
+                        {inspectIntelligence &&
+                          (inspectIntelligence.summary.outdatedDocsCount > 0 ||
+                            inspectIntelligence.summary.brokenLinksCount > 0) && (
+                            <div className="flex flex-wrap items-center gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                {inspectIntelligence.summary.outdatedDocsCount} outdated doc section(s) ·{" "}
+                                {inspectIntelligence.summary.brokenLinksCount} broken internal link(s)
+                              </span>
+                            </div>
+                          )}
+
+                        {inspectIntelligence && inspectIntelligence.docSections.length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                              <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                              Indexed Documentation Sections ({inspectIntelligence.docSections.length})
+                            </p>
+                            <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                              {inspectIntelligence.docSections.slice(0, 40).map((sec) => (
+                                <div
+                                  key={sec.id}
+                                  className="flex flex-col gap-1 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="truncate font-medium text-foreground">
+                                      {"#".repeat(Math.min(4, Math.max(1, sec.level)))} {sec.heading}
+                                    </p>
+                                    <p className="truncate font-mono text-[10px] text-muted-foreground">
+                                      {sec.filePath}:{sec.startLine}-{sec.endLine}
+                                      {sec.linkedPaths.length > 0
+                                        ? ` · links ${sec.linkedPaths.slice(0, 2).join(", ")}`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {sec.isOutdated && (
+                                      <Badge
+                                        variant="outline"
+                                        className="border-status-warning/40 text-[10px] text-status-warning"
+                                      >
+                                        Outdated
+                                      </Badge>
+                                    )}
+                                    {sec.brokenLinks.length > 0 && (
+                                      <Badge variant="destructive" className="text-[10px]">
+                                        {sec.brokenLinks.length} broken link(s)
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {inspectRepoDetails && (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-medium text-muted-foreground">
+                                {inspectRepoDetails.docFiles.length} markdown file(s) discovered
+                              </span>
+                              {canManageIntegrations && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isPending || selectedDocPaths.length === 0}
+                                  onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
+                                >
+                                  Import Selected ({selectedDocPaths.length})
+                                </Button>
+                              )}
+                            </div>
+
+                            {inspectRepoDetails.docFiles.length === 0 ? (
+                              <p className="rounded-md border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
+                                No markdown files discovered in this repository.
+                              </p>
+                            ) : (
+                              <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                {inspectRepoDetails.docFiles.map((doc) => {
+                                  const checked = selectedDocPaths.includes(doc.path);
+                                  return (
+                                    <div
+                                      key={doc.path}
+                                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                                    >
+                                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                        {canManageIntegrations && (
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setSelectedDocPaths((prev) =>
+                                                checked
+                                                  ? prev.filter((p) => p !== doc.path)
+                                                  : [...prev, doc.path],
+                                              )
+                                            }
+                                          />
+                                        )}
+                                        <span className="truncate font-mono">{doc.path}</span>
+                                      </label>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2.5 text-[11px]"
+                                        disabled={loadingPreview}
+                                        onClick={() =>
+                                          handlePreviewRepoDoc(inspectRepoDetails.repository.id, doc.path)
+                                        }
+                                      >
+                                        <Eye className="mr-1 h-3 w-3" />
+                                        Preview
+                                      </Button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {previewDoc && (
+                              <MarkdownDocPreviewBox
+                                path={previewDoc.path}
+                                content={previewDoc.content}
+                                onClose={() => setPreviewDoc(null)}
+                              />
+                            )}
+                          </div>
+                        )}
+                      </TabsContent>
+
+                      {/* Sub-tab 4: Branches, Tags, Issues & PR Changed Files */}
+                      <TabsContent value="git" className="space-y-4 text-xs">
+                        {inspectIntelligence && (
+                          <>
+                            <div className="space-y-1.5">
+                              <p className="font-semibold text-foreground">
+                                Branches ({inspectIntelligence.branches.length}) &amp; Tags ({inspectIntelligence.tags.length})
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {inspectIntelligence.branches.map((b) => (
+                                  <Badge
+                                    key={b.id}
+                                    variant={b.isDefault ? "default" : "outline"}
+                                    className="font-mono text-[10px]"
+                                  >
+                                    {b.name}
+                                    {b.isProtected ? " [protected]" : ""}
+                                    {b.commitSha ? ` · ${b.commitSha.slice(0, 7)}` : ""}
+                                  </Badge>
+                                ))}
+                                {inspectIntelligence.tags.slice(0, 14).map((t) => (
+                                  <Badge key={t.id} variant="secondary" className="font-mono text-[10px]">
+                                    tag: {t.name}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <p className="font-semibold text-foreground">
+                                GitHub Issues ({inspectIntelligence.issues.length})
+                              </p>
+                              {inspectIntelligence.issues.length === 0 ? (
+                                <p className="rounded-md border border-dashed border-border px-3 py-3 text-muted-foreground">
+                                  No GitHub issues synced for this repository.
+                                </p>
+                              ) : (
+                                <div className="max-h-52 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                  {inspectIntelligence.issues.map((iss) => (
+                                    <div key={iss.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                                      <div className="min-w-0 space-y-0.5">
+                                        <a
+                                          href={iss.htmlUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="block truncate font-medium hover:underline"
+                                        >
+                                          #{iss.issueNumber} {iss.title}
+                                        </a>
+                                        <p className="text-[11px] text-muted-foreground">
+                                          {iss.author ? `@${iss.author}` : "Unknown author"} · {iss.commentsCount} comment(s)
+                                        </p>
+                                      </div>
+                                      <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
+                                        {iss.state}
+                                      </Badge>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </>
+                        )}
+
+                        {selectedRepo.pullRequests.length > 0 && (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-semibold text-foreground">
+                                Pull Requests &amp; Changed Files ({selectedRepo.pullRequests.length})
+                              </p>
+                              <div className="flex items-center gap-1">
+                                {(["ALL", "open", "merged", "closed"] as const).map((st) => (
+                                  <Button
+                                    key={st}
+                                    size="sm"
+                                    variant={prStateFilter === st ? "default" : "outline"}
+                                    className="h-6 px-2 text-[10px] uppercase"
+                                    onClick={() => setPrStateFilter(st)}
+                                  >
+                                    {st}
+                                  </Button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                              {selectedRepo.pullRequests
+                                .filter((pr) =>
+                                  prStateFilter === "ALL" ? true : pr.state.toLowerCase() === prStateFilter,
+                                )
+                                .map((pr) => (
+                                  <div key={pr.id} className="space-y-1.5 px-3 py-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <a
+                                        href={pr.htmlUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex min-w-0 items-center gap-1.5 font-medium hover:underline"
+                                      >
+                                        <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                        <span className="truncate">
+                                          #{pr.prNumber} {pr.title}
+                                        </span>
+                                      </a>
+                                      <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
+                                        {pr.state}
+                                      </Badge>
+                                    </div>
+                                    <p className="text-[11px] text-muted-foreground">
+                                      {pr.sourceBranch} → {pr.targetBranch}
+                                      {typeof pr.changedFilesCount === "number"
+                                        ? ` · ${pr.changedFilesCount} changed file(s)`
+                                        : ""}
+                                      {typeof pr.reviewCommentsCount === "number" && pr.reviewCommentsCount > 0
+                                        ? ` · ${pr.reviewCommentsCount} review comment(s)`
+                                        : ""}
+                                    </p>
+                                    {pr.changedFiles && pr.changedFiles.length > 0 && (
+                                      <div className="flex flex-wrap gap-1 pt-0.5">
+                                        {pr.changedFiles.slice(0, 6).map((filePath) => (
+                                          <span
+                                            key={filePath}
+                                            className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                                          >
+                                            {filePath}
+                                          </span>
+                                        ))}
+                                        {pr.changedFiles.length > 6 && (
+                                          <span className="px-1 text-[10px] text-muted-foreground">
+                                            +{pr.changedFiles.length - 6} more
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+                      </TabsContent>
+
+                      {/* Sub-tab 5: Workflows & CI Runs */}
+                      <TabsContent value="actions" className="space-y-4 text-xs">
+                        {inspectRepoDetails && (
+                          <div className="space-y-3">
+                            {inspectRepoDetails.workflows.length === 0 ? (
+                              <p className="rounded-md border border-dashed border-border px-3 py-4 text-muted-foreground">
+                                No GitHub Actions workflows found in this repository.
+                              </p>
+                            ) : (
+                              <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                {inspectRepoDetails.workflows.map((wf) => (
+                                  <div key={wf.id} className="flex items-center justify-between px-3 py-2.5">
+                                    <div>
+                                      <p className="font-medium">{wf.name}</p>
+                                      <p className="font-mono text-[11px] text-muted-foreground">{wf.path}</p>
+                                    </div>
+                                    {canManageIntegrations && wf.supportsDispatch && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                          setDispatchWf(wf);
+                                          const init: Record<string, string> = {};
+                                          for (const inp of wf.inputs) {
+                                            if (inp.default) init[inp.name] = inp.default;
+                                          }
+                                          setDispatchInputs(init);
+                                        }}
+                                      >
+                                        <Play className="mr-1 h-3 w-3" />
+                                        Dispatch
+                                      </Button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {canManageIntegrations && dispatchWf && (
+                              <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3.5">
+                                <p className="font-semibold">Run {dispatchWf.name}</p>
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Branch / Ref</Label>
+                                  <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
+                                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {inspectRepoDetails.branches.map((b) => (
+                                        <SelectItem key={b} value={b}>
+                                          {b}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                {dispatchWf.inputs.map((inp) => (
+                                  <div key={inp.name} className="space-y-1">
+                                    <Label className="text-xs">{inp.name}</Label>
+                                    <Input
+                                      value={dispatchInputs[inp.name] ?? ""}
+                                      onChange={(e) =>
+                                        setDispatchInputs((prev) => ({
+                                          ...prev,
+                                          [inp.name]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={inp.description ?? ""}
+                                    />
+                                  </div>
+                                ))}
+                                <div className="flex justify-end gap-2">
+                                  <Button size="sm" variant="outline" onClick={() => setDispatchWf(null)}>
+                                    Cancel
+                                  </Button>
+                                  <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>
+                                    Trigger Workflow
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {selectedRepo.workflowRuns.length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="font-semibold text-foreground">
+                              Recent Runs ({selectedRepo.workflowRuns.length})
+                            </p>
+                            <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                              {selectedRepo.workflowRuns.map((run) => (
+                                <div key={run.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                                  <div className="min-w-0">
+                                    <a
+                                      href={run.htmlUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="font-medium hover:underline"
+                                    >
+                                      {run.name} {run.runNumber ? `#${run.runNumber}` : ""}
+                                    </a>
+                                    <p className="text-[11px] text-muted-foreground">
+                                      {run.branch ?? "branch"} · {run.conclusion ?? run.status}
+                                    </p>
+                                  </div>
+                                  {canManageIntegrations && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={isPending}
+                                      onClick={() => handleRerun(selectedRepo.id, run.githubRunId)}
+                                    >
+                                      <RotateCcw className="mr-1 h-3 w-3" />
+                                      Re-run
+                                    </Button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </TabsContent>
+                    </Tabs>
                   )}
                 </div>
-              ))}
-            </HairlineList>
+              )}
+            </>
+          )}
+
+          {project.repositories.length > 0 && (
+            <div className="space-y-3 rounded-[10px] border border-border bg-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-3.5 w-3.5 text-brand-text" />
+                  <h4 className="text-xs font-semibold text-foreground">
+                    Smart Code &amp; Docs Search
+                  </h4>
+                  <InfoTipButton
+                    title="How Smart Search Works"
+                    description="Uses AI meaning-based search (pgvector) plus code structure links to find relevant source files, API endpoints, tests, and documentation across all repositories in this project—helpful for onboarding, QA test planning, and impact checks."
+                  />
+                </div>
+                {repoSearchHits && (
+                  <button
+                    type="button"
+                    onClick={() => setRepoSearchHits(null)}
+                    className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    Clear results
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={(e) => void handleSearchProjectContext(e)} className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={repoSearchQuery}
+                    onChange={(e) => setRepoSearchQuery(e.target.value)}
+                    placeholder="Ask or search e.g. 'authentication JWT guard', 'webhook signature', 'Prisma User model'..."
+                    className="h-8.5 pl-8 text-xs"
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={searchingRepoContext || !repoSearchQuery.trim()}>
+                  {searchingRepoContext ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Search
+                </Button>
+              </form>
+
+              {repoSearchHits && (
+                repoSearchHits.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No indexed matches found yet. Click <strong>Index</strong> on a connected repository above first.
+                  </p>
+                ) : (
+                  <HairlineList>
+                    {repoSearchHits.map((hit) => (
+                      <div key={hit.id} className="space-y-1.5 px-3.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              {hit.chunkType}
+                            </Badge>
+                            <span className="font-mono font-semibold text-foreground">
+                              {hit.repositoryName}/{hit.filePath}:{hit.startLine}-{hit.endLine}
+                            </span>
+                            {hit.symbolName && (
+                              <span className="font-mono text-[11px] text-brand-text">
+                                ({hit.symbolName})
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {Math.round(hit.score * 100)}% match
+                          </span>
+                        </div>
+                        {(hit.relatedDocs.length > 0 || hit.relatedTests.length > 0) && (
+                          <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                            {hit.relatedDocs.length > 0 && (
+                              <span>Docs: {hit.relatedDocs.join(", ")}</span>
+                            )}
+                            {hit.relatedTests.length > 0 && (
+                              <span>Tests: {hit.relatedTests.join(", ")}</span>
+                            )}
+                          </div>
+                        )}
+                        <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-[11px] text-foreground/90">
+                          {hit.content.slice(0, 420)}
+                        </pre>
+                      </div>
+                    ))}
+                  </HairlineList>
+                )
+              )}
+            </div>
           )}
 
           {allPrs.length > 0 && (
             <div className="space-y-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Recent Pull Requests
+                All Project Pull Requests
               </h4>
               <HairlineList>
                 {allPrs.slice(0, 12).map((pr) => (
@@ -732,6 +1768,9 @@ export function ProjectDetailWorkspace({
                       </a>
                       <p className="text-[11px] text-muted-foreground">
                         {pr.repoFullName} · {pr.sourceBranch} → {pr.targetBranch}
+                        {typeof pr.changedFilesCount === "number"
+                          ? ` · ${pr.changedFilesCount} files`
+                          : ""}
                       </p>
                     </div>
                     <Badge variant="outline" className="text-[10px] uppercase">
@@ -746,7 +1785,7 @@ export function ProjectDetailWorkspace({
           {allRuns.length > 0 && (
             <div className="space-y-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Recent GitHub Actions Runs
+                All Project Actions Runs
               </h4>
               <HairlineList>
                 {allRuns.slice(0, 12).map((run) => (
@@ -768,7 +1807,7 @@ export function ProjectDetailWorkspace({
                         {run.conclusion ?? run.status}
                       </p>
                     </div>
-                    {canEdit && (
+                    {canManageIntegrations && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -1171,191 +2210,6 @@ export function ProjectDetailWorkspace({
               </div>
             )}
           </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Inspect Repo View Dialog (2 Tabs: Actions | Docs) */}
-      <Dialog open={inspectOpen} onOpenChange={setInspectOpen}>
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{inspectRepoDetails?.repository.fullName}</DialogTitle>
-            <DialogDescription>
-              Manage GitHub Actions workflows and preview or import documentation into {project.code}.
-            </DialogDescription>
-          </DialogHeader>
-          {inspectRepoDetails && (
-            <Tabs defaultValue="actions" className="space-y-4 text-xs">
-              <TabsList>
-                <TabsTrigger value="actions">Actions</TabsTrigger>
-                <TabsTrigger value="docs">Docs</TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="actions" className="space-y-4">
-                {inspectRepoDetails.workflows.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-border px-3 py-4 text-muted-foreground">
-                    No GitHub Actions workflows found in this repository.
-                  </p>
-                ) : (
-                  <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
-                    {inspectRepoDetails.workflows.map((wf) => (
-                      <div
-                        key={wf.id}
-                        className="flex items-center justify-between px-3 py-2.5"
-                      >
-                        <div>
-                          <p className="font-medium">{wf.name}</p>
-                          <p className="font-mono text-[11px] text-muted-foreground">{wf.path}</p>
-                        </div>
-                        {wf.supportsDispatch && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setDispatchWf(wf);
-                              const init: Record<string, string> = {};
-                              for (const inp of wf.inputs) {
-                                if (inp.default) init[inp.name] = inp.default;
-                              }
-                              setDispatchInputs(init);
-                            }}
-                          >
-                            <Play className="mr-1 h-3 w-3" />
-                            Dispatch
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {dispatchWf && (
-                  <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3.5">
-                    <p className="font-semibold">Run {dispatchWf.name}</p>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">Branch / Ref</Label>
-                      <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
-                        <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {inspectRepoDetails.branches.map((b) => (
-                            <SelectItem key={b} value={b}>
-                              {b}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {dispatchWf.inputs.map((inp) => (
-                      <div key={inp.name} className="space-y-1">
-                        <Label className="text-xs">{inp.name}</Label>
-                        <Input
-                          value={dispatchInputs[inp.name] ?? ""}
-                          onChange={(e) =>
-                            setDispatchInputs((prev) => ({
-                              ...prev,
-                              [inp.name]: e.target.value,
-                            }))
-                          }
-                          placeholder={inp.description ?? ""}
-                        />
-                      </div>
-                    ))}
-                    <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="outline" onClick={() => setDispatchWf(null)}>
-                        Cancel
-                      </Button>
-                      <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>
-                        Trigger Workflow
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </TabsContent>
-
-              <TabsContent value="docs" className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-muted-foreground">
-                    {inspectRepoDetails.docFiles.length} markdown file(s) discovered
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isPending || selectedDocPaths.length === 0}
-                    onClick={() => handleImportRepoDocs(inspectRepoDetails.repository.id)}
-                  >
-                    Import Selected ({selectedDocPaths.length})
-                  </Button>
-                </div>
-
-                {inspectRepoDetails.docFiles.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-border px-3 py-4 text-muted-foreground">
-                    No markdown files discovered in this repository.
-                  </p>
-                ) : (
-                  <div className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
-                    {inspectRepoDetails.docFiles.map((doc) => {
-                      const checked = selectedDocPaths.includes(doc.path);
-                      return (
-                        <div
-                          key={doc.path}
-                          className="flex items-center justify-between gap-2 px-3 py-2"
-                        >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setSelectedDocPaths((prev) =>
-                                  checked
-                                    ? prev.filter((p) => p !== doc.path)
-                                    : [...prev, doc.path],
-                                )
-                              }
-                            />
-                            <span className="truncate font-mono">{doc.path}</span>
-                          </label>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2.5 text-[11px]"
-                            disabled={loadingPreview}
-                            onClick={() =>
-                              handlePreviewRepoDoc(inspectRepoDetails.repository.id, doc.path)
-                            }
-                          >
-                            <Eye className="mr-1 h-3 w-3" />
-                            Preview
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {previewDoc && (
-                  <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-medium">
-                        {previewDoc.path} (Read-only Preview)
-                      </span>
-                      <button
-                        type="button"
-                        className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() => setPreviewDoc(null)}
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap text-[11px] text-muted-foreground">
-                      {previewDoc.content}
-                    </pre>
-                  </div>
-                )}
-              </TabsContent>
-            </Tabs>
-          )}
         </DialogContent>
       </Dialog>
 

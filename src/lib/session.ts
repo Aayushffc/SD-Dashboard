@@ -10,6 +10,7 @@ export interface AuthContext {
   name: string;
   email: string;
   role: UserRole;
+  permissions: string[];
   designation?: string | null;
   accessToken: string;
 }
@@ -25,6 +26,7 @@ export const getAuthSession = cache(async (): Promise<AuthContext | null> => {
     name: session.user.name ?? "Team Member",
     email: session.user.email ?? "",
     role: session.user.role,
+    permissions: session.user.permissions ?? [],
     designation: session.user.designation,
     accessToken: session.accessToken,
   };
@@ -40,7 +42,7 @@ export async function requireAuthSession(): Promise<AuthContext> {
 
 export async function requirePermission(permission: Permission): Promise<AuthContext> {
   const ctx = await requireAuthSession();
-  if (!hasPermission(ctx.role, permission)) {
+  if (!hasPermission(ctx, permission)) {
     throw new Error("You do not have permission to perform this action.");
   }
   return ctx;

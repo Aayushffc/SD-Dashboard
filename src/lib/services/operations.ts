@@ -23,13 +23,31 @@ export interface GitHubRepoItem {
   readmeContent: string | null;
   readmeSyncedAt: Date | string | null;
   lastSyncedAt: Date | string | null;
+  language?: string | null;
+  visibility?: string | null;
+  indexedCommitSha?: string | null;
+  indexedBranch?: string | null;
+  lastIndexedAt?: Date | string | null;
+  indexingStatus?: 'IDLE' | 'INDEXING' | 'INDEXED' | 'FAILED';
+  docSyncMode?: 'READ_ONLY' | 'LOCAL_ONLY' | 'PR_BASED' | 'RESTRICTED';
   autoReleaseOnPush?: boolean;
   autoReleaseBranches?: string[];
   autoPublishToGitHub?: boolean;
   autoReleaseNotify?: boolean;
   githubWebhookId?: string | null;
   project: { id: string; code: string; name: string } | null;
-  _count: { workflowRuns: number; pullRequests: number; releases?: number };
+  _count: {
+    workflowRuns: number;
+    pullRequests: number;
+    releases?: number;
+    indexedFiles?: number;
+    codeSymbols?: number;
+    docSections?: number;
+    embeddingChunks?: number;
+    branches?: number;
+    tags?: number;
+    issues?: number;
+  };
 }
 
 export interface GitHubRunItem {
@@ -58,6 +76,9 @@ export interface GitHubPrItem {
   targetBranch: string | null;
   htmlUrl: string;
   updatedAt: Date | string;
+  changedFiles?: string[];
+  changedFilesCount?: number;
+  reviewCommentsCount?: number;
   repositoryId: string;
   repository?: { fullName: string; projectId: string };
 }
@@ -257,6 +278,98 @@ export interface GitHubRepoDetails {
   techSignals: string[];
 }
 
+export interface GitHubRepoIntelligence {
+  repository: GitHubRepoItem;
+  freshness: {
+    indexedCommitSha: string | null;
+    remoteHeadSha: string | null;
+    isUpToDate: boolean;
+  };
+  summary: {
+    totalFiles: number;
+    fileTypes: Record<string, number>;
+    symbolsCount: number;
+    routesCount: number;
+    modelsCount: number;
+    testMappingsCount: number;
+    docSectionsCount: number;
+    outdatedDocsCount: number;
+    brokenLinksCount: number;
+    embeddedChunksCount: number;
+  };
+  files: Array<{
+    id: string;
+    path: string;
+    extension: string;
+    fileType: string;
+    lastCommitSha: string | null;
+  }>;
+  symbols: Array<{
+    id: string;
+    filePath: string;
+    name: string;
+    kind: string;
+    signature: string | null;
+    routeMethod: string | null;
+    routePath: string | null;
+    startLine: number;
+    endLine: number;
+  }>;
+  testMappings: Array<{
+    testFile: string;
+    targetFile: string | null;
+  }>;
+  docSections: Array<{
+    id: string;
+    filePath: string;
+    heading: string;
+    level: number;
+    startLine: number;
+    endLine: number;
+    linkedPaths: string[];
+    brokenLinks: string[];
+    isOutdated: boolean;
+  }>;
+  branches: Array<{
+    id: string;
+    name: string;
+    commitSha: string;
+    isProtected: boolean;
+    isDefault: boolean;
+  }>;
+  tags: Array<{
+    id: string;
+    name: string;
+    commitSha: string;
+  }>;
+  issues: Array<{
+    id: string;
+    issueNumber: number;
+    title: string;
+    state: string;
+    author: string | null;
+    labels: string[];
+    commentsCount: number;
+    htmlUrl: string;
+  }>;
+}
+
+export interface RepoSemanticSearchHit {
+  id: string;
+  repositoryId: string;
+  repositoryName: string;
+  chunkType: string;
+  filePath: string;
+  symbolName: string | null;
+  startLine: number;
+  endLine: number;
+  commitSha: string | null;
+  content: string;
+  score: number;
+  relatedTests: string[];
+  relatedDocs: string[];
+}
+
 export interface GitHubWorkspaceResponse {
   repositories: GitHubRepoItem[];
   workflowRuns: GitHubRunItem[];
@@ -407,6 +520,127 @@ export interface GenerateTicketsResponse {
   };
 }
 
+export interface RepoCommitItem {
+  id: string;
+  sha: string;
+  message: string;
+  author: string | null;
+  authorEmail: string | null;
+  branch: string | null;
+  htmlUrl: string;
+  committedAt: string | null;
+}
+
+export interface RepoPullRequestAnalyzed extends GitHubPrItem {
+  description?: string | null;
+  commitsJson?: Array<{ sha: string; message: string; author: string | null }> | null;
+  analysisSummary?: string | null;
+  riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | null;
+  affectedModules?: string[];
+  relatedDocs?: string[];
+  existingTests?: string[];
+  recommendedTests?: string[];
+  analyzedAt?: string | null;
+}
+
+export interface RepoTestProfileData {
+  id: string;
+  frameworks: string[];
+  packageManager: string | null;
+  scriptsJson: Record<string, string> | null;
+  dependenciesJson: {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  } | null;
+  testFilesCount: number;
+  testDirectories: string[];
+  configFiles: string[];
+  ciWorkflows: string[];
+  requiredServices: string[];
+  updatedAt: string;
+}
+
+export interface GitHubRepoWorkspaceData extends Omit<GitHubRepoIntelligence, 'summary'> {
+  summary: GitHubRepoIntelligence['summary'] & {
+    testFilesCount: number;
+    commitsCount: number;
+    openPrCount: number;
+    workflowsCount: number;
+  };
+  commits: RepoCommitItem[];
+  pullRequests: RepoPullRequestAnalyzed[];
+  workflowRuns: GitHubRunItem[];
+  workflows: GitHubWorkflowDef[];
+  remoteBranches: string[];
+  docFiles: { path: string; size: number }[];
+  testProfile: RepoTestProfileData | null;
+  testFiles: GitHubRepoIntelligence['files'];
+  dependencies: {
+    edges: Array<{
+      id: string;
+      sourcePath: string;
+      sourceType: string;
+      targetPath: string;
+      targetType: string;
+      rawImport: string;
+      isTestLink: boolean;
+    }>;
+    topHubs: Array<{ path: string; dependentsCount: number }>;
+    externalPackages: {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+  };
+  hubDocuments: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    filePath: string | null;
+    branch: string | null;
+    content: string;
+    importedContent: string | null;
+    syncStatus: 'LOCAL' | 'SYNCED' | 'MODIFIED' | 'PR_OPEN' | 'MERGED' | 'CONFLICT';
+    prNumber: number | null;
+    prUrl: string | null;
+    prBranch: string | null;
+    prUpdatedAt: string | null;
+    version: number;
+    updatedAt: string;
+  }>;
+}
+
+export interface AskCodebaseResponse {
+  answer: string;
+  traceChain: string[];
+  sources: RepoSemanticSearchHit[];
+  usedAi: boolean;
+}
+
+export interface RepoDocEditResponse {
+  filePath: string;
+  branch: string;
+  docSyncMode: 'READ_ONLY' | 'LOCAL_ONLY' | 'PR_BASED' | 'RESTRICTED';
+  githubSha: string | null;
+  githubContent: string;
+  hubDocument: {
+    id: string;
+    title: string;
+    content: string;
+    syncStatus: string;
+    prUrl: string | null;
+    prNumber: number | null;
+  } | null;
+}
+
+export interface ProposeDocPrResponse {
+  mode: 'LOCAL_ONLY' | 'PR_BASED';
+  documentId: string;
+  syncStatus: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  prBranch: string | null;
+}
+
 export async function getProjectsData(): Promise<ProjectsWorkspaceResponse> {
   const session = await requireAuthSession();
   return apiGet<ProjectsWorkspaceResponse>('/projects', session.accessToken);
@@ -420,6 +654,16 @@ export async function getProjectDetailData(id: string): Promise<ProjectDetailRes
 export async function getGitHubData(): Promise<GitHubWorkspaceResponse> {
   const session = await requireAuthSession();
   return apiGet<GitHubWorkspaceResponse>('/github', session.accessToken);
+}
+
+export async function getRepositoryWorkspaceData(
+  repoId: string,
+): Promise<GitHubRepoWorkspaceData> {
+  const session = await requireAuthSession();
+  return apiGet<GitHubRepoWorkspaceData>(
+    `/github/repos/${repoId}/workspace`,
+    session.accessToken,
+  );
 }
 
 export async function getAzureDevOpsData(): Promise<AzureDevOpsWorkspaceResponse> {

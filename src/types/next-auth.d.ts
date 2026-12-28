@@ -7,12 +7,14 @@ declare module "next-auth" {
     user: {
       id: string;
       role: UserRole;
+      permissions?: string[];
       designation?: string | null;
     } & DefaultSession["user"];
   }
 
   interface User {
     role?: UserRole;
+    permissions?: string[];
     designation?: string | null;
     accessToken?: string;
   }

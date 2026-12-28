@@ -4,6 +4,7 @@ import { z } from "zod";
 import { authConfig } from "@/auth.config";
 import { apiPost } from "@/lib/api-client";
 import type { UserRole } from "@/lib/domain-types";
+import { deriveRoleFromPermissions } from "@/lib/rbac";
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -16,7 +17,8 @@ interface BackendAuthResponse {
     id: string;
     name: string;
     email: string;
-    role: UserRole;
+    role?: UserRole;
+    permissions?: string[];
     designation: string | null;
   };
 }
@@ -43,11 +45,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             password: parsed.data.password,
           });
 
+          const permissions = data.user.permissions ?? [];
           return {
             id: data.user.id,
             name: data.user.name,
             email: data.user.email,
-            role: data.user.role,
+            role: data.user.role ?? deriveRoleFromPermissions(permissions),
+            permissions,
             designation: data.user.designation,
             accessToken: data.accessToken,
           };
@@ -92,7 +96,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.id = synced.user.id;
             token.email = synced.user.email;
             token.name = synced.user.name;
-            token.role = synced.user.role;
+            token.permissions = synced.user.permissions ?? [];
+            token.role =
+              synced.user.role ??
+              deriveRoleFromPermissions(synced.user.permissions ?? []);
             token.designation = synced.user.designation;
             token.accessToken = synced.accessToken;
             delete token.picture;
@@ -108,8 +115,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
 
       if (user) {
+        const permissions = user.permissions ?? [];
         token.id = user.id;
-        token.role = (user.role ?? "TEAM_MEMBER") as UserRole;
+        token.permissions = permissions;
+        token.role = (user.role ??
+          deriveRoleFromPermissions(permissions)) as UserRole;
         token.designation = user.designation ?? null;
         token.accessToken = user.accessToken ?? "";
       }

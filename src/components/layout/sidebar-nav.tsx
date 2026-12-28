@@ -8,6 +8,7 @@ import {
   Boxes,
   CalendarClock,
   ChevronDown,
+  FlaskConical,
   FolderKanban,
   Layers,
   LayoutDashboard,
@@ -61,6 +62,7 @@ const NAV_SECTIONS: NavSection[] = [
     id: "engineering",
     label: "Engineering",
     items: [
+      { label: "Testing & QA", href: "/qa", icon: FlaskConical },
       { label: "Release Management", href: "/releases", icon: Rocket },
       { label: "Scheduling & Delivery", href: "/scheduler", icon: CalendarClock },
     ],

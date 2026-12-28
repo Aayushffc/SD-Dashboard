@@ -1,0 +1,1602 @@
+"use client";
+
+import { useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Code2,
+  ExternalLink,
+  FileText,
+  FlaskConical,
+  GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
+  Layers,
+  Loader2,
+  Network,
+  Pencil,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Webhook,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
+import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+import { MetricStrip } from "@/components/shared/metric-strip";
+import { PageHeader } from "@/components/shared/page-header";
+import {
+  InfoTipButton,
+  MarkdownDocPreviewBox,
+  RepoFileTreeViewer,
+} from "@/components/projects/repo-workbench-panels";
+import {
+  analyzeRepositoryPrAction,
+  askRepositoryCodebaseAction,
+  dispatchGitHubWorkflowAction,
+  fetchGitHubRepoFileAction,
+  fetchRepoDocForEditAction,
+  importGitHubRepoDocsAction,
+  indexGitHubRepoAction,
+  proposeRepoDocPrAction,
+  registerGitHubWebhookAction,
+  rerunGitHubWorkflowRunAction,
+  syncGitHubRepoAction,
+  updateGitHubRepoSettingsAction,
+} from "@/lib/actions/operations";
+import { formatRelativeTime } from "@/lib/constants";
+import type {
+  AskCodebaseResponse,
+  GitHubRepoWorkspaceData,
+  GitHubWorkflowDef,
+} from "@/lib/services/operations";
+
+interface RepositoryWorkspaceProps {
+  projectId: string;
+  data: GitHubRepoWorkspaceData;
+  canManageIntegrations: boolean;
+  canEditDocs: boolean;
+  canManageRestricted: boolean;
+  initialTab?: string;
+}
+
+const VALID_TABS = new Set([
+  "overview",
+  "code",
+  "docs",
+  "prs",
+  "git",
+  "testing",
+  "workflows",
+  "dependencies",
+  "config",
+]);
+
+export function RepositoryWorkspace({
+  projectId,
+  data,
+  canManageIntegrations,
+  canEditDocs,
+  canManageRestricted,
+  initialTab,
+}: RepositoryWorkspaceProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [activeTab, setActiveTab] = useState(
+    initialTab && VALID_TABS.has(initialTab) ? initialTab : "overview",
+  );
+
+  // Ask the Codebase Q&A
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [askResult, setAskResult] = useState<AskCodebaseResponse | null>(null);
+
+  // Code Explorer
+  const [symbolFilter, setSymbolFilter] = useState<"KEY" | "ALL">("KEY");
+
+  // Documentation Preview & PR Editor (Markdown only)
+  const [selectedDocPaths, setSelectedDocPaths] = useState<string[]>([]);
+  const [previewDoc, setPreviewDoc] = useState<{ path: string; content: string } | null>(null);
+  const [editingDocPath, setEditingDocPath] = useState<string | null>(null);
+  const [docOriginalContent, setDocOriginalContent] = useState("");
+  const [docDraftContent, setDocDraftContent] = useState("");
+  const [docPrTitle, setDocPrTitle] = useState("");
+  const [docPrSummary, setDocPrSummary] = useState("");
+  const [docLinkedId, setDocLinkedId] = useState<string | null>(null);
+  const [docEditorView, setDocEditorView] = useState<"edit" | "preview" | "diff">("edit");
+  const [loadingDocEdit, setLoadingDocEdit] = useState(false);
+  const [submittingDocPr, setSubmittingDocPr] = useState(false);
+
+  // Pull Requests & Analysis
+  const [prFilter, setPrFilter] = useState<"ALL" | "open" | "merged" | "closed">("ALL");
+  const [analyzingPrNum, setAnalyzingPrNum] = useState<number | null>(null);
+
+  // Workflows & Testing dispatch
+  const [dispatchWf, setDispatchWf] = useState<GitHubWorkflowDef | null>(null);
+  const [dispatchBranch, setDispatchBranch] = useState(data.repository.defaultBranch);
+  const [dispatchInputs, setDispatchInputs] = useState<Record<string, string>>({});
+
+  // Dependencies filter
+  const [depQuery, setDepQuery] = useState("");
+
+  // Indexing / Config state
+  const [indexing, setIndexing] = useState(false);
+  const [queued, setQueued] = useState(false);
+  const [updatingConfig, setUpdatingConfig] = useState(false);
+  const [registeringWebhook, setRegisteringWebhook] = useState(false);
+
+  const isIndexingInFlight =
+    queued || data.repository.indexingStatus === "INDEXING";
+
+  useEffect(() => {
+    if (!isIndexingInFlight) return;
+    const timer = setInterval(() => {
+      router.refresh();
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [isIndexingInFlight, router]);
+
+  const filteredPrs = useMemo(
+    () =>
+      data.pullRequests.filter((pr) =>
+        prFilter === "ALL" ? true : pr.state.toLowerCase() === prFilter,
+      ),
+    [data.pullRequests, prFilter],
+  );
+
+  const filteredDeps = useMemo(() => {
+    const q = depQuery.trim().toLowerCase();
+    if (!q) return data.dependencies.edges;
+    return data.dependencies.edges.filter(
+      (e) =>
+        e.sourcePath.toLowerCase().includes(q) ||
+        e.targetPath.toLowerCase().includes(q) ||
+        e.rawImport.toLowerCase().includes(q),
+    );
+  }, [data.dependencies.edges, depQuery]);
+
+  async function handleAskCodebase(e: React.FormEvent, preset?: string) {
+    e.preventDefault();
+    const q = (preset ?? question).trim();
+    if (!q) return;
+    if (preset) setQuestion(preset);
+    setAsking(true);
+    setFeedback(null);
+    try {
+      const res = await askRepositoryCodebaseAction(data.repository.id, q);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setAskResult({
+        answer: res.answer,
+        traceChain: res.traceChain,
+        sources: res.sources,
+        usedAi: res.usedAi,
+      });
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  async function handleIndex(mode: "full" | "incremental") {
+    setIndexing(true);
+    setFeedback(null);
+    try {
+      const res = await indexGitHubRepoAction(data.repository.id, mode, true);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setQueued(true);
+      setTimeout(() => setQueued(false), 5000);
+      setFeedback({
+        type: "success",
+        message: "Indexing started in the background. Workspace metrics will refresh automatically.",
+      });
+      router.refresh();
+    } finally {
+      setIndexing(false);
+    }
+  }
+
+  function handleSync() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await syncGitHubRepoAction(data.repository.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs).`,
+      });
+      router.refresh();
+    });
+  }
+
+  async function handleAnalyzePr(prNumber: number) {
+    setAnalyzingPrNum(prNumber);
+    setFeedback(null);
+    try {
+      const res = await analyzeRepositoryPrAction(data.repository.id, prNumber);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message: `Analyzed PR #${prNumber} (${res.pr.riskLevel ?? "LOW"} risk).`,
+      });
+      router.refresh();
+    } finally {
+      setAnalyzingPrNum(null);
+    }
+  }
+
+  async function handlePreviewDoc(filePath: string) {
+    const res = await fetchGitHubRepoFileAction(data.repository.id, filePath);
+    if (!res.ok) {
+      setFeedback({ type: "error", message: res.error });
+      return;
+    }
+    setPreviewDoc(res.file);
+  }
+
+  async function handleOpenDocEditor(filePath: string) {
+    setLoadingDocEdit(true);
+    setFeedback(null);
+    try {
+      const res = await fetchRepoDocForEditAction(data.repository.id, filePath);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setEditingDocPath(res.doc.filePath);
+      setDocOriginalContent(res.doc.githubContent || res.doc.hubDocument?.content || "");
+      setDocDraftContent(res.doc.hubDocument?.content || res.doc.githubContent || "");
+      setDocLinkedId(res.doc.hubDocument?.id ?? null);
+      setDocPrTitle(`docs: update ${res.doc.filePath}`);
+      setDocPrSummary(`Update ${res.doc.filePath} from EngOps Hub`);
+      setDocEditorView("edit");
+    } finally {
+      setLoadingDocEdit(false);
+    }
+  }
+
+  async function handleSubmitDocPr(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingDocPath) return;
+    setSubmittingDocPr(true);
+    setFeedback(null);
+    try {
+      const res = await proposeRepoDocPrAction(data.repository.id, {
+        filePath: editingDocPath,
+        content: docDraftContent,
+        title: docPrTitle,
+        summary: docPrSummary,
+        documentId: docLinkedId,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({
+        type: "success",
+        message:
+          res.mode === "PR_BASED" && res.prUrl
+            ? `Opened documentation PR #${res.prNumber} on ${res.prBranch}.`
+            : "Saved documentation changes locally in EngOps Hub.",
+      });
+      setEditingDocPath(null);
+      router.refresh();
+    } finally {
+      setSubmittingDocPr(false);
+    }
+  }
+
+  function handleImportSelectedDocs() {
+    if (selectedDocPaths.length === 0) return;
+    startTransition(async () => {
+      const res = await importGitHubRepoDocsAction(data.repository.id, selectedDocPaths);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setSelectedDocPaths([]);
+      setFeedback({
+        type: "success",
+        message: `Imported ${res.importedCount} Markdown document(s) into EngOps Hub.`,
+      });
+      router.refresh();
+    });
+  }
+
+  async function handleDocSyncModeChange(
+    docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED",
+  ) {
+    setUpdatingConfig(true);
+    setFeedback(null);
+    try {
+      const res = await updateGitHubRepoSettingsAction(data.repository.id, docSyncMode);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Doc handling mode updated to ${res.docSyncMode}.` });
+      router.refresh();
+    } finally {
+      setUpdatingConfig(false);
+    }
+  }
+
+  async function handleRegisterWebhook() {
+    setRegisteringWebhook(true);
+    setFeedback(null);
+    try {
+      const res = await registerGitHubWebhookAction(data.repository.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Auto-Sync active (${res.webhookUrl}).` });
+      router.refresh();
+    } finally {
+      setRegisteringWebhook(false);
+    }
+  }
+
+  function handleDispatchWorkflow() {
+    if (!dispatchWf) return;
+    startTransition(async () => {
+      const res = await dispatchGitHubWorkflowAction(
+        data.repository.id,
+        dispatchWf.id,
+        dispatchBranch || data.repository.defaultBranch,
+        dispatchInputs,
+      );
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setDispatchWf(null);
+      setFeedback({
+        type: "success",
+        message: `Triggered "${dispatchWf.name}" on ${dispatchBranch}.`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleRerun(runId: string, failedOnly = false) {
+    startTransition(async () => {
+      const res = await rerunGitHubWorkflowRunAction(data.repository.id, runId, failedOnly);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setFeedback({ type: "success", message: `Re-run requested for workflow #${runId}.` });
+      router.refresh();
+    });
+  }
+
+  const diffLines = useMemo(() => {
+    if (!editingDocPath) return [];
+    const orig = docOriginalContent.split("\n");
+    const draft = docDraftContent.split("\n");
+    const max = Math.max(orig.length, draft.length);
+    const lines: Array<{ type: "same" | "add" | "del"; text: string }> = [];
+    for (let i = 0; i < Math.min(max, 250); i += 1) {
+      if (orig[i] === draft[i]) {
+        if (orig[i] !== undefined) lines.push({ type: "same", text: orig[i] });
+      } else {
+        if (orig[i] !== undefined) lines.push({ type: "del", text: orig[i] });
+        if (draft[i] !== undefined) lines.push({ type: "add", text: draft[i] });
+      }
+    }
+    return lines;
+  }, [editingDocPath, docOriginalContent, docDraftContent]);
+
+  return (
+    <div className="space-y-6 animate-enter">
+      <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
+
+      {/* Top Header */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <PageHeader
+              title={data.repository.fullName}
+              description={
+                data.repository.description ||
+                `Repository workspace inside ${data.repository.project?.name ?? "Project"}`
+              }
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="font-mono text-[10px]">
+              {data.repository.defaultBranch}
+            </Badge>
+            {data.repository.language && (
+              <Badge variant="secondary" className="text-[10px]">
+                {data.repository.language}
+              </Badge>
+            )}
+            {isIndexingInFlight ? (
+              <Badge
+                variant="outline"
+                className="border-status-warning/30 bg-status-warning/10 text-[10px] text-status-warning"
+              >
+                <Loader2 className="mr-1 h-2.5 w-2.5 animate-spin" />
+                Indexing in background
+              </Badge>
+            ) : data.freshness.indexedCommitSha ? (
+              <Badge
+                variant="outline"
+                className={
+                  data.freshness.isUpToDate
+                    ? "border-status-success/30 bg-status-success/10 font-mono text-[10px] text-status-success"
+                    : "border-status-warning/30 bg-status-warning/10 font-mono text-[10px] text-status-warning"
+                }
+              >
+                {data.freshness.isUpToDate
+                  ? `Fresh (${data.freshness.indexedCommitSha.slice(0, 7)})`
+                  : `Indexed ${data.freshness.indexedCommitSha.slice(0, 7)}`}
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                Not indexed
+              </Badge>
+            )}
+            {data.repository.githubWebhookId && (
+              <Badge
+                variant="outline"
+                className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+              >
+                Auto-Sync On
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/projects/${projectId}?tab=repositories`}>
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+              Project Hub
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <a href={data.repository.url} target="_blank" rel="noreferrer">
+              <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+              GitHub
+            </a>
+          </Button>
+          {canManageIntegrations && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleSync}
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                Sync
+              </Button>
+              <Button
+                size="sm"
+                disabled={indexing || isIndexingInFlight}
+                onClick={() => void handleIndex(data.freshness.indexedCommitSha ? "incremental" : "full")}
+              >
+                {indexing || isIndexingInFlight ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Layers className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                {isIndexingInFlight ? "Indexing..." : "Update Index"}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Key Metrics */}
+      <MetricStrip
+        items={[
+          { label: "Files Indexed", value: data.summary.totalFiles },
+          { label: "Test Files", value: data.summary.testFilesCount },
+          { label: "Open PRs", value: data.summary.openPrCount },
+          { label: "Commits Synced", value: data.summary.commitsCount },
+          { label: "Code Items", value: data.summary.symbolsCount },
+          { label: "API Endpoints", value: data.summary.routesCount },
+        ]}
+      />
+
+      {/* 9-Tab Repository Workspace */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="code">Code Explorer</TabsTrigger>
+          <TabsTrigger value="docs">Documentation</TabsTrigger>
+          <TabsTrigger value="prs">Pull Requests</TabsTrigger>
+          <TabsTrigger value="git">Commits &amp; Branches</TabsTrigger>
+          <TabsTrigger value="testing">Testing</TabsTrigger>
+          <TabsTrigger value="workflows">Workflows &amp; CI/CD</TabsTrigger>
+          <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
+          <TabsTrigger value="config">Configuration</TabsTrigger>
+        </TabsList>
+
+        {/* 1. OVERVIEW + ASK THE CODEBASE */}
+        <TabsContent value="overview" className="space-y-6">
+          <div className="space-y-3 rounded-[10px] border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brand-text" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Ask the Codebase
+                </h3>
+                <InfoTipButton
+                  title="Codebase Q&A & Flow Tracer"
+                  description="Traces module dependencies (routes → controllers → services → models) and combines them with indexed code and documentation to explain how features work."
+                />
+              </div>
+              {askResult && (
+                <button
+                  type="button"
+                  onClick={() => setAskResult(null)}
+                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Clear answer
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "How does authentication work in this project?",
+                "Which APIs and services handle projects or users?",
+                "How are tests configured and run?",
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={(e) => void handleAskCodebase(e, preset)}
+                  className="cursor-pointer rounded-md border border-border bg-muted/30 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={(e) => void handleAskCodebase(e)} className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder="Ask e.g. 'Where is JWT validation implemented?' or 'Which files connect to Prisma?'"
+                  className="h-9 pl-8 text-xs"
+                />
+              </div>
+              <Button type="submit" size="sm" disabled={asking || !question.trim()}>
+                {asking ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+                Ask
+              </Button>
+            </form>
+
+            {askResult && (
+              <div className="space-y-3 border-t border-border/70 pt-3">
+                <div className="rounded-md border border-border bg-muted/20 p-4">
+                  <MarkdownRenderer content={askResult.answer} />
+                </div>
+
+                {askResult.traceChain.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-foreground">
+                      Module Dependency Trace
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {askResult.traceChain.map((edge) => (
+                        <span
+                          key={edge}
+                          className="rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                        >
+                          {edge}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {askResult.sources.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-foreground">
+                      Referenced Files
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {askResult.sources.map((src) => (
+                        <Badge key={src.id} variant="outline" className="font-mono text-[10px]">
+                          {src.filePath}:{src.startLine}-{src.endLine}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Recent Pull Requests
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("prs")}
+                  className="cursor-pointer text-xs text-brand-text hover:underline"
+                >
+                  View all →
+                </button>
+              </div>
+              {data.pullRequests.length === 0 ? (
+                <EmptySection
+                  icon={GitPullRequest}
+                  title="No PRs synced"
+                  description="Sync this repository to pull recent PRs and run analysis."
+                />
+              ) : (
+                <HairlineList>
+                  {data.pullRequests.slice(0, 5).map((pr) => (
+                    <div key={pr.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">#{pr.prNumber} {pr.title}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {pr.sourceBranch} → {pr.targetBranch}
+                          {pr.riskLevel ? ` · ${pr.riskLevel} risk` : ""}
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
+                        {pr.state}
+                      </Badge>
+                    </div>
+                  ))}
+                </HairlineList>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Recent Commits
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("git")}
+                  className="cursor-pointer text-xs text-brand-text hover:underline"
+                >
+                  View all →
+                </button>
+              </div>
+              {data.commits.length === 0 ? (
+                <EmptySection
+                  icon={GitCommitHorizontal}
+                  title="No commits indexed yet"
+                  description="Click Update Index to sync commit history."
+                />
+              ) : (
+                <HairlineList>
+                  {data.commits.slice(0, 5).map((c) => (
+                    <div key={c.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{c.message.split("\n")[0]}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {c.author ?? "Unknown"} {c.committedAt ? `· ${formatRelativeTime(c.committedAt)}` : ""}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {c.sha.slice(0, 7)}
+                      </span>
+                    </div>
+                  ))}
+                </HairlineList>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* 2. CODE EXPLORER (READ-ONLY) */}
+        <TabsContent value="code" className="space-y-5">
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-status-success" />
+            <span>
+              <strong>Read-only Code Explorer:</strong> Source code modification is disabled in EngOps Hub. Only Markdown documentation can be edited via Pull Requests.
+            </span>
+          </div>
+
+          {data.files.length === 0 ? (
+            <EmptySection
+              icon={Code2}
+              title="No files indexed yet"
+              description="Click Update Index above to build the folder tree and code outline."
+            />
+          ) : (
+            <RepoFileTreeViewer
+              repositoryId={data.repository.id}
+              files={data.files}
+              onError={(msg) => setFeedback({ type: "error", message: msg })}
+            />
+          )}
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Code2 className="h-3.5 w-3.5 text-muted-foreground" />
+                <h4 className="text-xs font-semibold text-foreground">
+                  Extracted Code Items &amp; API Endpoints
+                </h4>
+                <InfoTipButton
+                  title="Code Items"
+                  description="Functions, React components, classes, database models, and API endpoints extracted automatically from repository source code."
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant={symbolFilter === "KEY" ? "default" : "outline"}
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() => setSymbolFilter("KEY")}
+                >
+                  Endpoints &amp; Models
+                </Button>
+                <Button
+                  size="sm"
+                  variant={symbolFilter === "ALL" ? "default" : "outline"}
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() => setSymbolFilter("ALL")}
+                >
+                  All Code Items
+                </Button>
+              </div>
+            </div>
+
+            {(() => {
+              const items = data.symbols
+                .filter((s) =>
+                  symbolFilter === "KEY" ? s.kind === "ROUTE" || s.kind === "MODEL" : true,
+                )
+                .slice(0, 80);
+              return items.length === 0 ? (
+                <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                  No matching code items under this filter.
+                </p>
+              ) : (
+                <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                  {items.map((sym) => (
+                    <div key={sym.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div className="min-w-0 truncate">
+                        <Badge variant="outline" className="mr-2 font-mono text-[10px]">
+                          {sym.routeMethod ? `${sym.routeMethod} ${sym.routePath}` : sym.kind}
+                        </Badge>
+                        <span className="font-mono font-medium">{sym.name}</span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {sym.filePath}:{sym.startLine}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        </TabsContent>
+
+        {/* 3. DOCUMENTATION (EDIT VIA PR) */}
+        <TabsContent value="docs" className="space-y-5">
+          {(data.summary.outdatedDocsCount > 0 || data.summary.brokenLinksCount > 0) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {data.summary.outdatedDocsCount} outdated doc section(s) · {data.summary.brokenLinksCount} broken internal link(s)
+              </span>
+            </div>
+          )}
+
+          {editingDocPath && (
+            <form
+              onSubmit={(e) => void handleSubmitDocPr(e)}
+              className="space-y-3 rounded-[10px] border border-border bg-card p-4 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div>
+                  <p className="font-mono text-sm font-semibold text-foreground">
+                    Edit Documentation: {editingDocPath}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Changes never overwrite {data.repository.defaultBranch} directly — EngOps creates a docs branch and opens a Pull Request.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  {(["edit", "preview", "diff"] as const).map((v) => (
+                    <Button
+                      key={v}
+                      type="button"
+                      size="sm"
+                      variant={docEditorView === v ? "default" : "outline"}
+                      className="h-7 px-2.5 text-[11px] capitalize"
+                      onClick={() => setDocEditorView(v)}
+                    >
+                      {v}
+                    </Button>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[11px]"
+                    onClick={() => setEditingDocPath(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+
+              {docEditorView === "edit" && (
+                <Textarea
+                  value={docDraftContent}
+                  onChange={(e) => setDocDraftContent(e.target.value)}
+                  rows={14}
+                  className="font-mono text-xs"
+                />
+              )}
+
+              {docEditorView === "preview" && (
+                <div className="max-h-96 overflow-y-auto rounded-md border border-border bg-background p-4">
+                  <MarkdownRenderer content={docDraftContent} />
+                </div>
+              )}
+
+              {docEditorView === "diff" && (
+                <div className="max-h-80 overflow-y-auto rounded-md border border-border bg-background p-3 font-mono text-[11px]">
+                  {diffLines.map((line, i) => (
+                    <div
+                      key={i}
+                      className={
+                        line.type === "add"
+                          ? "bg-status-success/15 text-status-success"
+                          : line.type === "del"
+                            ? "bg-destructive/15 text-destructive"
+                            : "text-muted-foreground"
+                      }
+                    >
+                      {line.type === "add" ? "+ " : line.type === "del" ? "- " : "  "}
+                      {line.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">PR / Change Title</Label>
+                  <Input
+                    value={docPrTitle}
+                    onChange={(e) => setDocPrTitle(e.target.value)}
+                    required
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Commit Summary</Label>
+                  <Input
+                    value={docPrSummary}
+                    onChange={(e) => setDocPrSummary(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button type="submit" size="sm" disabled={submittingDocPr || !docDraftContent.trim()}>
+                  {submittingDocPr && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  {data.repository.docSyncMode === "LOCAL_ONLY"
+                    ? "Save Hub Copy"
+                    : "Create Docs Branch & Open GitHub PR"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-foreground">
+                Repository Markdown Files ({data.docFiles.length})
+              </span>
+              {canManageIntegrations && selectedDocPaths.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={handleImportSelectedDocs}
+                >
+                  Import Selected to Hub Docs ({selectedDocPaths.length})
+                </Button>
+              )}
+            </div>
+
+            {data.docFiles.length === 0 ? (
+              <EmptySection
+                icon={BookOpen}
+                title="No Markdown files found"
+                description="Add README or docs/*.md files to this repository."
+              />
+            ) : (
+              <HairlineList>
+                {data.docFiles.map((doc) => {
+                  const checked = selectedDocPaths.includes(doc.path);
+                  const linkedHubDoc = data.hubDocuments.find((h) => h.filePath === doc.path);
+                  return (
+                    <div key={doc.path} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        {canManageIntegrations && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedDocPaths((prev) =>
+                                checked ? prev.filter((p) => p !== doc.path) : [...prev, doc.path],
+                              )
+                            }
+                          />
+                        )}
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                        <span className="truncate font-mono">{doc.path}</span>
+                        {linkedHubDoc && (
+                          <Badge variant="outline" className="text-[10px]">
+                            {linkedHubDoc.syncStatus}
+                          </Badge>
+                        )}
+                        {linkedHubDoc?.prUrl && (
+                          <a
+                            href={linkedHubDoc.prUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] text-brand-text hover:underline"
+                          >
+                            PR #{linkedHubDoc.prNumber}
+                          </a>
+                        )}
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2.5 text-[11px]"
+                          onClick={() => void handlePreviewDoc(doc.path)}
+                        >
+                          Preview
+                        </Button>
+                        {canEditDocs && data.repository.docSyncMode !== "READ_ONLY" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-[11px]"
+                            disabled={loadingDocEdit}
+                            onClick={() => void handleOpenDocEditor(doc.path)}
+                          >
+                            <Pencil className="mr-1 h-3 w-3" />
+                            Edit &amp; Propose PR
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </HairlineList>
+            )}
+
+            {previewDoc && (
+              <MarkdownDocPreviewBox
+                path={previewDoc.path}
+                content={previewDoc.content}
+                onClose={() => setPreviewDoc(null)}
+              />
+            )}
+          </div>
+        </TabsContent>
+
+        {/* 4. PULL REQUESTS & PR ANALYSIS */}
+        <TabsContent value="prs" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              Automatic PR change impact analysis, affected modules, existing test coverage, and recommended test suites.
+            </p>
+            <div className="flex items-center gap-1">
+              {(["ALL", "open", "merged", "closed"] as const).map((st) => (
+                <Button
+                  key={st}
+                  size="sm"
+                  variant={prFilter === st ? "default" : "outline"}
+                  className="h-7 px-2.5 text-[11px] uppercase"
+                  onClick={() => setPrFilter(st)}
+                >
+                  {st}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {filteredPrs.length === 0 ? (
+            <EmptySection
+              icon={GitPullRequest}
+              title="No matching pull requests"
+              description="Adjust the status filter or sync the repository."
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredPrs.map((pr) => (
+                <div key={pr.id} className="space-y-3 rounded-[10px] border border-border bg-card p-4 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={pr.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold text-foreground hover:underline"
+                        >
+                          #{pr.prNumber} — {pr.title}
+                        </a>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {pr.state}
+                        </Badge>
+                        {pr.riskLevel && (
+                          <Badge
+                            variant="outline"
+                            className={
+                              pr.riskLevel === "HIGH"
+                                ? "border-destructive/40 bg-destructive/10 text-[10px] text-destructive"
+                                : pr.riskLevel === "MEDIUM"
+                                  ? "border-status-warning/40 bg-status-warning/10 text-[10px] text-status-warning"
+                                  : "border-status-success/40 bg-status-success/10 text-[10px] text-status-success"
+                            }
+                          >
+                            {pr.riskLevel} risk
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {pr.author ? `@${pr.author} · ` : ""}
+                        {pr.sourceBranch} → {pr.targetBranch} · {pr.changedFilesCount} changed file(s)
+                      </p>
+                    </div>
+                    {canManageIntegrations && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={analyzingPrNum === pr.prNumber}
+                        onClick={() => void handleAnalyzePr(pr.prNumber)}
+                      >
+                        {analyzingPrNum === pr.prNumber ? (
+                          <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="mr-1.5 h-3 w-3" />
+                        )}
+                        {pr.analyzedAt ? "Re-analyze PR" : "Analyze PR"}
+                      </Button>
+                    )}
+                  </div>
+
+                  {pr.analysisSummary && (
+                    <div className="space-y-2.5 rounded-md border border-border/70 bg-muted/20 p-3">
+                      <p className="leading-relaxed text-foreground">{pr.analysisSummary}</p>
+
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {pr.affectedModules && pr.affectedModules.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold text-muted-foreground">Affected Modules &amp; APIs</p>
+                            <div className="flex flex-wrap gap-1">
+                              {pr.affectedModules.map((mod) => (
+                                <Badge key={mod} variant="secondary" className="font-mono text-[10px]">
+                                  {mod}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {pr.recommendedTests && pr.recommendedTests.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold text-muted-foreground">Recommended Tests</p>
+                            <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-foreground">
+                              {pr.recommendedTests.map((rec) => (
+                                <li key={rec}>{rec}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+
+                      {((pr.existingTests?.length ?? 0) > 0 || (pr.relatedDocs?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                          {pr.existingTests && pr.existingTests.length > 0 && (
+                            <span>Existing tests: {pr.existingTests.join(", ")}</span>
+                          )}
+                          {pr.relatedDocs && pr.relatedDocs.length > 0 && (
+                            <span>Related docs: {pr.relatedDocs.join(", ")}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {pr.changedFiles && pr.changedFiles.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {pr.changedFiles.slice(0, 10).map((f) => (
+                        <span key={f} className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          {f}
+                        </span>
+                      ))}
+                      {pr.changedFiles.length > 10 && (
+                        <span className="text-[10px] text-muted-foreground">
+                          +{pr.changedFiles.length - 10} more
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 5. COMMITS & BRANCHES */}
+        <TabsContent value="git" className="space-y-5 text-xs">
+          <div className="space-y-2">
+            <h4 className="font-semibold text-foreground">
+              Recent Commits ({data.commits.length})
+            </h4>
+            {data.commits.length === 0 ? (
+              <EmptySection
+                icon={GitCommitHorizontal}
+                title="No commits synced yet"
+                description="Click Update Index to fetch commit history."
+              />
+            ) : (
+              <HairlineList>
+                {data.commits.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <a href={c.htmlUrl} target="_blank" rel="noreferrer" className="block truncate font-medium hover:underline">
+                        {c.message.split("\n")[0]}
+                      </a>
+                      <p className="text-[11px] text-muted-foreground">
+                        {c.author ?? "Unknown"} {c.branch ? `on ${c.branch}` : ""} {c.committedAt ? `· ${formatRelativeTime(c.committedAt)}` : ""}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.sha.slice(0, 7)}</span>
+                  </div>
+                ))}
+              </HairlineList>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold text-foreground">
+              Branches ({data.branches.length}) &amp; Tags ({data.tags.length})
+            </h4>
+            <div className="flex flex-wrap gap-1.5">
+              {data.branches.map((b) => (
+                <Badge key={b.id} variant={b.isDefault ? "default" : "outline"} className="font-mono text-[10px]">
+                  {b.name} {b.isProtected ? "[protected]" : ""} · {b.commitSha.slice(0, 7)}
+                </Badge>
+              ))}
+              {data.tags.map((t) => (
+                <Badge key={t.id} variant="secondary" className="font-mono text-[10px]">
+                  tag: {t.name}
+                </Badge>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-semibold text-foreground">GitHub Issues ({data.issues.length})</h4>
+            {data.issues.length === 0 ? (
+              <EmptySection
+                icon={GitBranch}
+                title="No GitHub issues synced"
+                description="Issues from this repository will appear here when present."
+              />
+            ) : (
+              <HairlineList>
+                {data.issues.map((iss) => (
+                  <div key={iss.id} className="flex items-center justify-between gap-2 px-3.5 py-2">
+                    <a href={iss.htmlUrl} target="_blank" rel="noreferrer" className="min-w-0 truncate font-medium hover:underline">
+                      #{iss.issueNumber} {iss.title}
+                    </a>
+                    <Badge variant="outline" className="shrink-0 text-[10px] uppercase">{iss.state}</Badge>
+                  </div>
+                ))}
+              </HairlineList>
+            )}
+          </div>
+        </TabsContent>
+
+        {/* 6. TESTING DISCOVERY & EXECUTION */}
+        <TabsContent value="testing" className="space-y-5 text-xs">
+          {!data.testProfile ? (
+            <EmptySection
+              icon={FlaskConical}
+              title="No test profile discovered yet"
+              description="Click Update Index to inspect package.json scripts, test frameworks, configs, and test files."
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 rounded-[10px] border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <p className="text-[11px] text-muted-foreground">Detected Frameworks</p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {data.testProfile.frameworks.length > 0 ? (
+                      data.testProfile.frameworks.map((fw) => (
+                        <Badge key={fw} variant="secondary" className="text-[10px]">{fw}</Badge>
+                      ))
+                    ) : (
+                      <span className="text-muted-foreground">None detected</span>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-[11px] text-muted-foreground">Package Manager</p>
+                  <p className="mt-1 font-mono font-semibold">{data.testProfile.packageManager ?? "npm / unknown"}</p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-muted-foreground">Required Services</p>
+                  <p className="mt-1 font-medium">
+                    {data.testProfile.requiredServices.join(", ") || "None detected"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-muted-foreground">Test Files / Mappings</p>
+                  <p className="mt-1 font-mono font-semibold">
+                    {data.testProfile.testFilesCount} files · {data.testMappings.length} mapped
+                  </p>
+                </div>
+              </div>
+
+              {data.testProfile.scriptsJson && Object.keys(data.testProfile.scriptsJson).length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="font-semibold text-foreground">Discovered Scripts (package.json)</h4>
+                  <HairlineList>
+                    {Object.entries(data.testProfile.scriptsJson).map(([name, cmd]) => (
+                      <div key={name} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 font-mono text-[11px]">
+                        <span className="font-semibold text-foreground">{name}</span>
+                        <span className="truncate text-muted-foreground">{cmd}</span>
+                      </div>
+                    ))}
+                  </HairlineList>
+                </div>
+              )}
+
+              {data.testMappings.length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-status-success" />
+                    Test-to-Source Coverage Map
+                  </h4>
+                  <HairlineList>
+                    {data.testMappings.map((m, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 px-3.5 py-2 font-mono text-[11px]">
+                        <span className="truncate text-foreground">{m.testFile}</span>
+                        <span className="shrink-0 text-muted-foreground">→ {m.targetFile ?? "unmapped"}</span>
+                      </div>
+                    ))}
+                  </HairlineList>
+                </div>
+              )}
+
+              {data.workflows.some((w) => w.supportsDispatch) && canManageIntegrations && (
+                <div className="space-y-2">
+                  <h4 className="font-semibold text-foreground">Execute Tests via GitHub Actions</h4>
+                  <HairlineList>
+                    {data.workflows
+                      .filter((w) => w.supportsDispatch)
+                      .map((wf) => (
+                        <div key={wf.id} className="flex items-center justify-between px-3.5 py-2.5">
+                          <div>
+                            <p className="font-medium">{wf.name}</p>
+                            <p className="font-mono text-[11px] text-muted-foreground">{wf.path}</p>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setActiveTab("workflows");
+                              setDispatchWf(wf);
+                            }}
+                          >
+                            <Play className="mr-1 h-3 w-3" />
+                            Run via CI
+                          </Button>
+                        </div>
+                      ))}
+                  </HairlineList>
+                </div>
+              )}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 7. WORKFLOWS & CI/CD */}
+        <TabsContent value="workflows" className="space-y-4 text-xs">
+          {data.workflows.length === 0 ? (
+            <EmptySection
+              icon={Play}
+              title="No GitHub Actions workflows found"
+              description="Add .github/workflows/*.yml files to enable CI runs and test dispatch."
+            />
+          ) : (
+            <HairlineList>
+              {data.workflows.map((wf) => (
+                <div key={wf.id} className="flex items-center justify-between px-3.5 py-2.5">
+                  <div>
+                    <p className="font-medium">{wf.name}</p>
+                    <p className="font-mono text-[11px] text-muted-foreground">{wf.path}</p>
+                  </div>
+                  {canManageIntegrations && wf.supportsDispatch && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDispatchWf(wf);
+                        const init: Record<string, string> = {};
+                        for (const inp of wf.inputs) if (inp.default) init[inp.name] = inp.default;
+                        setDispatchInputs(init);
+                      }}
+                    >
+                      <Play className="mr-1 h-3 w-3" />
+                      Dispatch
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </HairlineList>
+          )}
+
+          {canManageIntegrations && dispatchWf && (
+            <div className="space-y-3 rounded-md border border-border bg-muted/20 p-4">
+              <p className="font-semibold">Run {dispatchWf.name}</p>
+              <div className="space-y-1">
+                <Label className="text-xs">Branch / Ref</Label>
+                <Select value={dispatchBranch} onValueChange={setDispatchBranch}>
+                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(data.remoteBranches.length > 0 ? data.remoteBranches : [data.repository.defaultBranch]).map((b) => (
+                      <SelectItem key={b} value={b}>{b}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {dispatchWf.inputs.map((inp) => (
+                <div key={inp.name} className="space-y-1">
+                  <Label className="text-xs">{inp.name}</Label>
+                  <Input
+                    value={dispatchInputs[inp.name] ?? ""}
+                    onChange={(e) => setDispatchInputs((prev) => ({ ...prev, [inp.name]: e.target.value }))}
+                    placeholder={inp.description ?? ""}
+                  />
+                </div>
+              ))}
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => setDispatchWf(null)}>Cancel</Button>
+                <Button size="sm" disabled={isPending} onClick={handleDispatchWorkflow}>Trigger Workflow</Button>
+              </div>
+            </div>
+          )}
+
+          {data.workflowRuns.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="font-semibold text-foreground">Recent Runs ({data.workflowRuns.length})</h4>
+              <HairlineList>
+                {data.workflowRuns.map((run) => (
+                  <div key={run.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <a href={run.htmlUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline">
+                        {run.name} {run.runNumber ? `#${run.runNumber}` : ""}
+                      </a>
+                      <p className="text-[11px] text-muted-foreground">
+                        {run.branch ?? "branch"} · {run.conclusion ?? run.status}
+                      </p>
+                    </div>
+                    {canManageIntegrations && (
+                      <Button size="sm" variant="ghost" disabled={isPending} onClick={() => handleRerun(run.githubRunId, false)}>
+                        <RotateCcw className="mr-1 h-3 w-3" />
+                        Re-run
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 8. DEPENDENCIES */}
+        <TabsContent value="dependencies" className="space-y-5 text-xs">
+          {data.dependencies.topHubs.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
+                <Network className="h-3.5 w-3.5 text-muted-foreground" />
+                Core Modules (Most Imported Files)
+              </h4>
+              <HairlineList>
+                {data.dependencies.topHubs.map((hub) => (
+                  <div key={hub.path} className="flex items-center justify-between px-3.5 py-2">
+                    <span className="truncate font-mono text-foreground">{hub.path}</span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {hub.dependentsCount} dependent file(s)
+                    </Badge>
+                  </div>
+                ))}
+              </HairlineList>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-semibold text-foreground">
+                Internal File Dependency Edges ({filteredDeps.length})
+              </h4>
+              <Input
+                value={depQuery}
+                onChange={(e) => setDepQuery(e.target.value)}
+                placeholder="Filter dependency path..."
+                className="h-8 w-64 font-mono text-xs"
+              />
+            </div>
+            {filteredDeps.length === 0 ? (
+              <EmptySection
+                icon={Network}
+                title="No internal dependencies matched"
+                description="Index the repository or clear the path filter."
+              />
+            ) : (
+              <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                {filteredDeps.slice(0, 100).map((edge) => (
+                  <div key={edge.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px]">
+                    <span className="truncate text-foreground">{edge.sourcePath}</span>
+                    <span className="truncate text-muted-foreground">→ {edge.targetPath}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {Object.keys(data.dependencies.externalPackages.dependencies ?? {}).length > 0 && (
+            <div className="space-y-2">
+              <h4 className="font-semibold text-foreground">External Dependencies (package.json)</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(data.dependencies.externalPackages.dependencies ?? {}).map(([pkg, ver]) => (
+                  <Badge key={pkg} variant="outline" className="font-mono text-[10px]">
+                    {pkg}@{ver}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 9. CONFIGURATION */}
+        <TabsContent value="config" className="space-y-4 text-xs">
+          <div className="space-y-4 rounded-[10px] border border-border bg-card p-4">
+            <div className="flex items-center gap-2">
+              <Settings2 className="h-4 w-4 text-muted-foreground" />
+              <h4 className="text-sm font-semibold text-foreground">Repository Settings &amp; Guardrails</h4>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-xs font-medium">Documentation Handling Mode</Label>
+                  <InfoTipButton
+                    title="Documentation Handling Mode"
+                    description="Import-only prevents edits; Sync with Hub allows local Hub edits; Open GitHub PR on edit creates a docs branch & PR; Admin-locked restricts doc changes to Admins."
+                  />
+                </div>
+                <Select
+                  value={data.repository.docSyncMode ?? "READ_ONLY"}
+                  disabled={
+                    !canManageIntegrations ||
+                    updatingConfig ||
+                    (data.repository.docSyncMode === "RESTRICTED" && !canManageRestricted)
+                  }
+                  onValueChange={(v) =>
+                    void handleDocSyncModeChange(
+                      v as "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED",
+                    )
+                  }
+                >
+                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="READ_ONLY">Import to Hub only</SelectItem>
+                    <SelectItem value="LOCAL_ONLY">Sync with Hub</SelectItem>
+                    <SelectItem value="PR_BASED">Open GitHub PR on edit</SelectItem>
+                    <SelectItem value="RESTRICTED" disabled={!canManageRestricted}>
+                      Admin-locked docs{!canManageRestricted ? " (Admin)" : ""}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-xs font-medium">GitHub Push Auto-Sync</Label>
+                  <InfoTipButton
+                    title="Auto-Sync Webhook"
+                    description="Keeps files, PR analyses, commits, and docs synchronized automatically whenever code is pushed to GitHub. Works from deployed environments (not localhost)."
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!canManageIntegrations || registeringWebhook}
+                    onClick={() => void handleRegisterWebhook()}
+                  >
+                    {registeringWebhook ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Webhook className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {data.repository.githubWebhookId ? "Refresh Auto-Sync" : "Enable Auto-Sync"}
+                  </Button>
+                  <Badge variant="outline" className="text-[10px]">
+                    {data.repository.githubWebhookId ? "Active" : "Not configured"}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-border/70 bg-muted/20 p-3 text-[11px] text-muted-foreground">
+              <p className="font-semibold text-foreground">Safety Policy</p>
+              <p className="mt-1">
+                • Source code editing &amp; direct pushes to default branches are permanently disabled.
+              </p>
+              <p>• Markdown documentation edits always go through a dedicated docs branch and GitHub Pull Request.</p>
+              <p>• PR merging and production deployments are never performed automatically.</p>
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
