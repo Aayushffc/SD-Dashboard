@@ -10,7 +10,7 @@ async function AuthenticatedWorkspace({ children }: { children: React.ReactNode 
       user={{
         name: session.name,
         email: session.email,
-        roles: [],
+        roles: session.roles,
         designation: session.designation,
       }}
     >

@@ -76,6 +76,7 @@ export const authConfig: NextAuthConfig = {
       if (user) {
         token.id = user.id;
         token.permissions = user.permissions ?? [];
+        token.roles = user.roles ?? [];
         token.designation = user.designation ?? null;
         token.accessToken = user.accessToken ?? "";
       }
@@ -86,6 +87,7 @@ export const authConfig: NextAuthConfig = {
       if (session.user) {
         session.user.id = (token.id as string) ?? "";
         session.user.permissions = (token.permissions as string[]) ?? [];
+        session.user.roles = (token.roles as string[]) ?? [];
         session.user.designation = (token.designation as string | null) ?? null;
       }
       return session;

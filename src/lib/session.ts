@@ -9,6 +9,7 @@ export interface AuthContext {
   name: string;
   email: string;
   permissions: string[];
+  roles: string[];
   designation?: string | null;
   accessToken: string;
 }
@@ -24,6 +25,7 @@ export const getAuthSession = cache(async (): Promise<AuthContext | null> => {
     name: session.user.name ?? "Team Member",
     email: session.user.email ?? "",
     permissions: session.user.permissions ?? [],
+    roles: session.user.roles ?? [],
     designation: session.user.designation,
     accessToken: session.accessToken,
   };
