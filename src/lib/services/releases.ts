@@ -198,7 +198,7 @@ export interface ReleaseApprovalRecord {
   comment: string | null;
   decidedAt: string | null;
   createdAt: string;
-  reviewer: { id: string; name: string; role: string } | null;
+  reviewer: { id: string; name: string } | null;
 }
 
 export interface ReleasePublicationRecord {
