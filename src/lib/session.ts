@@ -2,14 +2,12 @@ import { cache } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import type { UserRole } from "@/lib/domain-types";
 import { hasPermission, type Permission } from "@/lib/rbac";
 
 export interface AuthContext {
   userId: string;
   name: string;
   email: string;
-  role?: UserRole;
   permissions: string[];
   roles: string[];
   designation?: string | null;
@@ -26,7 +24,6 @@ export const getAuthSession = cache(async (): Promise<AuthContext | null> => {
     userId: session.user.id,
     name: session.user.name ?? "Team Member",
     email: session.user.email ?? "",
-    role: session.user.role,
     permissions: session.user.permissions ?? [],
     roles: session.user.roles ?? [],
     designation: session.user.designation,
@@ -44,7 +41,7 @@ export async function requireAuthSession(): Promise<AuthContext> {
 
 export async function requirePermission(permission: Permission): Promise<AuthContext> {
   const ctx = await requireAuthSession();
-  if (!hasPermission(ctx, permission)) {
+  if (!hasPermission(ctx.permissions, permission)) {
     throw new Error("You do not have permission to perform this action.");
   }
   return ctx;

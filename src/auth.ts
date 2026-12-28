@@ -3,8 +3,6 @@ import Credentials from "next-auth/providers/credentials";
 import { z } from "zod";
 import { authConfig } from "@/auth.config";
 import { apiPost } from "@/lib/api-client";
-import type { UserRole } from "@/lib/domain-types";
-import { deriveRoleFromPermissions } from "@/lib/rbac";
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -17,8 +15,7 @@ interface BackendAuthResponse {
     id: string;
     name: string;
     email: string;
-    role?: UserRole;
-    permissions: string[];
+    permissions?: string[];
     roles?: string[];
     designation: string | null;
   };
@@ -51,7 +48,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             id: data.user.id,
             name: data.user.name,
             email: data.user.email,
-            role: data.user.role ?? deriveRoleFromPermissions(permissions),
             permissions,
             roles: data.user.roles ?? [],
             designation: data.user.designation,
@@ -100,9 +96,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.name = synced.user.name;
             token.permissions = synced.user.permissions ?? [];
             token.roles = synced.user.roles ?? [];
-            token.role =
-              synced.user.role ??
-              deriveRoleFromPermissions(synced.user.permissions ?? []);
             token.designation = synced.user.designation;
             token.accessToken = synced.accessToken;
             delete token.picture;
@@ -122,8 +115,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id;
         token.permissions = permissions;
         token.roles = user.roles ?? [];
-        token.role = (user.role ??
-          deriveRoleFromPermissions(permissions)) as UserRole;
         token.designation = user.designation ?? null;
         token.accessToken = user.accessToken ?? "";
       }

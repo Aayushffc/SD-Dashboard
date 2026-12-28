@@ -75,7 +75,6 @@ export const authConfig: NextAuthConfig = {
     jwt({ token, user }) {
       if (user) {
         token.id = user.id;
-        token.role = user.role;
         token.permissions = user.permissions ?? [];
         token.roles = user.roles ?? [];
         token.designation = user.designation ?? null;
@@ -87,9 +86,8 @@ export const authConfig: NextAuthConfig = {
       session.accessToken = (token.accessToken as string) ?? "";
       if (session.user) {
         session.user.id = (token.id as string) ?? "";
-        session.user.role = token.role as import("@/lib/domain-types").UserRole | undefined;
         session.user.permissions = (token.permissions as string[] | undefined) ?? [];
-        session.user.roles = (token.roles as string[] | undefined) ?? [];
+        session.user.roles = (token.roles as string[]) ?? [];
         session.user.designation = (token.designation as string | null) ?? null;
       }
       return session;
