@@ -335,7 +335,7 @@ export function AiWorkspace({
   }
 
   return (
-    <div className="space-y-6 animate-enter">
+    <div className="space-y-6">
       <Tabs
         value={activeTab}
         onValueChange={(v) => setActiveTab(v as "tickets" | "mom")}
@@ -434,10 +434,10 @@ export function AiWorkspace({
                 </div>
 
                 <div className="space-y-3">
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label className="text-xs text-muted-foreground">Project</Label>
                     <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-                      <SelectTrigger className="h-9 w-full bg-card text-xs">
+                      <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
                         <SelectValue placeholder="Choose project" />
                       </SelectTrigger>
                       <SelectContent>
@@ -451,10 +451,10 @@ export function AiWorkspace({
                     </Select>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label className="text-xs text-muted-foreground">Azure DevOps Board</Label>
                     <Select value={selectedAzureId} onValueChange={setSelectedAzureId}>
-                      <SelectTrigger className="h-9 w-full bg-card text-xs">
+                      <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
                         <SelectValue placeholder="Choose Azure project" />
                       </SelectTrigger>
                       <SelectContent>
@@ -554,13 +554,13 @@ export function AiWorkspace({
                   </label>
                 </div>
 
-                <div className="space-y-1.5 pt-1">
+                <div className="min-w-0 space-y-1.5 pt-1">
                   <Label className="text-xs text-muted-foreground">Detail Level</Label>
                   <Select
                     value={granularity}
                     onValueChange={(v) => setGranularity(v as typeof granularity)}
                   >
-                    <SelectTrigger className="h-9 w-full bg-card text-xs">
+                    <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -957,7 +957,7 @@ export function AiWorkspace({
                         setActiveTicket({ ...activeTicket, layer: v as TicketLayer })
                       }
                     >
-                      <SelectTrigger className="h-9 text-xs">
+                      <SelectTrigger className="h-9 w-full min-w-0 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

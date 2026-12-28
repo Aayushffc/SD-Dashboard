@@ -2,19 +2,23 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Code2,
+  Copy,
+  Eye,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -25,6 +29,9 @@ import {
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { HairlineList } from "@/components/shared/hairline-list";
+import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+import { MarkdownEditor } from "@/components/documentation/markdown-editor";
+import { useToast } from "@/components/shared/floating-toast";
 import {
   createDocumentAction,
   deleteDocumentAction,
@@ -76,15 +83,19 @@ export function DocumentationWorkspace({
   canEdit,
 }: DocumentationWorkspaceProps) {
   const router = useRouter();
+  const toast = useToast();
   const [isPending, startTransition] = useTransition();
+
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [selectedId, setSelectedId] = useState<string>(documents[0]?.id ?? "");
+  const [readerViewMode, setReaderViewMode] = useState<"preview" | "raw">("preview");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // Full-page Create / Edit mode state (replaces cramped modal popup)
+  const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState<DocumentListItem | null>(null);
   const [deletingDoc, setDeletingDoc] = useState<DocumentListItem | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<DocumentCategory>("PRODUCT_OVERVIEW");
@@ -100,7 +111,8 @@ export function DocumentationWorkspace({
       return (
         d.title.toLowerCase().includes(q) ||
         d.content.toLowerCase().includes(q) ||
-        (d.project?.name ?? "").toLowerCase().includes(q)
+        (d.project?.name ?? "").toLowerCase().includes(q) ||
+        (d.project?.code ?? "").toLowerCase().includes(q)
       );
     });
   }, [documents, search, categoryFilter]);
@@ -109,33 +121,44 @@ export function DocumentationWorkspace({
     filtered.find((d) => d.id === selectedId) ?? filtered[0] ?? null;
 
   function openCreate() {
-    setError(null);
     setEditingDoc(null);
     setTitle("");
     setCategory("PRODUCT_OVERVIEW");
     setProjectId("NONE");
     setModuleId("NONE");
     setContent("");
-    setDialogOpen(true);
+    setIsEditorOpen(true);
   }
 
   function openEdit(doc: DocumentListItem) {
-    setError(null);
     setEditingDoc(doc);
     setTitle(doc.title);
     setCategory(doc.category);
     setProjectId(doc.projectId ?? "NONE");
     setModuleId(doc.moduleId ?? "NONE");
     setContent(doc.content);
-    setDialogOpen(true);
+    setIsEditorOpen(true);
+  }
+
+  function closeEditor() {
+    setIsEditorOpen(false);
+    setEditingDoc(null);
   }
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
+    if (!title.trim()) {
+      toast.error("Document title is required.");
+      return;
+    }
+    if (!content.trim()) {
+      toast.error("Document content cannot be empty.");
+      return;
+    }
+
     startTransition(async () => {
       const payload = {
-        title,
+        title: title.trim(),
         category,
         content,
         projectId: projectId === "NONE" ? null : projectId,
@@ -145,13 +168,15 @@ export function DocumentationWorkspace({
         ? await updateDocumentAction(editingDoc.id, payload)
         : await createDocumentAction(payload);
       if (!res.ok) {
-        setError(res.error);
+        toast.error(res.error);
         return;
       }
       if ("documentId" in res && typeof res.documentId === "string") {
         setSelectedId(res.documentId);
       }
-      setDialogOpen(false);
+      toast.success(editingDoc ? "Document updated." : "Document published.");
+      setIsEditorOpen(false);
+      setEditingDoc(null);
       router.refresh();
     });
   }
@@ -159,10 +184,140 @@ export function DocumentationWorkspace({
   function handleDelete() {
     if (!deletingDoc) return;
     startTransition(async () => {
-      await deleteDocumentAction(deletingDoc.id);
+      const res = await deleteDocumentAction(deletingDoc.id);
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      toast.success("Document deleted.");
       setDeletingDoc(null);
       router.refresh();
     });
+  }
+
+  async function handleCopyMarkdown(doc: DocumentListItem) {
+    await navigator.clipboard.writeText(doc.content);
+    setCopiedId(doc.id);
+    setTimeout(() => setCopiedId(null), 1600);
+  }
+
+  // Dedicated Full-Page Markdown Editor
+  if (isEditorOpen) {
+    return (
+      <form onSubmit={handleSave} className="space-y-6 animate-enter">
+        {/* Top Editor Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={closeEditor}
+              disabled={isPending}
+              className="h-8 px-2.5 text-xs"
+            >
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+              Back to Docs
+            </Button>
+            <span className="h-4 w-px bg-border" />
+            <span className="text-xs font-medium text-muted-foreground">
+              {editingDoc ? `Editing · v${editingDoc.version}` : "New Markdown Document"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={closeEditor}
+              disabled={isPending}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={isPending}>
+              {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              {editingDoc ? "Save Changes" : "Publish Document"}
+            </Button>
+          </div>
+        </div>
+
+        {/* Document Title & Non-Overlapping Metadata Bar */}
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="doc-title" className="text-xs text-muted-foreground">
+              Document Title
+            </Label>
+            <Input
+              id="doc-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g., Platform Architecture & Integration Specification"
+              className="h-11 bg-card text-base font-medium"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="min-w-0 space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Category</Label>
+              <Select
+                value={category}
+                onValueChange={(v) => setCategory(v as DocumentCategory)}
+              >
+                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <SelectItem key={k} value={k}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Project</Label>
+              <Select value={projectId} onValueChange={setProjectId}>
+                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
+                  <SelectValue placeholder="Select project" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">No Project</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.code}: {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Module</Label>
+              <Select value={moduleId} onValueChange={setModuleId}>
+                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
+                  <SelectValue placeholder="Select module" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">No Module</SelectItem>
+                  {modules.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.code}: {m.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </div>
+
+        {/* Full-Width Markdown Editor with Toolbar & Live Preview */}
+        <MarkdownEditor value={content} onChange={setContent} required />
+      </form>
+    );
   }
 
   return (
@@ -180,7 +335,7 @@ export function DocumentationWorkspace({
             />
           </div>
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="h-9 w-[170px] bg-card text-xs">
+            <SelectTrigger className="h-9 w-[180px] min-w-0 bg-card text-xs">
               <SelectValue placeholder="Category" />
             </SelectTrigger>
             <SelectContent>
@@ -255,7 +410,7 @@ export function DocumentationWorkspace({
               <>
                 <CardHeader className="border-b border-border/60 pb-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <span className="rounded border border-border bg-muted/50 px-2 py-0.5">
                           {CATEGORY_LABELS[activeDoc.category]}
@@ -272,111 +427,92 @@ export function DocumentationWorkspace({
                       <CardTitle className="text-lg font-semibold">{activeDoc.title}</CardTitle>
                     </div>
 
-                    {canEdit && (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 text-xs"
-                          onClick={() => openEdit(activeDoc)}
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {/* Preview / Raw Markdown Toggle */}
+                      <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setReaderViewMode("preview")}
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                            readerViewMode === "preview"
+                              ? "bg-brand-subtle text-brand-text"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
                         >
-                          <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                          onClick={() => setDeletingDoc(activeDoc)}
+                          <Eye className="h-3.5 w-3.5" />
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReaderViewMode("raw")}
+                          className={cn(
+                            "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                            readerViewMode === "raw"
+                              ? "bg-brand-subtle text-brand-text"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                          <Code2 className="h-3.5 w-3.5" />
+                          Raw
+                        </button>
                       </div>
-                    )}
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        onClick={() => void handleCopyMarkdown(activeDoc)}
+                      >
+                        {copiedId === activeDoc.id ? (
+                          <Check className="mr-1.5 h-3.5 w-3.5 text-status-success" />
+                        ) : (
+                          <Copy className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        {copiedId === activeDoc.id ? "Copied" : "Copy"}
+                      </Button>
+
+                      {canEdit && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs"
+                            onClick={() => openEdit(activeDoc)}
+                          >
+                            <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                            onClick={() => setDeletingDoc(activeDoc)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="pt-5">
-                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
-                    {activeDoc.content}
-                  </pre>
+                  {readerViewMode === "preview" ? (
+                    <MarkdownRenderer content={activeDoc.content} />
+                  ) : (
+                    <pre className="whitespace-pre-wrap rounded-lg border border-border/70 bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground">
+                      {activeDoc.content}
+                    </pre>
+                  )}
                 </CardContent>
               </>
             )}
           </Card>
         </div>
       )}
-
-      {/* Create / Edit Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{editingDoc ? "Edit Document" : "New Document"}</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSave} className="space-y-4">
-            {error && <p className="text-xs text-destructive">{error}</p>}
-            <div className="space-y-1.5">
-              <Label>Title</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label>Category</Label>
-                <Select value={category} onValueChange={(v) => setCategory(v as DocumentCategory)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                      <SelectItem key={k} value={k}>{label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Project</Label>
-                <Select value={projectId} onValueChange={setProjectId}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.code}: {p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Module</Label>
-                <Select value={moduleId} onValueChange={setModuleId}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {modules.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>{m.code}: {m.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Content (Markdown)</Label>
-              <Textarea
-                rows={12}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                className="font-mono text-xs"
-                required
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending}>
-                {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {editingDoc ? "Save Changes" : "Publish Document"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       <ConfirmDialog
         open={Boolean(deletingDoc)}
