@@ -23,7 +23,7 @@ async function ProjectDetailContent({
 }) {
   const session = await requireAuthSession();
   const [{ id }, { tab }] = await Promise.all([params, searchParams]);
-  const canEdit = canEditWorkspace(session.role);
+  const canEdit = canEditWorkspace(session.permissions);
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
   let hasGitHubAuth = false;

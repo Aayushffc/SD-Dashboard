@@ -54,6 +54,7 @@ async function SettingsContent({
         <SettingsWorkspace
           workspace={data.workspace}
           users={data.users}
+          roles={data.roles}
           envStatus={data.envStatus}
           githubOAuth={githubOAuth}
           azureOAuth={azureOAuth}

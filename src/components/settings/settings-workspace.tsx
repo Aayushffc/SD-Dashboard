@@ -325,10 +325,10 @@ export function SettingsWorkspace({
     });
   }
 
-  function handleRoleChange(userId: string, nextRole: UserRole) {
+  function handleRoleChange(userId: string, roleId: string) {
     setFeedback(null);
     startTransition(async () => {
-      const res = await updateUserRoleAction(userId, nextRole);
+      const res = await updateUserRoleAction(userId, [roleId]);
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
         return;
@@ -1026,17 +1026,17 @@ export function SettingsWorkspace({
                 </div>
                 <div className="w-full shrink-0 sm:w-44">
                   <Select
-                    value={user.role}
-                    onValueChange={(v) => handleRoleChange(user.id, v as UserRole)}
+                    value={user.roles[0]?.id ?? ""}
+                    onValueChange={(v) => handleRoleChange(user.id, v)}
                     disabled={!isAdmin || isPending}
                   >
                     <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
-                      <SelectValue />
+                      <SelectValue placeholder="No role" />
                     </SelectTrigger>
                     <SelectContent>
-                      {(Object.keys(ROLE_LABELS) as UserRole[]).map((roleKey) => (
-                        <SelectItem key={roleKey} value={roleKey}>
-                          {ROLE_LABELS[roleKey]}
+                      {roles.map((role) => (
+                        <SelectItem key={role.id} value={role.id}>
+                          {role.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
