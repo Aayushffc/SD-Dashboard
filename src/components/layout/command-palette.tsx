@@ -15,6 +15,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Ticket,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,7 @@ const QUICK_ROUTES = [
   { label: "Overview", group: "Workspace", href: "/dashboard", icon: LayoutDashboard },
   { label: "Projects", group: "Workspace", href: "/projects", icon: FolderKanban },
   { label: "AI Workspace", group: "Workspace", href: "/ai", icon: Sparkles },
+  { label: "Ticket Generator", group: "Workspace", href: "/tickets", icon: Ticket },
   { label: "Release Management", group: "Engineering", href: "/releases", icon: Rocket },
   { label: "Scheduling & Delivery", group: "Engineering", href: "/scheduler", icon: CalendarClock },
   { label: "GitHub & Actions", group: "Integrations", href: "/github", icon: GitBranch },

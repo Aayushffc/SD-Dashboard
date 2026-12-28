@@ -495,6 +495,29 @@ export interface GeneratedTicketItem {
   relevantFiles: string[];
 }
 
+export type TemplateGenerationStrategy = 'FULL_TREE' | 'STORY_TASKS' | 'SINGLE';
+
+export type RequirementTypeKey =
+  | 'FUNCTIONAL'
+  | 'NON_FUNCTIONAL'
+  | 'TECHNICAL'
+  | 'SECURITY'
+  | 'INFRASTRUCTURE'
+  | 'INTEGRATION'
+  | 'UX_UI';
+
+export interface RequirementOption {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  type: RequirementTypeKey;
+  priority: number;
+  priorityLabel: string;
+  acceptanceCriteria: string | null;
+  module: { id: string; name: string } | null;
+}
+
 export interface GenerateTicketsResponse {
   model: string;
   analysis: {
@@ -674,4 +697,9 @@ export async function getAzureDevOpsData(): Promise<AzureDevOpsWorkspaceResponse
 export async function getAiWorkspaceData(): Promise<AiWorkspaceResponse> {
   const session = await requireAuthSession();
   return apiGet<AiWorkspaceResponse>('/ai/workspace', session.accessToken);
+}
+
+export async function getRequirementsList(): Promise<RequirementOption[]> {
+  const session = await requireAuthSession();
+  return apiGet<RequirementOption[]>('/requirements', session.accessToken);
 }

@@ -104,47 +104,83 @@
 }
 
 .dark {
-  --background: #0f1219;
-  --foreground: #f5f6fa;
-  --card: #161b26;
-  --card-foreground: #f5f6fa;
-  --popover: #1c2230;
-  --popover-foreground: #f5f6fa;
-  --surface-elevated: #252b3a;
-  --primary: #8279f0;
-  --primary-foreground: #ffffff;
-  --brand: #8279f0;
-  --brand-foreground: #ffffff;
-  --brand-text: #aca5fa;
-  --brand-subtle: rgba(130, 121, 240, 0.16);
-  --brand-logo: #8279f0;
-  --secondary: #202736;
-  --secondary-foreground: #f5f6fa;
-  --muted: #1b212e;
-  --muted-foreground: #96a0b5;
-  --accent: #222938;
-  --accent-foreground: #f5f6fa;
-  --destructive: #ec6b73;
-  --status-success: #22c57e;
-  --status-warning: #e5a93c;
-  --status-error: #ec6b73;
-  --status-info: #689be8;
-  --border: #232a3b;
-  --input: #2b3347;
-  --ring: #8279f0;
-  --chart-1: #8279f0;
-  --chart-2: #689be8;
-  --chart-3: #22c57e;
-  --chart-4: #e5a93c;
-  --chart-5: #96a0b5;
-  --sidebar: #131722;
-  --sidebar-foreground: #f5f6fa;
-  --sidebar-primary: #8279f0;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(130, 121, 240, 0.16);
-  --sidebar-accent-foreground: #aca5fa;
-  --sidebar-border: #1e2534;
-  --sidebar-ring: #8279f0;
+  color-scheme: dark;
+
+  /* Neutral black surfaces */
+  --background: #0a0b0a;
+  --foreground: #f1f4f0;
+
+  --card: #141614;
+  --card-foreground: #f1f4f0;
+
+  --popover: #1c1f1c;
+  --popover-foreground: #f1f4f0;
+
+  --surface-elevated: #252925;
+
+  /* Pearl primary */
+  --primary: #f1f4f0;
+  --primary-foreground: #0a0b0a;
+
+  /* Champagne gold brand */
+  --brand: #e8bd62;
+  --brand-foreground: #1c1405;
+  --brand-text: #f1d08a;
+  --brand-subtle: rgba(232, 189, 98, 0.14);
+  --brand-logo: #e8bd62;
+
+  --secondary: #1f221f;
+  --secondary-foreground: #e0e5df;
+
+  --muted: #181a18;
+  --muted-foreground: #a4ada5;
+
+  --accent: #2e332e;
+  --accent-foreground: #ffffff;
+
+  /* Bright jewel-tone status colors */
+  --destructive: #ff7462;
+  --destructive-foreground: #240703;
+
+  --status-success: #6fcf7f;
+  --status-success-foreground: #0c1c05;
+  --status-warning: #ff9f43;
+  --status-warning-foreground: #241000;
+  --status-error: #ff7462;
+  --status-error-foreground: #240703;
+  --status-info: #cfd6c4;
+  --status-info-foreground: #141710;
+
+  /* Soft hairlines */
+  --border: rgba(230, 245, 232, 0.12);
+  --input: rgba(230, 245, 232, 0.2);
+  --ring: #e8bd62;
+
+  /* Charts */
+  --chart-1: #e8bd62;
+  --chart-2: #ff9f43;
+  --chart-3: #ff8a70;
+  --chart-4: #cfd6c4;
+  --chart-5: #6fcf7f;
+
+  /* Sidebar */
+  --sidebar: #0f100f;
+  --sidebar-foreground: #e4e9e3;
+  --sidebar-primary: #e8bd62;
+  --sidebar-primary-foreground: #1c1405;
+  --sidebar-accent: rgba(232, 189, 98, 0.14);
+  --sidebar-accent-foreground: #f4d99c;
+  --sidebar-border: rgba(230, 245, 232, 0.08);
+  --sidebar-ring: #e8bd62;
+}
+
+/* Soft depth for cards and menus */
+.dark [data-slot="card"] {
+  box-shadow: inset 0 1px 0 rgba(230, 245, 232, 0.06), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.dark [data-slot="popover-content"],
+.dark [data-slot="dropdown-menu-content"] {
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {

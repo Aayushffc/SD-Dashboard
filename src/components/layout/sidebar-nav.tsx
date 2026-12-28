@@ -20,6 +20,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Ticket,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,7 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/projects", icon: FolderKanban },
       { label: "AI Workspace", href: "/ai", icon: Sparkles },
+      { label: "Ticket Generator", href: "/tickets", icon: Ticket },
     ],
   },
   {

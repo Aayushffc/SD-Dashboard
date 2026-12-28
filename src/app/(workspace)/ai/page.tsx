@@ -24,7 +24,7 @@ async function AiContent() {
     <div className="space-y-6 animate-enter">
       <PageHeader
         title="AI Workspace"
-        description="Turn plain-English requirements into structured Azure Boards tickets using your project code and docs."
+        description="Turn raw meeting transcripts into structured Minutes of Meeting using your project context and docs."
       />
 
       {!data ? (
@@ -35,8 +35,6 @@ async function AiContent() {
           provider={data.provider}
           model={data.model}
           projects={data.projects}
-          repositories={data.repositories}
-          azureConnections={data.azureConnections}
           canEdit={canEdit}
         />
       )}

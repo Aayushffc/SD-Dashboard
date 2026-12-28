@@ -186,6 +186,8 @@ import type {
   DiscoveredAzureProject,
   GenerateTicketsResponse,
   GitHubRepoDetails,
+  RequirementTypeKey,
+  TemplateGenerationStrategy,
 } from "@/lib/services/operations";
 
 export async function saveGitHubPatAction(token: string) {
@@ -687,7 +689,7 @@ export async function linkAiContextAction(input: {
   azureConnectionId?: string | null;
 }) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<{
       linked: boolean;
       projectId: string;
@@ -727,7 +729,7 @@ export async function generateAiTicketsAction(input: {
   attachedFiles?: AiAttachedFileInput[];
 }) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<GenerateTicketsResponse>(
       "/ai/generate-tickets",
       input,
@@ -738,6 +740,33 @@ export async function generateAiTicketsAction(input: {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to generate tickets",
+    };
+  }
+}
+
+export async function generateTemplateTicketsAction(input: {
+  title: string;
+  description: string;
+  requirementType: RequirementTypeKey;
+  priority: number;
+  acceptanceCriteria?: string;
+  strategy: TemplateGenerationStrategy;
+  requirementCode?: string;
+  projectId?: string | null;
+  azureConnectionId?: string | null;
+}) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<GenerateTicketsResponse>(
+      "/tickets/generate-template",
+      input,
+      session.accessToken
+    );
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to generate tickets from template",
     };
   }
 }
@@ -781,7 +810,7 @@ export async function pushAiTicketsToAzureAction(input: {
   }[];
 }) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<PushAiTicketsResponse>(
       "/ai/push-azure-tickets",
       input,
@@ -790,6 +819,7 @@ export async function pushAiTicketsToAzureAction(input: {
       90000
     );
     revalidatePath("/ai");
+    revalidatePath("/tickets");
     revalidatePath("/azure-devops");
     revalidatePath("/projects");
     return { ok: true as const, data: res };
@@ -827,7 +857,7 @@ export async function generateAiMomAction(input: {
   attachedFiles?: AiAttachedFileInput[];
 }) {
   try {
-    const session = await requirePermission("module:write");
+    const session = await requirePermission("integration:write");
     const res = await apiPost<GeneratedMomResponse>(
       "/ai/generate-mom",
       input,
