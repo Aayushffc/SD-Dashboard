@@ -4,11 +4,11 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SchedulerWorkspace } from "@/components/scheduler/scheduler-workspace";
 import { getSchedulerWorkspaceData } from "@/lib/services/scheduler";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace, hasPermission } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 
 async function SchedulerContent() {
   const session = await requireAuthSession();
-  const canEdit = canEditWorkspace(session.permissions);
+  const canEdit = hasPermission(session, "scheduler:write");
   const canApprove = hasPermission(session.permissions, "scheduler:approve");
 
   let data: Awaited<ReturnType<typeof getSchedulerWorkspaceData>> | null = null;

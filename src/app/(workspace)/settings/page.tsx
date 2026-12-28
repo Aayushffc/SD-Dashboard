@@ -7,7 +7,7 @@ import { getSettingsData } from "@/lib/services/documentation";
 import { getRbacData, type RbacData } from "@/lib/services/rbac";
 import { getAzureDevOpsData, getGitHubData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace, isAdmin } from "@/lib/rbac";
+import { hasPermission } from "@/lib/rbac";
 
 async function SettingsContent({
   searchParams,
@@ -20,8 +20,9 @@ async function SettingsContent({
   }>;
 }) {
   const session = await requireAuthSession();
-  const admin = isAdmin(session.permissions);
-  const canEdit = canEditWorkspace(session.permissions);
+  const admin = hasPermission(session, "settings:manage");
+  const canManageTeam = hasPermission(session, "team:manage");
+  const canEditIntegrations = hasPermission(session, "integration:write");
   const params = await searchParams;
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
@@ -35,7 +36,7 @@ async function SettingsContent({
       getSettingsData(),
       getGitHubData().catch(() => null),
       getAzureDevOpsData().catch(() => null),
-      admin ? getRbacData().catch(() => null) : Promise.resolve(null),
+      getRbacData().catch(() => null),
     ]);
     data = settingsRes;
     githubOAuth = ghRes?.oauthStatus ?? null;
@@ -72,7 +73,8 @@ async function SettingsContent({
           }
           initialError={params.github_error ?? params.azure_error ?? null}
           isAdmin={admin}
-          canEdit={canEdit}
+          canManageTeam={canManageTeam}
+          canEdit={canEditIntegrations}
         />
       )}
     </div>
