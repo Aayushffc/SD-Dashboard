@@ -52,6 +52,12 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
       { label: "Projects", href: "/projects", icon: FolderKanban },
+    ],
+  },
+  {
+    id: "pm",
+    label: "PM",
+    items: [
       { label: "AI Workspace", href: "/ai", icon: Sparkles },
       { label: "Ticket Generator", href: "/tickets", icon: Ticket },
     ],
