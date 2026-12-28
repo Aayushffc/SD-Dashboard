@@ -187,7 +187,6 @@ import type {
   GenerateTicketsResponse,
   GitHubRepoDetails,
   RequirementTypeKey,
-  TemplateGenerationStrategy,
 } from "@/lib/services/operations";
 
 export async function saveGitHubPatAction(token: string) {
@@ -743,7 +742,6 @@ export async function generateTemplateTicketsAction(input: {
   requirementType: RequirementTypeKey;
   priority: number;
   acceptanceCriteria?: string;
-  strategy: TemplateGenerationStrategy;
   requirementCode?: string;
   projectId?: string | null;
   azureConnectionId?: string | null;

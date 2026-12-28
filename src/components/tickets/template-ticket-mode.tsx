@@ -21,7 +21,6 @@ import type {
   GenerateTicketsResponse,
   RequirementOption,
   RequirementTypeKey,
-  TemplateGenerationStrategy,
 } from "@/lib/services/operations";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
 
@@ -40,12 +39,6 @@ const PRIORITIES: { value: number; label: string }[] = [
   { value: 2, label: "P2 · High" },
   { value: 3, label: "P3 · Medium" },
   { value: 4, label: "P4 · Low" },
-];
-
-const STRATEGIES: { value: TemplateGenerationStrategy; label: string }[] = [
-  { value: "FULL_TREE", label: "Full Tree (Feature → Story → Tasks)" },
-  { value: "STORY_TASKS", label: "Story + Tasks" },
-  { value: "SINGLE", label: "Single User Story" },
 ];
 
 export function TemplateTicketMode({
@@ -69,7 +62,6 @@ export function TemplateTicketMode({
   const [requirementCode, setRequirementCode] = useState("");
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
   const [priority, setPriority] = useState(2);
-  const [strategy, setStrategy] = useState<TemplateGenerationStrategy>("FULL_TREE");
 
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
   const [selectedAzureId, setSelectedAzureId] = useState(
@@ -120,7 +112,6 @@ export function TemplateTicketMode({
         requirementType,
         priority,
         acceptanceCriteria,
-        strategy,
         requirementCode: requirementCode.trim() || undefined,
         projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
@@ -150,14 +141,9 @@ export function TemplateTicketMode({
             </div>
 
             <div className="border-b border-border/60 px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label className="text-xs text-muted-foreground">
-                  Saved Requirement (optional)
-                </Label>
-                <span className="text-[11px] text-muted-foreground">
-                  Prefills fields from saved requirements
-                </span>
-              </div>
+              <Label className="text-xs text-muted-foreground">
+                Saved Requirement (optional)
+              </Label>
               <Select value={selectedRequirementId} onValueChange={handleRequirementPick}>
                 <SelectTrigger
                   aria-label="Saved requirement"
@@ -266,25 +252,6 @@ export function TemplateTicketMode({
             </h3>
 
             <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Breakdown Structure</Label>
-              <Select
-                value={strategy}
-                onValueChange={(v) => setStrategy(v as TemplateGenerationStrategy)}
-              >
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STRATEGIES.map((s) => (
-                    <SelectItem key={s.value} value={s.value}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Requirement Type</Label>
               <Select
                 value={requirementType}
@@ -364,9 +331,9 @@ export function TemplateTicketMode({
           </div>
 
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Each requirement type maps to a fixed set of Backend, Frontend, and QA task
-            templates. Output is deterministic, uses no AI model, and can be edited, exported
-            as CSV, or pushed to Azure DevOps exactly like AI-generated tickets.
+            Output always follows Epic → Feature → Story → Tasks. Each requirement type maps to
+            fixed Backend, Frontend, and QA task templates. Deterministic, no AI model, and can be
+            edited, exported as CSV, or pushed to Azure DevOps like AI-generated tickets.
           </p>
         </div>
       </form>

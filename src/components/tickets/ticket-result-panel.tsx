@@ -434,7 +434,7 @@ export function TicketResultPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: "ALL" as const, label: `All (${tickets.length})` },
-            { id: "HIERARCHY" as const, label: `Features & Stories (${layerCounts.hierarchy})` },
+            { id: "HIERARCHY" as const, label: `Epics, Features & Stories (${layerCounts.hierarchy})` },
             { id: "BE" as const, label: `Backend (${layerCounts.be})` },
             { id: "FE" as const, label: `Frontend (${layerCounts.fe})` },
             { id: "QA" as const, label: `QA (${layerCounts.qa})` },
@@ -467,11 +467,13 @@ export function TicketResultPanel({
                 ticketFilter === "ALL"
                   ? typeLower.includes("task") || typeLower.includes("bug")
                     ? ticket.parentRef
-                      ? "sm:pl-10"
+                      ? "sm:pl-14"
                       : "sm:pl-6"
                     : typeLower.includes("story") && ticket.parentRef
-                      ? "sm:pl-6"
-                      : ""
+                      ? "sm:pl-9"
+                      : typeLower.includes("feature") && ticket.parentRef
+                        ? "sm:pl-4"
+                        : ""
                   : "";
 
               return (

@@ -498,8 +498,6 @@ export interface GeneratedTicketItem {
   relevantFiles: string[];
 }
 
-export type TemplateGenerationStrategy = 'FULL_TREE' | 'STORY_TASKS' | 'SINGLE';
-
 export type RequirementTypeKey =
   | 'FUNCTIONAL'
   | 'NON_FUNCTIONAL'
