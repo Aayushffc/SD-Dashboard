@@ -1,44 +1,29 @@
 import type { UserRole } from "@/lib/domain-types";
 
-export type Permission =
-  | "workspace:read"
-  | "module:write"
-  | "module:delete"
-  | "requirement:write"
-  | "task:write"
-  | "decision:write"
-  | "documentation:write"
-  | "roadmap:write"
-  | "team:manage"
-  | "settings:manage"
-  | "scheduler:write"
-  | "scheduler:approve"
-  | "release:write"
-  | "release:approve"
-  | "integration:write"
-  | "qa:write"
-  | "qa:approve";
+export const PERMISSIONS = [
+  "workspace:read",
+  "module:write",
+  "module:delete",
+  "requirement:write",
+  "task:write",
+  "decision:write",
+  "documentation:write",
+  "roadmap:write",
+  "team:manage",
+  "settings:manage",
+  "scheduler:write",
+  "scheduler:approve",
+  "release:write",
+  "release:approve",
+  "integration:write",
+  "qa:write",
+  "qa:approve",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
 
 const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
-  ADMIN: new Set<Permission>([
-    "workspace:read",
-    "module:write",
-    "module:delete",
-    "requirement:write",
-    "task:write",
-    "decision:write",
-    "documentation:write",
-    "roadmap:write",
-    "team:manage",
-    "settings:manage",
-    "scheduler:write",
-    "scheduler:approve",
-    "release:write",
-    "release:approve",
-    "integration:write",
-    "qa:write",
-    "qa:approve",
-  ]),
+  ADMIN: new Set<Permission>(PERMISSIONS),
   PROJECT_MANAGER: new Set<Permission>([
     "workspace:read",
     "module:write",
@@ -69,14 +54,15 @@ const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
 
 export type RbacSubject =
   | UserRole
+  | readonly string[]
   | {
       role?: UserRole | null;
-      permissions?: string[] | null;
+      permissions?: readonly string[] | null;
     }
   | undefined
   | null;
 
-export function deriveRoleFromPermissions(permissions?: string[] | null): UserRole {
+export function deriveRoleFromPermissions(permissions?: readonly string[] | null): UserRole {
   if (!permissions || permissions.length === 0) return "TEAM_MEMBER";
   const set = new Set(permissions);
   if (set.has("settings:manage") || set.has("team:manage")) return "ADMIN";
@@ -100,14 +86,18 @@ export function deriveRoleFromPermissions(permissions?: string[] | null): UserRo
 
 export function hasPermission(subject: RbacSubject, permission: Permission): boolean {
   if (!subject) return false;
+  if (Array.isArray(subject)) {
+    return subject.includes(permission);
+  }
   if (typeof subject === "string") {
     return ROLE_PERMISSIONS[subject]?.has(permission) ?? false;
   }
-  if (Array.isArray(subject.permissions) && subject.permissions.length > 0) {
-    return subject.permissions.includes(permission);
+  const obj = subject as { role?: UserRole | null; permissions?: readonly string[] | null };
+  if (Array.isArray(obj.permissions) && obj.permissions.length > 0) {
+    return obj.permissions.includes(permission);
   }
-  if (!subject.role) return false;
-  return ROLE_PERMISSIONS[subject.role]?.has(permission) ?? false;
+  if (!obj.role) return false;
+  return ROLE_PERMISSIONS[obj.role]?.has(permission) ?? false;
 }
 
 export function canEditWorkspace(subject: RbacSubject): boolean {
@@ -116,18 +106,20 @@ export function canEditWorkspace(subject: RbacSubject): boolean {
 
 export function isAdmin(subject: RbacSubject): boolean {
   if (!subject) return false;
-  if (
-    typeof subject !== "string" &&
-    Array.isArray(subject.permissions) &&
-    subject.permissions.length > 0
-  ) {
+  if (Array.isArray(subject)) {
+    return subject.includes("settings:manage") || subject.includes("team:manage");
+  }
+  if (typeof subject === "string") {
+    return subject === "ADMIN";
+  }
+  const obj = subject as { role?: UserRole | null; permissions?: readonly string[] | null };
+  if (Array.isArray(obj.permissions) && obj.permissions.length > 0) {
     return (
-      subject.permissions.includes("settings:manage") ||
-      subject.permissions.includes("team:manage")
+      obj.permissions.includes("settings:manage") ||
+      obj.permissions.includes("team:manage")
     );
   }
-  const role = typeof subject === "string" ? subject : subject.role;
-  return role === "ADMIN";
+  return obj.role === "ADMIN";
 }
 
 export const ROLE_LABELS: Record<UserRole, string> = {

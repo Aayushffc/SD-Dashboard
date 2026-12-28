@@ -1,7 +1,6 @@
 import { apiGet } from '@/lib/api-client';
 import { requireAuthSession } from '@/lib/session';
 import type { DocumentListItem } from '@/components/documentation/documentation-workspace';
-import type { UserRole } from '@/lib/domain-types';
 
 export interface DocumentationDataResponse {
   documents: DocumentListItem[];
@@ -39,10 +38,11 @@ export interface SettingsDataResponse {
     id: string;
     name: string;
     email: string;
-    role: UserRole;
+    roles: { id: string; name: string; isActive: boolean }[];
     designation: string | null;
     isActive: boolean;
   }[];
+  roles: { id: string; name: string; isSystem: boolean; isActive: boolean }[];
   envStatus: {
     githubOAuth: boolean;
     githubToken: boolean;

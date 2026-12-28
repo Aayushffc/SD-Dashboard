@@ -33,8 +33,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/components/layout/theme-provider";
-import { ROLE_LABELS } from "@/lib/rbac";
-import type { UserRole } from "@/lib/domain-types";
 
 interface NavItem {
   label: string;
@@ -81,8 +79,12 @@ const NAV_SECTIONS: NavSection[] = [
 export interface SidebarUserProps {
   name: string;
   email: string;
-  role: UserRole;
+  roles: string[];
   designation?: string | null;
+}
+
+function roleLabel(roles: string[]): string {
+  return roles.length > 0 ? roles.join(", ") : "Member";
 }
 
 function getInitials(name: string): string {
@@ -252,7 +254,7 @@ export function SidebarNav({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              title={collapsed ? `${user.name} (${ROLE_LABELS[user.role]})` : undefined}
+              title={collapsed ? `${user.name} (${roleLabel(user.roles)})` : undefined}
               className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors hover:bg-muted/60"
             >
               <Avatar className="h-7 w-7 shrink-0 border border-border">
@@ -269,7 +271,7 @@ export function SidebarNav({
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-foreground">{user.name}</p>
                   <p className="truncate text-[11px] text-muted-foreground">
-                    {ROLE_LABELS[user.role]}
+                    {roleLabel(user.roles)}
                   </p>
                 </div>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

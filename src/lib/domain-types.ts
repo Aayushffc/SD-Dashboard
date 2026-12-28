@@ -1,5 +1,3 @@
-export type UserRole = 'ADMIN' | 'PROJECT_MANAGER' | 'TEAM_MEMBER' | 'VIEWER';
-
 export type ModuleStatus =
   | 'PROPOSED'
   | 'PLANNED'

@@ -2,15 +2,16 @@ import { cache } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { hasPermission, type Permission } from "@/lib/rbac";
 import type { UserRole } from "@/lib/domain-types";
+import { hasPermission, type Permission } from "@/lib/rbac";
 
 export interface AuthContext {
   userId: string;
   name: string;
   email: string;
-  role: UserRole;
+  role?: UserRole;
   permissions: string[];
+  roles: string[];
   designation?: string | null;
   accessToken: string;
 }
@@ -27,6 +28,7 @@ export const getAuthSession = cache(async (): Promise<AuthContext | null> => {
     email: session.user.email ?? "",
     role: session.user.role,
     permissions: session.user.permissions ?? [],
+    roles: session.user.roles ?? [],
     designation: session.user.designation,
     accessToken: session.accessToken,
   };

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { SidebarNav, type SidebarUserProps } from "@/components/layout/sidebar-nav";
 import { CommandPalette } from "@/components/layout/command-palette";
-import { ROLE_LABELS } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_STORAGE_KEY = "engops-sidebar-collapsed";
@@ -72,7 +71,7 @@ export function WorkspaceShell({
           <div className="flex items-center gap-2.5">
             <CommandPalette />
             <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-              {ROLE_LABELS[user.role]}
+              {user.roles.length > 0 ? user.roles.join(", ") : "Member"}
             </span>
           </div>
         </header>

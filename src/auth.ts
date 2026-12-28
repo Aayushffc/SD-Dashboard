@@ -18,7 +18,8 @@ interface BackendAuthResponse {
     name: string;
     email: string;
     role?: UserRole;
-    permissions?: string[];
+    permissions: string[];
+    roles?: string[];
     designation: string | null;
   };
 }
@@ -52,6 +53,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             email: data.user.email,
             role: data.user.role ?? deriveRoleFromPermissions(permissions),
             permissions,
+            roles: data.user.roles ?? [],
             designation: data.user.designation,
             accessToken: data.accessToken,
           };
@@ -97,6 +99,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.email = synced.user.email;
             token.name = synced.user.name;
             token.permissions = synced.user.permissions ?? [];
+            token.roles = synced.user.roles ?? [];
             token.role =
               synced.user.role ??
               deriveRoleFromPermissions(synced.user.permissions ?? []);
@@ -118,6 +121,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const permissions = user.permissions ?? [];
         token.id = user.id;
         token.permissions = permissions;
+        token.roles = user.roles ?? [];
         token.role = (user.role ??
           deriveRoleFromPermissions(permissions)) as UserRole;
         token.designation = user.designation ?? null;

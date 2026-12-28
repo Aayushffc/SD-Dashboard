@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { apiDelete, apiPatch, apiPost } from "@/lib/api-client";
 import { requirePermission } from "@/lib/session";
-import type { DocumentCategory, UserRole } from "@/lib/domain-types";
+import type { DocumentCategory } from "@/lib/domain-types";
 
 export async function createDocumentAction(input: {
   title: string;
@@ -115,10 +115,10 @@ export async function updateEmailProviderSettingsAction(input: {
   }
 }
 
-export async function updateUserRoleAction(userId: string, role: UserRole) {
+export async function updateUserRoleAction(userId: string, roleIds: string[]) {
   try {
     const session = await requirePermission("team:manage");
-    await apiPatch(`/users/${userId}`, { role }, session.accessToken);
+    await apiPatch(`/users/${userId}`, { roleIds }, session.accessToken);
     revalidatePath("/settings");
     return { ok: true as const };
   } catch (err) {

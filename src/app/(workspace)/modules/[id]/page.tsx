@@ -11,8 +11,8 @@ import { canEditWorkspace, hasPermission } from "@/lib/rbac";
 async function ModuleDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuthSession();
   const { id } = await params;
-  const canEdit = canEditWorkspace(session.role);
-  const canDelete = hasPermission(session.role, "module:delete");
+  const canEdit = canEditWorkspace(session.permissions);
+  const canDelete = hasPermission(session.permissions, "module:delete");
 
   let result: Awaited<ReturnType<typeof getModuleDetail>> | null = null;
   let dbError: string | undefined;

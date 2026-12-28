@@ -5,13 +5,13 @@ import type { ModuleDetailData } from '@/components/modules/module-detail-worksp
 
 export interface ModulesListResponse {
   modules: ModuleListItem[];
-  users: { id: string; name: string; role: string }[];
+  users: { id: string; name: string; roleAssignments: { role: { id: string; name: string } }[] }[];
   releases: { id: string; code: string; name: string }[];
 }
 
 export interface ModuleDetailResponse {
   module: ModuleDetailData | null;
-  users: { id: string; name: string; role: string }[];
+  users: { id: string; name: string; roleAssignments: { role: { id: string; name: string } }[] }[];
   releases: { id: string; code: string; name: string }[];
 }
 
