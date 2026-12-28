@@ -9,7 +9,7 @@ import { hasPermission } from "@/lib/rbac";
 
 async function DocumentationContent() {
   const session = await requireAuthSession();
-  const canEdit = hasPermission(session.role, "documentation:write");
+  const canEdit = hasPermission(session.permissions, "documentation:write");
 
   let data: Awaited<ReturnType<typeof getDocumentationData>> | null = null;
   let dbError: string | undefined;

@@ -4,12 +4,12 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SchedulerWorkspace } from "@/components/scheduler/scheduler-workspace";
 import { getSchedulerWorkspaceData } from "@/lib/services/scheduler";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace } from "@/lib/rbac";
+import { canEditWorkspace, hasPermission } from "@/lib/rbac";
 
 async function SchedulerContent() {
   const session = await requireAuthSession();
-  const canEdit = canEditWorkspace(session.role);
-  const canApprove = session.role === "ADMIN" || session.role === "PROJECT_MANAGER";
+  const canEdit = canEditWorkspace(session.permissions);
+  const canApprove = hasPermission(session.permissions, "scheduler:approve");
 
   let data: Awaited<ReturnType<typeof getSchedulerWorkspaceData>> | null = null;
   let dbError: string | undefined;

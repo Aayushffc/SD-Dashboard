@@ -1,7 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import GitHub from "next-auth/providers/github";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
-import type { UserRole } from "@/lib/domain-types";
 
 export function getEnabledOAuthProviders() {
   return {
@@ -76,7 +75,7 @@ export const authConfig: NextAuthConfig = {
     jwt({ token, user }) {
       if (user) {
         token.id = user.id;
-        token.role = (user.role ?? "TEAM_MEMBER") as UserRole;
+        token.permissions = user.permissions ?? [];
         token.designation = user.designation ?? null;
         token.accessToken = user.accessToken ?? "";
       }
@@ -86,7 +85,7 @@ export const authConfig: NextAuthConfig = {
       session.accessToken = (token.accessToken as string) ?? "";
       if (session.user) {
         session.user.id = (token.id as string) ?? "";
-        session.user.role = ((token.role as UserRole) ?? "TEAM_MEMBER") as UserRole;
+        session.user.permissions = (token.permissions as string[]) ?? [];
         session.user.designation = (token.designation as string | null) ?? null;
       }
       return session;

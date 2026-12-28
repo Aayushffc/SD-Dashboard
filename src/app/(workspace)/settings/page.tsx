@@ -19,8 +19,8 @@ async function SettingsContent({
   }>;
 }) {
   const session = await requireAuthSession();
-  const admin = isAdmin(session.role);
-  const canEdit = canEditWorkspace(session.role);
+  const admin = isAdmin(session.permissions);
+  const canEdit = canEditWorkspace(session.permissions);
   const params = await searchParams;
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;

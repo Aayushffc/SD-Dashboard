@@ -3,7 +3,6 @@ import Credentials from "next-auth/providers/credentials";
 import { z } from "zod";
 import { authConfig } from "@/auth.config";
 import { apiPost } from "@/lib/api-client";
-import type { UserRole } from "@/lib/domain-types";
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -16,7 +15,7 @@ interface BackendAuthResponse {
     id: string;
     name: string;
     email: string;
-    role: UserRole;
+    permissions: string[];
     designation: string | null;
   };
 }
@@ -47,7 +46,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             id: data.user.id,
             name: data.user.name,
             email: data.user.email,
-            role: data.user.role,
+            permissions: data.user.permissions,
             designation: data.user.designation,
             accessToken: data.accessToken,
           };
@@ -92,7 +91,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.id = synced.user.id;
             token.email = synced.user.email;
             token.name = synced.user.name;
-            token.role = synced.user.role;
+            token.permissions = synced.user.permissions;
             token.designation = synced.user.designation;
             token.accessToken = synced.accessToken;
             delete token.picture;
@@ -109,7 +108,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
       if (user) {
         token.id = user.id;
-        token.role = (user.role ?? "TEAM_MEMBER") as UserRole;
+        token.permissions = user.permissions ?? [];
         token.designation = user.designation ?? null;
         token.accessToken = user.accessToken ?? "";
       }

@@ -4,13 +4,13 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ReleaseDetailWorkspace } from "@/components/releases/release-detail-workspace";
 import { getReleaseDetailWorkspaceData } from "@/lib/services/releases";
 import { requireAuthSession } from "@/lib/session";
-import { canEditWorkspace } from "@/lib/rbac";
+import { canEditWorkspace, hasPermission } from "@/lib/rbac";
 
 async function ReleaseDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuthSession();
   const { id } = await params;
-  const canEdit = canEditWorkspace(session.role);
-  const canApprove = session.role === "ADMIN" || session.role === "PROJECT_MANAGER";
+  const canEdit = canEditWorkspace(session.permissions);
+  const canApprove = hasPermission(session.permissions, "release:approve");
 
   let data: Awaited<ReturnType<typeof getReleaseDetailWorkspaceData>> | null = null;
   let dbError: string | undefined;

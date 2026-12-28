@@ -46,8 +46,6 @@ import {
   saveGitHubPatAction,
 } from "@/lib/actions/operations";
 import type { AzureOAuthStatus, GitHubOAuthStatus } from "@/lib/services/operations";
-import { ROLE_LABELS } from "@/lib/rbac";
-import type { UserRole } from "@/lib/domain-types";
 
 const TIMEZONES = [
   "Asia/Kolkata",
@@ -72,10 +70,11 @@ interface SettingsWorkspaceProps {
     id: string;
     name: string;
     email: string;
-    role: UserRole;
+    roles: { id: string; name: string; isActive: boolean }[];
     designation: string | null;
     isActive: boolean;
   }[];
+  roles: { id: string; name: string; isSystem: boolean; isActive: boolean }[];
   envStatus: {
     githubOAuth: boolean;
     githubToken: boolean;
@@ -134,6 +133,7 @@ function IntegrationRow({
 export function SettingsWorkspace({
   workspace,
   users,
+  roles,
   envStatus,
   githubOAuth,
   azureOAuth,

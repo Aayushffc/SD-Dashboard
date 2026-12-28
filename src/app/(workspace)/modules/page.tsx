@@ -19,8 +19,8 @@ async function ModulesAndRoadmapContent({
   const { tab } = await searchParams;
   const defaultTab = tab === "roadmap" ? "roadmap" : "modules";
 
-  const canEditModules = canEditWorkspace(session.role);
-  const canEditRoadmap = hasPermission(session.role, "roadmap:write");
+  const canEditModules = canEditWorkspace(session.permissions);
+  const canEditRoadmap = hasPermission(session.permissions, "roadmap:write");
 
   let modulesData: Awaited<ReturnType<typeof getModulesList>> | null = null;
   let roadmapData: Awaited<ReturnType<typeof getRoadmapData>> | null = null;

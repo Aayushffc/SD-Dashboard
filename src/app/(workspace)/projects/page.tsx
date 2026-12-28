@@ -22,7 +22,7 @@ async function ProjectsContent({
   }>;
 }) {
   const session = await requireAuthSession();
-  const canEdit = canEditWorkspace(session.role);
+  const canEdit = canEditWorkspace(session.permissions);
   const params = await searchParams;
 
   let projectsData: Awaited<ReturnType<typeof getProjectsData>> | null = null;

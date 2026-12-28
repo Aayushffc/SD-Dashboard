@@ -9,7 +9,7 @@ import { canEditWorkspace } from "@/lib/rbac";
 
 async function AiContent() {
   const session = await requireAuthSession();
-  const canEdit = canEditWorkspace(session.role);
+  const canEdit = canEditWorkspace(session.permissions);
 
   let data: Awaited<ReturnType<typeof getAiWorkspaceData>> | null = null;
   let dbError: string | undefined;
