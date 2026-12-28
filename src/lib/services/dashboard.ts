@@ -1,6 +1,6 @@
 import { apiGet } from '@/lib/api-client';
 import { requireAuthSession } from '@/lib/session';
-import type { ProjectStatus, ReleaseStatus } from '@/lib/domain-types';
+import type { ProjectStatus } from '@/lib/domain-types';
 
 export interface DashboardDataResponse {
   stats: {
@@ -47,15 +47,6 @@ export interface DashboardDataResponse {
     createdAt: string;
     project: { code: string; name: string };
   }[];
-  activeRelease: {
-    id: string;
-    code: string;
-    name: string;
-    status: ReleaseStatus;
-  } | null;
-  roadmapProgress: number;
-  completedMilestones: number;
-  totalMilestones: number;
 }
 
 export async function getDashboardData(): Promise<DashboardDataResponse> {

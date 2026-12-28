@@ -49,7 +49,6 @@ export async function createQaSuiteAction(input: {
   name: string;
   description?: string | null;
   suiteType?: QaTestType;
-  moduleId?: string | null;
   repositoryId?: string | null;
   testCaseIds?: string[];
 }) {
@@ -101,7 +100,6 @@ export async function createQaTestCaseAction(input: {
   versionTag?: string | null;
   branchName?: string | null;
   pullRequestNumber?: number | null;
-  moduleId?: string | null;
   repositoryId?: string | null;
   azureWorkItemId?: string | null;
   suiteIds?: string[];
@@ -139,7 +137,6 @@ export async function deleteQaTestCaseAction(caseId: string) {
 
 export async function generateAiTestPlanAction(input: {
   projectId: string;
-  moduleId?: string | null;
   repositoryId?: string | null;
   azureWorkItemId?: string | null;
   pullRequestNumber?: number | null;
@@ -167,7 +164,7 @@ export async function generateAiTestPlanAction(input: {
 export async function recordManualQaRunAction(input: {
   projectId: string;
   name?: string;
-  scopeType?: "CASE" | "SUITE" | "MODULE" | "TICKET" | "PR" | "REGRESSION";
+  scopeType?: "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION";
   scopeRef?: string | null;
   suiteId?: string | null;
   repositoryId?: string | null;
@@ -208,7 +205,7 @@ export async function triggerCiQaRunAction(input: {
   name?: string;
   suiteId?: string | null;
   releaseId?: string | null;
-  scopeType?: "CASE" | "SUITE" | "MODULE" | "TICKET" | "PR" | "REGRESSION";
+  scopeType?: "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION";
   scopeRef?: string | null;
   environment?: string | null;
 }) {
@@ -255,7 +252,6 @@ export async function createQaDefectAction(input: {
   status?: QaDefectStatus;
   reproductionSteps?: string | null;
   stackTrace?: string | null;
-  moduleId?: string | null;
   testCaseId?: string | null;
   runId?: string | null;
   repositoryId?: string | null;

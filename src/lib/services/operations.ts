@@ -1,6 +1,6 @@
 import { apiGet } from '@/lib/api-client';
 import { requireAuthSession } from '@/lib/session';
-import type { ProjectStatus } from '@/lib/domain-types';
+import type { DocumentCategory, ProjectStatus } from '@/lib/domain-types';
 import type { DeliveryChannelType } from '@/lib/services/scheduler';
 import type {
   ProjectReleaseEnvironment,
@@ -216,9 +216,12 @@ export interface ProjectDetailResponse {
       id: string;
       title: string;
       slug: string;
-      category: string;
+      category: DocumentCategory;
+      content: string;
       version: number;
       updatedAt: string;
+      projectId: string | null;
+      project: { id: string; code: string; name: string } | null;
       author: { id: string; name: string } | null;
     }>;
   };

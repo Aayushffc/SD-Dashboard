@@ -11,7 +11,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { PageHeader } from "@/components/shared/page-header";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
@@ -251,7 +250,7 @@ async function DashboardContent() {
           </section>
         </div>
 
-        {/* Right Column: Workflow Activity Timeline + Platform Roadmap */}
+        {/* Right Column: Workflow Activity Timeline */}
         <div className="space-y-8 lg:col-span-5">
           <section className="space-y-3">
             <div className="flex items-center justify-between">
@@ -302,39 +301,6 @@ async function DashboardContent() {
                 ))}
               </div>
             )}
-          </section>
-
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-                Platform Roadmap
-              </h2>
-              <Link
-                href="/modules?tab=roadmap"
-                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-brand-text"
-              >
-                Open roadmap
-                <ArrowRight className="h-3 w-3" />
-              </Link>
-            </div>
-
-            <div className="space-y-3 rounded-[10px] border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-foreground">
-                  {data.activeRelease?.name ?? "Active Release"}
-                </span>
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {data.completedMilestones}/{data.totalMilestones} milestones
-                </span>
-              </div>
-              <Progress value={data.roadmapProgress} className="h-1.5" />
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>{data.stats.docCount} synced documents</span>
-                <span className="font-medium text-foreground tabular-nums">
-                  {data.roadmapProgress}%
-                </span>
-              </div>
-            </div>
           </section>
         </div>
       </div>

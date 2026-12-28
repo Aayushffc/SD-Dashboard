@@ -1,20 +1,4 @@
-export type ModuleStatus =
-  | 'PROPOSED'
-  | 'PLANNED'
-  | 'IN_PROGRESS'
-  | 'IN_REVIEW'
-  | 'COMPLETED'
-  | 'ON_HOLD';
-
 export type Priority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
-
-export type ReleaseStatus = 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'ON_HOLD';
-
-export type MilestoneStatus =
-  | 'NOT_STARTED'
-  | 'IN_PROGRESS'
-  | 'COMPLETED'
-  | 'DELAYED';
 
 export type RequirementType =
   | 'FUNCTIONAL'
@@ -67,19 +51,12 @@ export type DecisionStatus =
   | 'SUPERSEDED';
 
 export type ActivityAction =
-  | 'MODULE_CREATED'
-  | 'MODULE_UPDATED'
-  | 'SUBMODULE_CREATED'
-  | 'SUBMODULE_UPDATED'
-  | 'SUBMODULE_DELETED'
   | 'REQUIREMENT_CREATED'
   | 'REQUIREMENT_UPDATED'
   | 'TASK_CREATED'
   | 'TASK_UPDATED'
   | 'TASK_COMPLETED'
   | 'TASK_DELETED'
-  | 'ROADMAP_UPDATED'
-  | 'MILESTONE_COMPLETED'
   | 'DOCUMENTATION_CREATED'
   | 'DOCUMENTATION_UPDATED'
   | 'DECISION_RECORDED'

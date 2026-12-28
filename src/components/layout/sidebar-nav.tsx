@@ -4,8 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
-  BookOpen,
-  Boxes,
   CalendarClock,
   ChevronDown,
   FlaskConical,
@@ -71,8 +69,6 @@ const NAV_SECTIONS: NavSection[] = [
     id: "platform",
     label: "Platform",
     items: [
-      { label: "Modules & Roadmap", href: "/modules", icon: Boxes },
-      { label: "Documentation", href: "/documentation", icon: BookOpen },
       { label: "Settings", href: "/settings", icon: Settings },
     ],
   },

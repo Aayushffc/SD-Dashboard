@@ -245,7 +245,6 @@ export async function connectAndSyncGitHubRepoAction(input: {
     revalidatePath("/projects");
     revalidatePath(`/projects/${input.projectId}`);
     revalidatePath("/releases");
-    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -275,7 +274,6 @@ export async function syncGitHubRepoAction(
     revalidatePath("/dashboard");
     revalidatePath("/projects");
     revalidatePath("/github");
-    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -328,7 +326,6 @@ export async function importGitHubRepoDocsAction(
       { paths },
       session.accessToken
     );
-    revalidatePath("/documentation");
     revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -424,7 +421,6 @@ export async function updateGitHubRepoSettingsAction(
       docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED";
     }>(`/github/repos/${repositoryId}/settings`, { docSyncMode }, session.accessToken);
     revalidatePath("/projects");
-    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -533,7 +529,6 @@ export async function proposeRepoDocPrAction(
       import("@/lib/services/operations").ProposeDocPrResponse
     >(`/github/repos/${repositoryId}/docs/propose-pr`, input, session.accessToken);
     revalidatePath("/projects");
-    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -655,7 +650,6 @@ export async function connectAndSyncAzureDevOpsAction(input: {
     revalidatePath("/dashboard");
     revalidatePath("/projects");
     revalidatePath(`/projects/${input.projectId}`);
-    revalidatePath("/documentation");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -672,7 +666,6 @@ export async function deleteAzureConnectionAction(connectionId: string) {
     revalidatePath("/dashboard");
     revalidatePath("/azure-devops");
     revalidatePath("/projects");
-    revalidatePath("/documentation");
     return { ok: true as const };
   } catch (err) {
     return {

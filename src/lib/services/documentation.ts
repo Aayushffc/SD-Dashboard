@@ -1,13 +1,5 @@
 import { apiGet } from '@/lib/api-client';
 import { requireAuthSession } from '@/lib/session';
-import type { DocumentListItem } from '@/components/documentation/documentation-workspace';
-
-export interface DocumentationDataResponse {
-  documents: DocumentListItem[];
-  projects: { id: string; code: string; name: string }[];
-  modules: { id: string; code: string; name: string }[];
-}
-
 export interface AiContextDataResponse {
   projects: {
     id: string;
@@ -56,11 +48,6 @@ export interface SettingsDataResponse {
     resendFrom: string | null;
     teamsWebhookConfigured: boolean;
   };
-}
-
-export async function getDocumentationData(): Promise<DocumentationDataResponse> {
-  const session = await requireAuthSession();
-  return apiGet<DocumentationDataResponse>('/documentation', session.accessToken);
 }
 
 export async function getAiWorkspaceContextData(): Promise<AiContextDataResponse> {
