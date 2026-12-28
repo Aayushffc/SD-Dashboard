@@ -4,6 +4,7 @@ import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SettingsWorkspace } from "@/components/settings/settings-workspace";
 import { getSettingsData } from "@/lib/services/documentation";
+import { getRbacData, type RbacData } from "@/lib/services/rbac";
 import { getAzureDevOpsData, getGitHubData } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace, isAdmin } from "@/lib/rbac";
@@ -24,19 +25,22 @@ async function SettingsContent({
   const params = await searchParams;
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
+  let rbac: RbacData = { roles: [], permissionGroups: [] };
   let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
   let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
   let dbError: string | undefined;
 
   try {
-    const [settingsRes, ghRes, azRes] = await Promise.all([
+    const [settingsRes, ghRes, azRes, rbacRes] = await Promise.all([
       getSettingsData(),
       getGitHubData().catch(() => null),
       getAzureDevOpsData().catch(() => null),
+      admin ? getRbacData().catch(() => null) : Promise.resolve(null),
     ]);
     data = settingsRes;
     githubOAuth = ghRes?.oauthStatus ?? null;
     azureOAuth = azRes?.oauthStatus ?? null;
+    if (rbacRes) rbac = rbacRes;
   } catch (err) {
     dbError = err instanceof Error ? err.message : "Database query failed.";
   }
@@ -54,7 +58,8 @@ async function SettingsContent({
         <SettingsWorkspace
           workspace={data.workspace}
           users={data.users}
-          roles={data.roles}
+          roles={rbac.roles}
+          permissionGroups={rbac.permissionGroups}
           envStatus={data.envStatus}
           githubOAuth={githubOAuth}
           azureOAuth={azureOAuth}
