@@ -108,13 +108,13 @@
 
   /* Neutral black surfaces */
   --background: #0a0b0a;
-  --foreground: #f1f4f0;
+  --foreground: #ffffff;
 
   --card: #141614;
-  --card-foreground: #f1f4f0;
+  --card-foreground: #ffffff;
 
   --popover: #1c1f1c;
-  --popover-foreground: #f1f4f0;
+  --popover-foreground: #ffffff;
 
   --surface-elevated: #252925;
 
@@ -130,10 +130,10 @@
   --brand-logo: #e8bd62;
 
   --secondary: #1f221f;
-  --secondary-foreground: #e0e5df;
+  --secondary-foreground: #ffffff;
 
   --muted: #181a18;
-  --muted-foreground: #a4ada5;
+  --muted-foreground: #ffffff;
 
   --accent: #2e332e;
   --accent-foreground: #ffffff;
@@ -165,7 +165,7 @@
 
   /* Sidebar */
   --sidebar: #0f100f;
-  --sidebar-foreground: #e4e9e3;
+  --sidebar-foreground: #ffffff;
   --sidebar-primary: #e8bd62;
   --sidebar-primary-foreground: #1c1405;
   --sidebar-accent: rgba(232, 189, 98, 0.14);
