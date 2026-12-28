@@ -73,6 +73,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         if (oauthEmail) {
           try {
+            const internalSecret = (process.env.INTERNAL_API_SECRET ?? "")
+              .trim()
+              .replace(/^["']|["']$/g, "");
             const synced = await apiPost<BackendAuthResponse>(
               "/auth/oauth-sync",
               {
@@ -83,7 +86,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
               },
               null,
               {
-                "x-internal-secret": process.env.INTERNAL_API_SECRET ?? "",
+                "x-internal-secret": internalSecret,
               }
             );
             token.id = synced.user.id;
