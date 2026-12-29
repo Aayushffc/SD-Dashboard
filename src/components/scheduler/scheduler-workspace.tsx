@@ -255,7 +255,6 @@ export function SchedulerWorkspace({
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [isAdHocMode, setIsAdHocMode] = useState(false);
-  const [title, setTitle] = useState("");
   const [contentType, setContentType] = useState<DeliveryContentType>("WEEKLY_REPORT");
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string>("NONE");
@@ -402,7 +401,6 @@ export function SchedulerWorkspace({
     const match = initialData.templates.find((t) => t.contentType === type);
     if (match && forceReplace) {
       setTemplateId(match.id);
-      setTitle(match.name);
       setSubject(match.subjectTemplate);
       setBody(match.bodyTemplate);
       const vars: Record<string, string> = {};
@@ -441,7 +439,6 @@ export function SchedulerWorkspace({
     if (prefillTemplate) {
       setTemplateId(prefillTemplate.id);
       setContentType(prefillTemplate.contentType);
-      setTitle(prefillTemplate.name);
       setSubject(prefillTemplate.subjectTemplate);
       setBody(prefillTemplate.bodyTemplate);
       const initialVars: Record<string, string> = {};
@@ -468,8 +465,8 @@ export function SchedulerWorkspace({
   }
 
   function handleSubmitComposer() {
-    if (!title.trim() || !subject.trim() || !body.trim()) {
-      notify.error("Title, subject, and message body are required.");
+    if (!subject.trim() || !body.trim()) {
+      notify.error("Subject and message body are required.");
       return;
     }
     if (selectedDestinationIds.length === 0) {
@@ -477,10 +474,12 @@ export function SchedulerWorkspace({
       return;
     }
 
+    const deliveryTitle = subject.trim().split("\n")[0] || CONTENT_TYPE_LABELS[contentType];
+
     startTransition(async () => {
       if (isAdHocMode) {
         const res = await triggerAdHocDeliveryAction({
-          title: title.trim(),
+          title: deliveryTitle,
           contentType,
           subject: subject.trim(),
           body: body.trim(),
@@ -512,7 +511,7 @@ export function SchedulerWorkspace({
       const timeOfDay = runAtLocal.slice(11, 16) || "09:00";
 
       const res = await createScheduleAction({
-        title: title.trim(),
+        title: deliveryTitle,
         contentType,
         subject: subject.trim(),
         body: body.trim(),
@@ -1539,13 +1538,14 @@ export function SchedulerWorkspace({
 
       {/* UNIFIED DELIVERY COMPOSER (SEND NOW OR SCHEDULE) */}
       <Dialog open={composerOpen} onOpenChange={setComposerOpen}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto p-6 sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>New Delivery</DialogTitle>
+        <DialogContent className="max-h-[92vh] w-full gap-0 overflow-y-auto p-0 sm:max-w-xl">
+          <DialogHeader className="border-b px-5 py-4">
+              <DialogTitle className="text-base">New delivery</DialogTitle>
+              <DialogDescription className="text-xs">Write an update, choose where it goes, then send or schedule.</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-5">
-            <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-4 px-5 py-4">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Content type</Label>
                 <Select
@@ -1582,17 +1582,9 @@ export function SchedulerWorkspace({
                 </Select>
               </div>
 
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Title</Label>
-                <Input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Weekly Report"
-                />
-              </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Subject</Label>
                 <Input
@@ -1612,7 +1604,7 @@ export function SchedulerWorkspace({
               </div>
             </div>
 
-            <div className="space-y-2.5 border-t border-border/60 pt-4">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs text-muted-foreground">Send to</Label>
                 <div className="flex items-center gap-3">
@@ -1687,7 +1679,7 @@ export function SchedulerWorkspace({
               )}
             </div>
 
-            <div className="space-y-3 border-t border-border/60 pt-4">
+            <div className="space-y-2.5">
               <Label className="text-xs text-muted-foreground">When</Label>
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
                 <button
@@ -1811,7 +1803,7 @@ export function SchedulerWorkspace({
             </div>
           </div>
 
-          <DialogFooter className="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <DialogFooter className="flex flex-col gap-3 border-t px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
               <input
                 type="checkbox"
