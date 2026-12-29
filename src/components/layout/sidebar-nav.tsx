@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
+  Activity,
   CalendarClock,
   ChevronDown,
   FlaskConical,
@@ -37,6 +38,7 @@ interface NavItem {
   label: string;
   href: string;
   icon: LucideIcon;
+  adminOnly?: boolean;
 }
 
 interface NavSection {
@@ -75,6 +77,7 @@ const NAV_SECTIONS: NavSection[] = [
     id: "platform",
     label: "Platform",
     items: [
+      { label: "Recent Activities", href: "/activity", icon: Activity, adminOnly: true },
       { label: "Settings", href: "/settings", icon: Settings },
     ],
   },
@@ -85,6 +88,7 @@ export interface SidebarUserProps {
   email: string;
   roles: string[];
   designation?: string | null;
+  isAdmin?: boolean;
 }
 
 function roleLabel(roles: string[]): string {
@@ -188,7 +192,9 @@ export function SidebarNav({
               </div>
             )}
             <ul className="space-y-0.5">
-              {section.items.map((item) => {
+              {section.items
+                .filter((item) => !item.adminOnly || Boolean(user.isAdmin))
+                .map((item) => {
                 const isActive =
                   pathname === item.href ||
                   (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));

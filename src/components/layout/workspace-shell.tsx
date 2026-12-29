@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Layers, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -9,6 +9,16 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_STORAGE_KEY = "engops-sidebar-collapsed";
+const SIDEBAR_EVENT = "engops-sidebar-change";
+
+function subscribeSidebar(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(SIDEBAR_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(SIDEBAR_EVENT, cb);
+  };
+}
 
 export function WorkspaceShell({
   user,
@@ -18,23 +28,20 @@ export function WorkspaceShell({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    if (saved === "true") {
-      setSidebarCollapsed(true);
-    }
-    setHydrated(true);
-  }, []);
+  const sidebarCollapsed = useSyncExternalStore(
+    subscribeSidebar,
+    () => window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true",
+    () => false,
+  );
+  const hydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   function toggleSidebar() {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
-      return next;
-    });
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(!sidebarCollapsed));
+    window.dispatchEvent(new Event(SIDEBAR_EVENT));
   }
 
   return (
@@ -69,7 +76,7 @@ export function WorkspaceShell({
           </div>
 
           <div className="flex items-center gap-2.5">
-            <CommandPalette />
+            <CommandPalette isAdmin={Boolean(user.isAdmin)} />
             <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               {user.roles.length > 0 ? user.roles.join(", ") : "Member"}
             </span>

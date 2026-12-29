@@ -13,6 +13,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  ScanSearch,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
 import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import {
   createIssueFromCiResultAction,
+  detectRepositoryTestsAction,
   generateAiTestPlanAction,
   ingestGithubCiRunResultsAction,
   syncCiQaRunAction,
@@ -99,29 +101,42 @@ export function QaWorkspace({
   const [activeTab, setActiveTab] = useState(() =>
     initialTab && VALID_TABS.has(initialTab) ? initialTab : "runs",
   );
-  const [projectFilter, setProjectFilter] = useState(initialProjectId || "ALL");
+
+  // Project-first hierarchy: always anchor QA under the selected Project
+  const defaultProjectId =
+    (initialProjectId && data.projects.some((p) => p.id === initialProjectId)
+      ? initialProjectId
+      : data.projects[0]?.id) ?? "";
+  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
+
+  const activeProject = useMemo(
+    () => data.projects.find((p) => p.id === selectedProjectId) ?? data.projects[0] ?? null,
+    [data.projects, selectedProjectId],
+  );
+  const projectRepos = useMemo(
+    () => activeProject?.repositories ?? [],
+    [activeProject],
+  );
+
+  const [selectedRepoId, setSelectedRepoId] = useState(
+    projectRepos[0]?.id ?? "",
+  );
+  const activeRepo = useMemo(
+    () => projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null,
+    [projectRepos, selectedRepoId],
+  );
+
+  const [ciWorkflowId, setCiWorkflowId] = useState(
+    activeRepo?.testProfile?.ciWorkflows[0] ?? "",
+  );
+  const [ciBranch, setCiBranch] = useState(activeRepo?.defaultBranch ?? "main");
+
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [creatingIssueForId, setCreatingIssueForId] = useState<string | null>(null);
   const [ingestingGhRunId, setIngestingGhRunId] = useState<string | null>(null);
+  const [detectingTests, setDetectingTests] = useState(false);
 
-  const defaultProject = data.projects[0]?.id ?? "";
-
-  // CI trigger form state
-  const [ciProjectId, setCiProjectId] = useState(
-    initialProjectId && data.projects.some((p) => p.id === initialProjectId)
-      ? initialProjectId
-      : defaultProject,
-  );
-  const initialCiRepo = data.projects.find((p) => p.id === (initialProjectId || defaultProject))?.repositories[0];
-  const [ciRepoId, setCiRepoId] = useState(initialCiRepo?.id ?? "");
-  const [ciWorkflowId, setCiWorkflowId] = useState(
-    initialCiRepo?.testProfile?.ciWorkflows[0] ?? "",
-  );
-  const [ciBranch, setCiBranch] = useState(initialCiRepo?.defaultBranch ?? "main");
-
-  // AI Test Gap Analyzer state
-  const [aiProjectId, setAiProjectId] = useState(defaultProject);
-  const [aiRepoId, setAiRepoId] = useState("NONE");
+  // AI Test Gap Analyzer state (scoped under activeProject)
   const [aiWorkItemId, setAiWorkItemId] = useState("NONE");
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiResult, setAiResult] = useState<{
@@ -140,24 +155,19 @@ export function QaWorkspace({
   const [profRuntime, setProfRuntime] = useState("");
   const [profUnitCmd, setProfUnitCmd] = useState("");
 
-  const activeCiRepo = useMemo(() => {
-    const proj = data.projects.find((p) => p.id === ciProjectId);
-    return proj?.repositories.find((r) => r.id === ciRepoId) ?? proj?.repositories[0];
-  }, [data.projects, ciProjectId, ciRepoId]);
-
-  const detectedWorkflows = activeCiRepo?.testProfile?.ciWorkflows ?? [];
+  const detectedWorkflows = activeRepo?.testProfile?.ciWorkflows ?? [];
   const repoBranches = useMemo(() => {
-    const list = (activeCiRepo?.branches ?? []).map((b) => b.name);
+    const list = (activeRepo?.branches ?? []).map((b) => b.name);
     if (list.length > 0) return list;
-    return [activeCiRepo?.defaultBranch ?? "main"];
-  }, [activeCiRepo]);
+    return [activeRepo?.defaultBranch ?? "main"];
+  }, [activeRepo]);
 
   const scopedRuns = useMemo(
     () =>
       data.runs.filter((r) =>
-        projectFilter === "ALL" ? true : r.project?.id === projectFilter,
+        activeProject ? r.project?.id === activeProject.id : true,
       ),
-    [data.runs, projectFilter],
+    [data.runs, activeProject],
   );
 
   const ingestedGhRunIds = useMemo(
@@ -168,43 +178,99 @@ export function QaWorkspace({
   const unIngestedWorkflowRuns = useMemo(
     () =>
       data.recentWorkflowRuns.filter((wf) => {
-        if (projectFilter !== "ALL" && wf.repository.projectId !== projectFilter) return false;
+        if (activeProject && wf.repository.projectId !== activeProject.id) return false;
         return !ingestedGhRunIds.has(wf.githubRunId);
       }),
-    [data.recentWorkflowRuns, projectFilter, ingestedGhRunIds],
+    [data.recentWorkflowRuns, activeProject, ingestedGhRunIds],
   );
 
   const scopedProfiles = useMemo(
     () =>
       data.testProfiles.filter((p) =>
-        projectFilter === "ALL" ? true : p.projectId === projectFilter,
+        activeProject ? p.projectId === activeProject.id : true,
       ),
-    [data.testProfiles, projectFilter],
+    [data.testProfiles, activeProject],
   );
 
   const scopedReleases = useMemo(
     () =>
       data.releases.filter((r) =>
-        projectFilter === "ALL" ? true : r.projectId === projectFilter,
+        activeProject ? r.projectId === activeProject.id : true,
       ),
-    [data.releases, projectFilter],
+    [data.releases, activeProject],
   );
 
   const scopedDiscoveredTests = useMemo(
     () =>
-      data.discoveredTests.filter((t) =>
-        projectFilter === "ALL" ? true : t.projectId === projectFilter,
-      ),
-    [data.discoveredTests, projectFilter],
+      data.discoveredTests.filter((t) => {
+        if (activeProject && t.projectId !== activeProject.id) return false;
+        return true;
+      }),
+    [data.discoveredTests, activeProject],
   );
+
+  const projectMetrics = useMemo(() => {
+    const totalDiscovered = scopedDiscoveredTests.length;
+    const skippedCount = scopedDiscoveredTests.filter(
+      (t) => t.modifier === "SKIPPED" || t.modifier === "DISABLED",
+    ).length;
+    const focusedCount = scopedDiscoveredTests.filter(
+      (t) => t.modifier === "FOCUSED",
+    ).length;
+    const totalRuns = scopedRuns.length;
+    const failingRuns = scopedRuns.filter((r) => r.status === "FAILED").length;
+    const passedAssertions = scopedRuns.reduce((s, r) => s + r.passedCount, 0);
+    const failedAssertions = scopedRuns.reduce((s, r) => s + r.failedCount, 0);
+    const executedAssertions = passedAssertions + failedAssertions;
+    const passRate =
+      executedAssertions > 0
+        ? Math.round((passedAssertions / executedAssertions) * 100)
+        : totalRuns > 0
+          ? Math.round((scopedRuns.filter((r) => r.status === "PASSED").length / totalRuns) * 100)
+          : 0;
+    const verifiedProfiles = scopedProfiles.filter((p) => p.isVerified).length;
+
+    return {
+      totalDiscovered,
+      skippedCount,
+      focusedCount,
+      totalRuns,
+      failingRuns,
+      passedAssertions,
+      executedAssertions,
+      passRate,
+      verifiedProfiles,
+    };
+  }, [scopedDiscoveredTests, scopedRuns, scopedProfiles]);
+
+  function handleSelectProject(projectId: string) {
+    setSelectedProjectId(projectId);
+    const proj = data.projects.find((p) => p.id === projectId);
+    const firstRepo = proj?.repositories[0];
+    setSelectedRepoId(firstRepo?.id ?? "");
+    setCiBranch(firstRepo?.defaultBranch ?? "main");
+    setCiWorkflowId(firstRepo?.testProfile?.ciWorkflows[0] ?? "");
+    setAiWorkItemId("NONE");
+    setAiResult(null);
+    setExpandedRunId(null);
+  }
+
+  function handleSelectRepo(repoId: string) {
+    setSelectedRepoId(repoId);
+    const nextRepo = projectRepos.find((r) => r.id === repoId);
+    if (nextRepo) {
+      setCiBranch(nextRepo.defaultBranch);
+      setCiWorkflowId(nextRepo.testProfile?.ciWorkflows[0] ?? "");
+    }
+  }
 
   function handleTriggerCiRun(e: React.FormEvent) {
     e.preventDefault();
-    if (!ciProjectId || !ciRepoId || !ciWorkflowId.trim()) return;
+    if (!activeProject || !activeRepo || !ciWorkflowId.trim()) return;
     startTransition(async () => {
       const res = await triggerCiQaRunAction({
-        projectId: ciProjectId,
-        repositoryId: ciRepoId,
+        projectId: activeProject.id,
+        repositoryId: activeRepo.id,
         workflowId: ciWorkflowId.trim(),
         ref: ciBranch.trim() || "main",
         scopeType: "REGRESSION",
@@ -222,28 +288,49 @@ export function QaWorkspace({
   }
 
   function handleSyncLatestRepoCiRuns() {
-    if (!ciRepoId) return;
+    if (!activeRepo) return;
     startTransition(async () => {
-      const res = await syncRepositoryCiRunsAction(ciRepoId);
+      const res = await syncRepositoryCiRunsAction(activeRepo.id);
       if (!res.ok) {
         setToast({ type: "error", message: res.error });
         return;
       }
       setToast({
         type: "success",
-        message: `Synced ${res.syncedCount} recent CI run(s) and parsed reports.`,
+        message: `Synced ${res.syncedCount} recent CI run(s) for ${activeRepo.fullName}.`,
       });
       router.refresh();
     });
   }
 
+  async function handleDetectTests(repoId?: string) {
+    const targetId = repoId ?? activeRepo?.id;
+    if (!targetId) return;
+    setDetectingTests(true);
+    try {
+      const res = await detectRepositoryTestsAction(targetId);
+      if (!res.ok) {
+        setToast({ type: "error", message: res.error });
+        return;
+      }
+      setToast({
+        type: "success",
+        message: `Detected ${res.discoveredCount} test(s) across ${res.testFilesCount} test file(s) in ${res.fullName}.`,
+      });
+      setActiveTab("discovered");
+      router.refresh();
+    } finally {
+      setDetectingTests(false);
+    }
+  }
+
   function handleGenerateAiPlan(e: React.FormEvent) {
     e.preventDefault();
-    if (!aiProjectId) return;
+    if (!activeProject) return;
     startTransition(async () => {
       const res = await generateAiTestPlanAction({
-        projectId: aiProjectId,
-        repositoryId: aiRepoId === "NONE" ? null : aiRepoId,
+        projectId: activeProject.id,
+        repositoryId: activeRepo?.id ?? null,
         azureWorkItemId: aiWorkItemId === "NONE" ? null : aiWorkItemId,
         prompt: aiPrompt.trim() || undefined,
       });
@@ -317,81 +404,120 @@ export function QaWorkspace({
     setTimeout(() => setCopiedIdx((prev) => (prev === idx ? null : prev)), 2000);
   }
 
+  if (data.projects.length === 0) {
+    return (
+      <EmptySection
+        icon={FlaskConical}
+        title="No projects configured yet"
+        description="Create a Project first and connect its GitHub repositories and Azure DevOps board to enable automated Testing & QA."
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <FloatingToast toast={toast} onDismiss={() => setToast(null)} />
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="w-60 min-w-0">
-          <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-              <SelectValue placeholder="All Projects" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Projects</SelectItem>
-              {data.projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      {/* Project-First Hierarchy Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-[10px] border border-border bg-card p-3.5">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-60 min-w-0 space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Project</Label>
+            <Select value={activeProject?.id ?? ""} onValueChange={handleSelectProject}>
+              <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
+                <SelectValue placeholder="Select project" />
+              </SelectTrigger>
+              <SelectContent>
+                {data.projects.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="w-64 min-w-0 space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Repository under Project</Label>
+            <Select
+              value={activeRepo?.id ?? "NONE"}
+              onValueChange={(v) => v !== "NONE" && handleSelectRepo(v)}
+              disabled={projectRepos.length === 0}
+            >
+              <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
+                <SelectValue placeholder="No repositories connected" />
+              </SelectTrigger>
+              <SelectContent>
+                {projectRepos.length === 0 ? (
+                  <SelectItem value="NONE">No repositories linked</SelectItem>
+                ) : (
+                  projectRepos.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.fullName}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
-        {canWriteQa && (
+        {canWriteQa && activeRepo && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setActiveTab("ai-plan")}
+              disabled={detectingTests || isPending}
+              onClick={() => void handleDetectTests()}
             >
-              <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-              AI Test Gaps
+              {detectingTests ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Detect Tests
             </Button>
-            {ciRepoId && (
-              <Button
-                size="sm"
-                disabled={isPending}
-                onClick={handleSyncLatestRepoCiRuns}
-              >
-                {isPending ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Sync Latest CI Runs
-              </Button>
-            )}
+            <Button
+              size="sm"
+              disabled={isPending || detectingTests}
+              onClick={handleSyncLatestRepoCiRuns}
+            >
+              {isPending ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Sync CI Runs
+            </Button>
           </div>
         )}
       </div>
 
-      {/* Automated QA Metrics */}
+      {/* Project-Scoped Automated QA Metrics */}
       <MetricStrip
         items={[
           {
             label: "Discovered Tests",
-            value: data.metrics.totalDiscoveredTests,
-            hint: `${data.metrics.discoveredSkippedCount} skipped · ${data.metrics.discoveredFocusedCount} focused`,
+            value: projectMetrics.totalDiscovered,
+            hint: `${projectMetrics.skippedCount} skipped · ${projectMetrics.focusedCount} focused`,
           },
           {
             label: "CI Pass Rate",
-            value: `${data.metrics.ciPassRate}%`,
+            value: `${projectMetrics.passRate}%`,
             hint:
-              data.metrics.executedCiResults > 0
-                ? `${data.metrics.passedCiResults}/${data.metrics.executedCiResults} assertions passed`
-                : `${data.metrics.totalCiRuns} workflow run(s)`,
+              projectMetrics.executedAssertions > 0
+                ? `${projectMetrics.passedAssertions}/${projectMetrics.executedAssertions} assertions passed`
+                : `${projectMetrics.totalRuns} workflow run(s)`,
           },
           {
             label: "CI Runs",
-            value: data.metrics.totalCiRuns,
-            hint: `${data.metrics.failingRuns} failing`,
+            value: projectMetrics.totalRuns,
+            hint: `${projectMetrics.failingRuns} failing`,
           },
           {
             label: "Verified Repos",
-            value: `${data.metrics.verifiedProfiles}/${data.testProfiles.length}`,
-            hint: "Auto-discovered test profiles",
+            value: `${projectMetrics.verifiedProfiles}/${scopedProfiles.length}`,
+            hint: activeProject ? `${activeProject.code} test profiles` : "Test profiles",
           },
         ]}
       />
@@ -407,70 +533,21 @@ export function QaWorkspace({
 
         {/* 1. AUTOMATED CI RUNS & RESULTS */}
         <TabsContent value="runs" className="space-y-5 text-xs">
-          {canWriteQa && (
+          {canWriteQa && activeRepo && (
             <form
               onSubmit={handleTriggerCiRun}
               className="space-y-3 rounded-[10px] border border-border bg-card p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="font-semibold text-foreground">
-                  Run Automated Tests via GitHub Actions
+                  Run Automated Tests via GitHub Actions ({activeRepo.fullName})
                 </h4>
                 <span className="text-[11px] text-muted-foreground">
-                  Dispatches repository workflow &amp; ingests JUnit / Vitest / Jest / Playwright reports
+                  Dispatches workflow &amp; ingests JUnit / Vitest / Jest / Playwright reports
                 </span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-1">
-                  <Label className="text-xs">Project</Label>
-                  <Select
-                    value={ciProjectId}
-                    onValueChange={(v) => {
-                      setCiProjectId(v);
-                      const proj = data.projects.find((p) => p.id === v);
-                      const nextRepo = proj?.repositories[0];
-                      setCiRepoId(nextRepo?.id ?? "");
-                      setCiBranch(nextRepo?.defaultBranch ?? "main");
-                      setCiWorkflowId(nextRepo?.testProfile?.ciWorkflows[0] ?? "");
-                    }}
-                  >
-                    <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {data.projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs">Repository</Label>
-                  <Select
-                    value={ciRepoId}
-                    onValueChange={(repoId) => {
-                      setCiRepoId(repoId);
-                      const proj = data.projects.find((p) => p.id === ciProjectId);
-                      const nextRepo = proj?.repositories.find((r) => r.id === repoId);
-                      if (nextRepo) {
-                        setCiBranch(nextRepo.defaultBranch);
-                        setCiWorkflowId(nextRepo.testProfile?.ciWorkflows[0] ?? "");
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                      <SelectValue placeholder="Select repo" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(data.projects.find((p) => p.id === ciProjectId)?.repositories ?? []).map((r) => (
-                        <SelectItem key={r.id} value={r.id}>{r.fullName}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-xs">Workflow</Label>
                   {detectedWorkflows.length > 0 ? (
@@ -507,7 +584,7 @@ export function QaWorkspace({
                         ))}
                       </SelectContent>
                     </Select>
-                    <Button type="submit" size="sm" disabled={isPending || !ciRepoId || !ciWorkflowId.trim()}>
+                    <Button type="submit" size="sm" disabled={isPending || !ciWorkflowId.trim()}>
                       <Play className="mr-1 h-3.5 w-3.5" />
                       Run
                     </Button>
@@ -530,9 +607,6 @@ export function QaWorkspace({
                         <span className="font-medium text-foreground">
                           {wf.name} {wf.runNumber ? `#${wf.runNumber}` : ""}
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {wf.repository.project.code}
-                        </Badge>
                         <Badge
                           variant="outline"
                           className={`text-[10px] ${statusBadgeClass(
@@ -597,8 +671,8 @@ export function QaWorkspace({
           {scopedRuns.length === 0 ? (
             <EmptySection
               icon={Play}
-              title="No CI test runs ingested yet"
-              description="Click Sync Latest CI Runs above or trigger a GitHub Actions workflow to inspect jobs, test counts, and AI failure diagnosis."
+              title="No CI test runs ingested for this project"
+              description="Click Sync CI Runs above or trigger a GitHub Actions workflow to inspect jobs, test counts, and AI failure diagnosis."
             />
           ) : (
             <div className="space-y-3">
@@ -618,8 +692,7 @@ export function QaWorkspace({
                         )}
                       </div>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {run.project?.code ?? "CI"}
-                        {run.repository ? ` · ${run.repository.fullName}` : ""}
+                        {run.repository?.fullName ?? run.project?.code ?? "CI"}
                         {run.branch ? ` · ${run.branch}` : ""}
                         {` · ${formatRelativeTime(run.startedAt)}`}
                       </p>
@@ -691,6 +764,30 @@ export function QaWorkspace({
 
         {/* 2. DISCOVERED TESTS */}
         <TabsContent value="discovered" className="space-y-4 text-xs">
+          {scopedDiscoveredTests.length === 0 && canWriteQa && activeRepo && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-border bg-card px-4 py-3.5">
+              <div>
+                <p className="font-semibold text-foreground">
+                  No tests discovered yet for {activeRepo.fullName}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Click Detect Tests to scan the repository tree and extract unit, integration, API, and E2E tests.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                disabled={detectingTests}
+                onClick={() => void handleDetectTests(activeRepo.id)}
+              >
+                {detectingTests ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Detect Tests Now
+              </Button>
+            </div>
+          )}
           <DiscoveredTestsTree tests={scopedDiscoveredTests} />
         </TabsContent>
 
@@ -703,45 +800,24 @@ export function QaWorkspace({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-brand-text" />
               <div>
-                <h3 className="text-sm font-semibold text-foreground">AI Automated Test Gap Analyzer</h3>
+                <h3 className="text-sm font-semibold text-foreground">
+                  AI Automated Test Gap Analyzer ({activeProject?.code})
+                </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Inspects your repository framework, existing discovered tests, Azure tickets, and PR changes to produce ready-to-add automated test code.
+                  Inspects {activeRepo ? activeRepo.fullName : "project repositories"}, discovered tests, and Azure DevOps tickets to generate framework-native automated test code.
                 </p>
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label className="text-xs">Project</Label>
-                <Select value={aiProjectId} onValueChange={setAiProjectId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {data.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Repository Context (Optional)</Label>
-                <Select value={aiRepoId} onValueChange={setAiRepoId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">All Project Repos</SelectItem>
-                    {(data.projects.find((p) => p.id === aiProjectId)?.repositories ?? []).map((r) => (
-                      <SelectItem key={r.id} value={r.id}>{r.fullName}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Azure Work Item (Optional)</Label>
+                <Label className="text-xs">Azure Work Item under {activeProject?.code} (Optional)</Label>
                 <Select value={aiWorkItemId} onValueChange={setAiWorkItemId}>
                   <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
                     {data.workItems
-                      .filter((w) => w.projectId === aiProjectId)
+                      .filter((w) => w.projectId === activeProject?.id)
                       .slice(0, 50)
                       .map((w) => (
                         <SelectItem key={w.id} value={w.id}>#{w.externalId} · {w.title}</SelectItem>
@@ -749,16 +825,15 @@ export function QaWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs">Focus / Module / Edge Cases</Label>
-              <Input
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="e.g. Auth OAuth token refresh, RBAC viewer rejection, webhook signature verification"
-                className="text-xs"
-              />
+              <div className="space-y-1">
+                <Label className="text-xs">Focus / Module / Edge Cases</Label>
+                <Input
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  placeholder="e.g. Auth OAuth refresh, RBAC viewer rejection, webhook signature verification"
+                  className="text-xs"
+                />
+              </div>
             </div>
 
             {canWriteQa && (
@@ -820,8 +895,16 @@ export function QaWorkspace({
           {scopedProfiles.length === 0 ? (
             <EmptySection
               icon={ShieldCheck}
-              title="No repository test profiles discovered"
-              description="Connect and sync a GitHub repository inside a Project to detect its frameworks, commands, services, and CI workflows."
+              title="No repository test profiles discovered yet"
+              description="Click Detect Tests above to inspect this project's GitHub repositories, frameworks, scripts, and CI workflows."
+              action={
+                canWriteQa && activeRepo ? (
+                  <Button size="sm" disabled={detectingTests} onClick={() => void handleDetectTests(activeRepo.id)}>
+                    <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+                    Detect Tests Now
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -832,7 +915,6 @@ export function QaWorkspace({
                       <span className="font-mono text-sm font-semibold text-foreground">
                         {prof.repository.fullName}
                       </span>
-                      <Badge variant="outline" className="text-[10px]">{prof.project.code}</Badge>
                       <Badge
                         variant="outline"
                         className={`text-[10px] ${
@@ -844,22 +926,35 @@ export function QaWorkspace({
                         {prof.isVerified ? "Verified Safe" : "Needs Review"}
                       </Badge>
                     </div>
-                    {canWriteQa && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditingProfile(prof);
-                          setProfSetup(prof.setupInstructions ?? "");
-                          setProfCleanup(prof.cleanupInstructions ?? "");
-                          setProfLimitations(prof.knownLimitations ?? "");
-                          setProfRuntime(prof.runtimeVersions ?? "");
-                          setProfUnitCmd(prof.testCommands?.unit ?? prof.testCommands?.test ?? "");
-                        }}
-                      >
-                        Review &amp; Verify
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {canWriteQa && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={detectingTests}
+                            onClick={() => void handleDetectTests(prof.repositoryId)}
+                          >
+                            <ScanSearch className="mr-1 h-3 w-3" />
+                            Re-scan Tests
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setEditingProfile(prof);
+                              setProfSetup(prof.setupInstructions ?? "");
+                              setProfCleanup(prof.cleanupInstructions ?? "");
+                              setProfLimitations(prof.knownLimitations ?? "");
+                              setProfRuntime(prof.runtimeVersions ?? "");
+                              setProfUnitCmd(prof.testCommands?.unit ?? prof.testCommands?.test ?? "");
+                            }}
+                          >
+                            Review &amp; Verify
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -897,21 +992,21 @@ export function QaWorkspace({
 
         {/* 5. AUTOMATED QUALITY GATES & SIGN-OFF */}
         <TabsContent value="gates" className="space-y-4 text-xs">
-          {(data.metrics.failingRuns > 0 || data.metrics.discoveredFocusedCount > 0) && (
+          {(projectMetrics.failingRuns > 0 || projectMetrics.focusedCount > 0) && (
             <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
                 Quality Gate Signal:{" "}
-                {data.metrics.failingRuns > 0
-                  ? `${data.metrics.failingRuns} failing CI run(s)`
+                {projectMetrics.failingRuns > 0
+                  ? `${projectMetrics.failingRuns} failing CI run(s)`
                   : ""}
-                {data.metrics.failingRuns > 0 && data.metrics.discoveredFocusedCount > 0
+                {projectMetrics.failingRuns > 0 && projectMetrics.focusedCount > 0
                   ? " and "
                   : ""}
-                {data.metrics.discoveredFocusedCount > 0
-                  ? `${data.metrics.discoveredFocusedCount} focused (.only) test(s) committed`
+                {projectMetrics.focusedCount > 0
+                  ? `${projectMetrics.focusedCount} focused (.only) test(s) committed`
                   : ""}
-                {" "}detected across active repositories.
+                {" "}detected in {activeProject?.name}.
               </span>
             </div>
           )}
@@ -920,7 +1015,7 @@ export function QaWorkspace({
             <EmptySection
               icon={ClipboardCheck}
               title="No releases awaiting QA sign-off"
-              description="Create a release inside Release Management to manage automated QA quality gates."
+              description="Create a release inside Release Management for this project to manage automated QA quality gates."
             />
           ) : (
             <HairlineList>
@@ -949,7 +1044,7 @@ export function QaWorkspace({
                           startTransition(async () => {
                             const res = await updateReleaseQaSignOffAction(rel.id, {
                               qaSignOffStatus: "PASSED",
-                              qaSummary: `${data.metrics.ciPassRate}% CI pass rate · ${data.metrics.totalDiscoveredTests} automated tests indexed`,
+                              qaSummary: `${projectMetrics.passRate}% CI pass rate · ${projectMetrics.totalDiscovered} automated tests indexed`,
                             });
                             if (!res.ok) setToast({ type: "error", message: res.error });
                             else {
@@ -970,7 +1065,7 @@ export function QaWorkspace({
                           startTransition(async () => {
                             const res = await updateReleaseQaSignOffAction(rel.id, {
                               qaSignOffStatus: "FAILED",
-                              qaSummary: `Blocked by ${data.metrics.failingRuns} failing CI run(s).`,
+                              qaSummary: `Blocked by ${projectMetrics.failingRuns} failing CI run(s).`,
                             });
                             if (!res.ok) setToast({ type: "error", message: res.error });
                             else router.refresh();

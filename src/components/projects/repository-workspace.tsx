@@ -65,6 +65,7 @@ import {
 } from "@/lib/actions/operations";
 import {
   createIssueFromCiResultAction,
+  detectRepositoryTestsAction,
   fetchGithubCiRunResultsAction,
   ingestGithubCiRunResultsAction,
 } from "@/lib/actions/qa";
@@ -1428,20 +1429,86 @@ export function RepositoryWorkspace({
                   />
                 )}
 
-                {data.discoveredTests && data.discoveredTests.length > 0 && (
+                {data.discoveredTests && data.discoveredTests.length > 0 ? (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="font-semibold text-foreground">
                         Discovered Automated Tests ({data.discoveredTests.length})
                       </h4>
-                      <Link
-                        href={`/qa?projectId=${projectId}&tab=discovered`}
-                        className="text-[11px] font-medium text-brand-text hover:underline"
-                      >
-                        Open in QA Workspace →
-                      </Link>
+                      <div className="flex items-center gap-3">
+                        {canManageIntegrations && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() =>
+                              startTransition(async () => {
+                                const res = await detectRepositoryTestsAction(data.repository.id);
+                                if (!res.ok) {
+                                  setFeedback({ type: "error", message: res.error });
+                                } else {
+                                  setFeedback({
+                                    type: "success",
+                                    message: `Detected ${res.discoveredCount} test(s) across ${res.testFilesCount} file(s).`,
+                                  });
+                                  router.refresh();
+                                }
+                              })
+                            }
+                          >
+                            {isPending ? (
+                              <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                            ) : (
+                              <RefreshCw className="mr-1 h-3 w-3" />
+                            )}
+                            Detect Tests
+                          </Button>
+                        )}
+                        <Link
+                          href={`/qa?projectId=${projectId}&tab=discovered`}
+                          className="text-[11px] font-medium text-brand-text hover:underline"
+                        >
+                          Open in QA Workspace →
+                        </Link>
+                      </div>
                     </div>
                     <DiscoveredTestsTree tests={data.discoveredTests} />
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-border bg-card/60 px-4 py-3">
+                    <div>
+                      <p className="font-medium text-foreground">No individual tests indexed yet</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Scan {data.repository.fullName} ({data.repository.defaultBranch}) to detect unit, integration, API, and E2E tests.
+                      </p>
+                    </div>
+                    {canManageIntegrations && (
+                      <Button
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() =>
+                          startTransition(async () => {
+                            const res = await detectRepositoryTestsAction(data.repository.id);
+                            if (!res.ok) {
+                              setFeedback({ type: "error", message: res.error });
+                            } else {
+                              setFeedback({
+                                type: "success",
+                                message: `Detected ${res.discoveredCount} test(s) across ${res.testFilesCount} file(s).`,
+                              });
+                              router.refresh();
+                            }
+                          })
+                        }
+                      >
+                        {isPending ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <FlaskConical className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        Detect Tests
+                      </Button>
+                    )}
                   </div>
                 )}
 

@@ -47,19 +47,25 @@ export interface DashboardDataResponse {
     createdAt: string;
     project: { code: string; name: string };
   }[];
-  recentActivity?: {
-    id: string;
-    action: string;
-    entityType: string;
-    entityId: string;
-    entityTitle: string;
-    summary: string;
-    createdAt: string;
-    actor: { id: string; name: string } | null;
-  }[];
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  entityTitle: string;
+  summary: string;
+  createdAt: string;
+  actor: { id: string; name: string; email: string } | null;
 }
 
 export async function getDashboardData(): Promise<DashboardDataResponse> {
   const session = await requireAuthSession();
   return apiGet<DashboardDataResponse>('/dashboard', session.accessToken);
+}
+
+export async function getActivityLogsData(): Promise<{ activities: ActivityLogEntry[] }> {
+  const session = await requireAuthSession();
+  return apiGet<{ activities: ActivityLogEntry[] }>('/dashboard/activity', session.accessToken);
 }

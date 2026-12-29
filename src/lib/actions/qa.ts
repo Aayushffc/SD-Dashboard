@@ -133,6 +133,28 @@ export async function syncRepositoryCiRunsAction(repositoryId: string) {
   }
 }
 
+export async function detectRepositoryTestsAction(repositoryId: string) {
+  try {
+    const session = await requirePermission("qa:write");
+    const res = await apiPost<{
+      repositoryId: string;
+      fullName: string;
+      branch: string;
+      testFilesCount: number;
+      discoveredCount: number;
+      frameworks: string[];
+    }>(`/qa/repositories/${repositoryId}/detect-tests`, {}, session.accessToken);
+    revalidatePath("/qa");
+    revalidatePath("/projects", "layout");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to detect repository tests",
+    };
+  }
+}
+
 export async function fetchGithubCiRunResultsAction(
   repositoryId: string,
   githubRunId: string,

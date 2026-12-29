@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { hasPermission } from "@/lib/rbac";
+import { hasPermission, isAdmin } from "@/lib/rbac";
 import { requireAuthSession } from "@/lib/session";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 
@@ -10,6 +10,7 @@ async function AuthenticatedWorkspace({ children }: { children: React.ReactNode 
     email: session.email,
     roles: session.roles,
     designation: session.designation,
+    isAdmin: isAdmin(session),
   };
 
   if (!hasPermission(session, "workspace:read")) {
