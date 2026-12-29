@@ -79,16 +79,6 @@ async function DashboardContent() {
       <PageHeader
         title={`${getGreeting()}, ${firstName}`}
         description="Here's what's happening across your engineering workspace."
-        actions={
-          <div className="flex items-center gap-2.5">
-            <Button size="sm" asChild>
-              <Link href="/projects">
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
-                New Project
-              </Link>
-            </Button>
-          </div>
-        }
       />
 
       <MetricStrip
