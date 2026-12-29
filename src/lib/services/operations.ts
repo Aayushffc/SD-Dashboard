@@ -221,11 +221,34 @@ export interface ProjectDetailResponse {
       version: number;
       updatedAt: string;
       projectId: string | null;
+      repositoryId?: string | null;
+      filePath?: string | null;
+      branch?: string | null;
       project: { id: string; code: string; name: string } | null;
       author: { id: string; name: string } | null;
+      repository?: { id: string; fullName: string; defaultBranch: string } | null;
+      _count?: { revisions: number };
     }>;
   };
   users: { id: string; name: string }[];
+}
+
+export interface DocumentRevisionItem {
+  id: string;
+  version: number;
+  content: string;
+  summary: string | null;
+  createdAt: string;
+  editedBy: { id: string; name: string } | null;
+}
+
+export interface DocumentRevisionsResponse {
+  documentId: string;
+  title: string;
+  currentVersion: number;
+  repositoryId: string | null;
+  filePath: string | null;
+  revisions: DocumentRevisionItem[];
 }
 
 export interface GitHubConnectedAccount {

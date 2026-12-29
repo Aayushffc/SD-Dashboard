@@ -15,6 +15,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
+  History,
   Loader2,
   Network,
   Pencil,
@@ -38,10 +39,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
-import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+import { MarkdownEditor } from "@/components/documentation/markdown-editor";
+import { DocVersionHistoryPanel } from "@/components/documentation/doc-version-history";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import { PageHeader } from "@/components/shared/page-header";
 import {
@@ -119,7 +120,12 @@ export function RepositoryWorkspace({
   const [docPrTitle, setDocPrTitle] = useState("");
   const [docPrSummary, setDocPrSummary] = useState("");
   const [docLinkedId, setDocLinkedId] = useState<string | null>(null);
-  const [docEditorView, setDocEditorView] = useState<"edit" | "preview" | "diff">("edit");
+  const [docEditorView, setDocEditorView] = useState<"edit" | "diff">("edit");
+  const [historyDoc, setHistoryDoc] = useState<{
+    id: string;
+    version: number;
+    filePath: string;
+  } | null>(null);
   const [loadingDocEdit, setLoadingDocEdit] = useState(false);
   const [submittingDocPr, setSubmittingDocPr] = useState(false);
 
@@ -232,6 +238,7 @@ export function RepositoryWorkspace({
   }
 
   async function handlePreviewDoc(filePath: string) {
+    setHistoryDoc(null);
     const res = await fetchGitHubRepoFileAction(data.repository.id, filePath);
     if (!res.ok) {
       setFeedback({ type: "error", message: res.error });
@@ -241,6 +248,8 @@ export function RepositoryWorkspace({
   }
 
   async function handleOpenDocEditor(filePath: string) {
+    setHistoryDoc(null);
+    setPreviewDoc(null);
     setLoadingDocEdit(true);
     setFeedback(null);
     try {
@@ -796,7 +805,7 @@ export function RepositoryWorkspace({
                   </p>
                 </div>
                 <div className="flex items-center gap-1">
-                  {(["edit", "preview", "diff"] as const).map((v) => (
+                  {(["edit", "diff"] as const).map((v) => (
                     <Button
                       key={v}
                       type="button"
@@ -821,18 +830,11 @@ export function RepositoryWorkspace({
               </div>
 
               {docEditorView === "edit" && (
-                <Textarea
+                <MarkdownEditor
                   value={docDraftContent}
-                  onChange={(e) => setDocDraftContent(e.target.value)}
-                  rows={14}
-                  className="font-mono text-xs"
+                  onChange={setDocDraftContent}
+                  required
                 />
-              )}
-
-              {docEditorView === "preview" && (
-                <div className="max-h-96 overflow-y-auto rounded-md border border-border bg-background p-4">
-                  <MarkdownRenderer content={docDraftContent} />
-                </div>
               )}
 
               {docEditorView === "diff" && (
@@ -911,6 +913,7 @@ export function RepositoryWorkspace({
               <HairlineList>
                 {data.docFiles.map((doc) => {
                   const checked = selectedDocPaths.includes(doc.path);
+                  const linkedHubDoc = data.hubDocuments.find((h) => h.filePath === doc.path);
                   return (
                     <div key={doc.path} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                       <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -927,8 +930,36 @@ export function RepositoryWorkspace({
                         )}
                         <FileText className="h-3.5 w-3.5 shrink-0 text-brand-text" />
                         <span className="truncate font-mono">{doc.path}</span>
+                        {linkedHubDoc && (
+                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                            v{linkedHubDoc.version}
+                          </span>
+                        )}
                       </label>
                       <div className="flex items-center gap-1.5">
+                        {linkedHubDoc && linkedHubDoc.version > 1 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={historyDoc?.id === linkedHubDoc.id ? "default" : "outline"}
+                            className="h-7 px-2.5 text-[11px]"
+                            onClick={() => {
+                              setPreviewDoc(null);
+                              setHistoryDoc((prev) =>
+                                prev?.id === linkedHubDoc.id
+                                  ? null
+                                  : {
+                                      id: linkedHubDoc.id,
+                                      version: linkedHubDoc.version,
+                                      filePath: doc.path,
+                                    },
+                              );
+                            }}
+                          >
+                            <History className="mr-1 h-3 w-3" />
+                            Versions
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
@@ -956,6 +987,27 @@ export function RepositoryWorkspace({
                   );
                 })}
               </HairlineList>
+            )}
+
+            {historyDoc && (
+              <DocVersionHistoryPanel
+                key={historyDoc.id}
+                documentId={historyDoc.id}
+                projectId={projectId}
+                currentVersion={historyDoc.version}
+                canEdit={canEditDocs}
+                onRestored={(nextVersion, restoredContent) => {
+                  setFeedback({
+                    type: "success",
+                    message: `Restored ${historyDoc.filePath} in Hub to v${nextVersion}.`,
+                  });
+                  setHistoryDoc(null);
+                  setPreviewDoc({ path: historyDoc.filePath, content: restoredContent });
+                  router.refresh();
+                }}
+                onError={(msg) => setFeedback({ type: "error", message: msg })}
+                onClose={() => setHistoryDoc(null)}
+              />
             )}
 
             {previewDoc && (

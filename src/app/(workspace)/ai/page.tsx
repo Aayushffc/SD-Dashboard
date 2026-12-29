@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { AiWorkspaceSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { AiWorkspace } from "@/components/ai/ai-workspace";
 import { getAiWorkspaceData } from "@/lib/services/operations";
@@ -44,7 +44,7 @@ async function AiContent() {
 
 export default function AiPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<AiWorkspaceSkeleton />}>
       <AiContent />
     </Suspense>
   );

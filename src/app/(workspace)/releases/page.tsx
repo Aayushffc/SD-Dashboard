@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ReleasesSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ReleasesWorkspace } from "@/components/releases/releases-workspace";
 import { getReleasesWorkspaceData } from "@/lib/services/releases";
@@ -38,7 +38,7 @@ async function ReleasesContent() {
 
 export default function ReleasesPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ReleasesSkeleton />}>
       <ReleasesContent />
     </Suspense>
   );

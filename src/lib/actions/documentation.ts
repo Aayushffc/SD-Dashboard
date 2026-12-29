@@ -1,9 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiDelete, apiPatch, apiPost } from "@/lib/api-client";
-import { requirePermission } from "@/lib/session";
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
+import { requireAuthSession, requirePermission } from "@/lib/session";
 import type { DocumentCategory } from "@/lib/domain-types";
+import type { DocumentRevisionsResponse } from "@/lib/services/operations";
 
 export async function createDocumentAction(input: {
   title: string;
@@ -60,6 +61,46 @@ export async function deleteDocumentAction(documentId: string) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to delete document",
+    };
+  }
+}
+
+export async function fetchDocumentRevisionsAction(documentId: string) {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiGet<DocumentRevisionsResponse>(
+      `/documentation/${documentId}/revisions`,
+      session.accessToken,
+    );
+    return { ok: true as const, data };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load version history",
+    };
+  }
+}
+
+export async function restoreDocumentRevisionAction(
+  documentId: string,
+  revisionId: string,
+  projectId?: string | null,
+) {
+  try {
+    const session = await requirePermission("documentation:write");
+    const doc = await apiPost<{ id: string; version: number; content: string }>(
+      `/documentation/${documentId}/revisions/${revisionId}/restore`,
+      {},
+      session.accessToken,
+    );
+    if (projectId) {
+      revalidatePath(`/projects/${projectId}`);
+    }
+    return { ok: true as const, doc };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to restore version",
     };
   }
 }

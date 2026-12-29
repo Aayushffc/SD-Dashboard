@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { QaSkeleton } from "@/components/shared/page-skeleton";
 import { QaWorkspace } from "@/components/qa/qa-workspace";
 import { hasPermission } from "@/lib/rbac";
 import { getQaWorkspaceData } from "@/lib/services/qa";
@@ -53,7 +53,7 @@ export default function QaPage({
   searchParams: Promise<{ projectId?: string; tab?: string }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<QaSkeleton />}>
       <QaContent searchParams={searchParams} />
     </Suspense>
   );
