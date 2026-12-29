@@ -30,7 +30,7 @@ async function QaContent({
     <div className="space-y-6 animate-enter">
       <PageHeader
         title="Testing & QA"
-        description="Manage repository test discovery, structured test suites & cases, AI test planning, CI & manual runs, defects, and release quality gates."
+        description="Automated repository test discovery, GitHub Actions CI results, AI test gap analysis, and release quality gates."
       />
       {!data ? (
         <DbSetupNotice errorMessage={errorMsg} />

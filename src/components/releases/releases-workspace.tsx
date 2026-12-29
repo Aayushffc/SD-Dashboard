@@ -206,8 +206,6 @@ export function ReleasesWorkspace({
       setRelName("");
       if (res.data?.id) {
         router.push(`/releases/${res.data.id}`);
-      } else {
-        router.refresh();
       }
     });
   }
@@ -293,7 +291,6 @@ export function ReleasesWorkspace({
             ? `Webhook release notes enabled for ${repo.fullName}.`
             : `Webhook release notes disabled for ${repo.fullName}.`),
       });
-      router.refresh();
     });
   }
 
@@ -315,7 +312,6 @@ export function ReleasesWorkspace({
       } else {
         setFeedback({ type: "success", message: "Release deleted." });
       }
-      router.refresh();
     });
   }
 

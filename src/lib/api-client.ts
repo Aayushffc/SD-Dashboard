@@ -1,3 +1,5 @@
+import { cache } from 'react';
+
 export function getBackendBaseUrl(): string {
   const raw =
     process.env.BACKEND_URL ||
@@ -92,12 +94,25 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
+const cachedGetRequest = cache(
+  async (
+    path: string,
+    token: string | null,
+    timeoutMs: number,
+  ): Promise<unknown> =>
+    request('GET', path, { token, timeoutMs }),
+);
+
 export function apiGet<T>(
   path: string,
   token?: string | null,
   timeoutMs?: number,
 ): Promise<T> {
-  return request<T>('GET', path, { token, timeoutMs });
+  return cachedGetRequest(
+    path,
+    token ?? null,
+    timeoutMs ?? 30000,
+  ) as Promise<T>;
 }
 
 export function apiPost<T>(

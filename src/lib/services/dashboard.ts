@@ -47,6 +47,16 @@ export interface DashboardDataResponse {
     createdAt: string;
     project: { code: string; name: string };
   }[];
+  recentActivity?: {
+    id: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    entityTitle: string;
+    summary: string;
+    createdAt: string;
+    actor: { id: string; name: string } | null;
+  }[];
 }
 
 export async function getDashboardData(): Promise<DashboardDataResponse> {

@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import {
+  Activity,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -72,6 +73,7 @@ async function DashboardContent() {
   }
 
   const recentReleases = data.recentProjectReleases ?? [];
+  const recentActivity = data.recentActivity ?? [];
 
   return (
     <div className="space-y-8 animate-enter">
@@ -283,6 +285,54 @@ async function DashboardContent() {
                       {formatRelativeTime(run.startedAt ?? run.createdAt)}
                     </span>
                   </a>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
+                Recent Activity
+              </h2>
+              <Link
+                href="/scheduler"
+                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-brand-text"
+              >
+                Delivery log
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+
+            {recentActivity.length === 0 ? (
+              <EmptySection
+                icon={Activity}
+                title="No activity logged yet"
+                description="Scheduled deliveries and workspace events appear here automatically."
+              />
+            ) : (
+              <div className="divide-y divide-border/70 border-y border-border/70">
+                {recentActivity.map((act) => (
+                  <div
+                    key={act.id}
+                    className="flex items-start justify-between gap-3 px-1 py-3"
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-foreground">
+                          {act.entityTitle}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {act.summary}
+                          {act.actor ? ` · ${act.actor.name}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {formatRelativeTime(act.createdAt)}
+                    </span>
+                  </div>
                 ))}
               </div>
             )}

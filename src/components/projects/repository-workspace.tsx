@@ -64,6 +64,7 @@ import {
   syncGitHubRepoAction,
 } from "@/lib/actions/operations";
 import {
+  createIssueFromCiResultAction,
   fetchGithubCiRunResultsAction,
   ingestGithubCiRunResultsAction,
 } from "@/lib/actions/qa";
@@ -224,7 +225,6 @@ export function RepositoryWorkspace({
         type: "success",
         message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) and updated repository index.`,
       });
-      router.refresh();
     });
   }
 
@@ -241,7 +241,6 @@ export function RepositoryWorkspace({
         type: "success",
         message: `Analyzed PR #${prNumber} (${res.pr.riskLevel ?? "LOW"} risk).`,
       });
-      router.refresh();
     } finally {
       setAnalyzingPrNum(null);
     }
@@ -304,7 +303,6 @@ export function RepositoryWorkspace({
           : "Documentation pull request submitted.",
       });
       setEditingDocPath(null);
-      router.refresh();
     } finally {
       setSubmittingDocPr(false);
     }
@@ -323,7 +321,6 @@ export function RepositoryWorkspace({
         type: "success",
         message: `Imported ${res.importedCount} Markdown document(s) into EngOps Hub.`,
       });
-      router.refresh();
     });
   }
 
@@ -337,7 +334,6 @@ export function RepositoryWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Auto-Sync active (${res.webhookUrl}).` });
-      router.refresh();
     } finally {
       setRegisteringWebhook(false);
     }
@@ -361,7 +357,6 @@ export function RepositoryWorkspace({
         type: "success",
         message: `Triggered "${dispatchWf.name}" on ${dispatchBranch}.`,
       });
-      router.refresh();
     });
   }
 
@@ -373,7 +368,6 @@ export function RepositoryWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Re-run requested for workflow #${runId}.` });
-      router.refresh();
     });
   }
 
@@ -416,7 +410,6 @@ export function RepositoryWorkspace({
             ? `Synced ${res.run.passedCount}/${res.run.totalCount} test result(s).`
             : "Synced workflow jobs and logs.",
       });
-      router.refresh();
     } finally {
       setSyncingRunResults(false);
     }
@@ -1058,7 +1051,6 @@ export function RepositoryWorkspace({
                   });
                   setHistoryDoc(null);
                   setPreviewDoc({ path: historyDoc.filePath, content: restoredContent });
-                  router.refresh();
                 }}
                 onError={(msg) => setFeedback({ type: "error", message: msg })}
                 onClose={() => setHistoryDoc(null)}
@@ -1347,27 +1339,16 @@ export function RepositoryWorkspace({
             const latestOutcome = latestRun
               ? (latestRun.conclusion ?? latestRun.status).toLowerCase()
               : null;
-            const qa = data.qaSummary;
             return (
               <div className="space-y-5">
-                <div className="grid gap-3 rounded-[10px] border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-3 rounded-[10px] border border-border bg-card p-4 sm:grid-cols-3">
                   <div className="space-y-1">
                     <p className="text-[11px] text-muted-foreground">Discovered Tests</p>
                     <p className="font-mono text-base font-semibold text-foreground">
                       {data.discoveredTests?.length ?? 0}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {data.testFiles.length} test files · {qa?.suites.length ?? 0} QA suite(s)
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground">Project QA Test Cases</p>
-                    <p className="font-mono text-base font-semibold text-foreground">
-                      {qa?.totalCases ?? 0}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {qa?.passedCases ?? 0} passed · {qa?.failedCases ?? 0} failed · {qa?.pendingCases ?? 0} pending
+                      {data.testFiles.length} test files indexed
                     </p>
                   </div>
 
@@ -1447,55 +1428,11 @@ export function RepositoryWorkspace({
                   />
                 )}
 
-                {qa && qa.cases.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="font-semibold text-foreground">
-                        QA Test Cases ({qa.totalCases} total · {qa.automatedCases} automated)
-                      </h4>
-                      <Link
-                        href={`/qa?projectId=${projectId}&tab=cases`}
-                        className="text-[11px] font-medium text-brand-text hover:underline"
-                      >
-                        Open QA Workspace →
-                      </Link>
-                    </div>
-                    <HairlineList>
-                      {qa.cases.slice(0, 12).map((tc) => (
-                        <div key={tc.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-[11px] text-muted-foreground">{tc.code}</span>
-                              <span className="truncate font-medium text-foreground">{tc.title}</span>
-                            </div>
-                            <p className="text-[11px] text-muted-foreground">
-                              {tc.priority} · {tc.testType} · {tc.automationStatus}
-                              {tc.lastRunAt ? ` · last run ${formatRelativeTime(tc.lastRunAt)}` : ""}
-                            </p>
-                          </div>
-                          <Badge
-                            variant="outline"
-                            className={
-                              tc.lastStatus === "PASSED"
-                                ? "border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
-                                : tc.lastStatus === "FAILED" || tc.lastStatus === "BLOCKED"
-                                  ? "border-destructive/30 bg-destructive/10 text-[10px] text-destructive"
-                                  : "text-[10px] text-muted-foreground"
-                            }
-                          >
-                            {tc.lastStatus.replaceAll("_", " ")}
-                          </Badge>
-                        </div>
-                      ))}
-                    </HairlineList>
-                  </div>
-                )}
-
                 {data.discoveredTests && data.discoveredTests.length > 0 && (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="font-semibold text-foreground">
-                        Discovered Individual Test Cases ({data.discoveredTests.length})
+                        Discovered Automated Tests ({data.discoveredTests.length})
                       </h4>
                       <Link
                         href={`/qa?projectId=${projectId}&tab=discovered`}
@@ -1504,13 +1441,7 @@ export function RepositoryWorkspace({
                         Open in QA Workspace →
                       </Link>
                     </div>
-                    <DiscoveredTestsTree
-                      tests={data.discoveredTests}
-                      suites={qa?.suites ?? []}
-                      canWriteQa={canManageIntegrations}
-                      onSuccess={(msg) => setFeedback({ type: "success", message: msg })}
-                      onError={(msg) => setFeedback({ type: "error", message: msg })}
-                    />
+                    <DiscoveredTestsTree tests={data.discoveredTests} />
                   </div>
                 )}
 
@@ -1709,11 +1640,28 @@ export function RepositoryWorkspace({
                 <CiRunResultsPanel
                   run={selectedRunResults}
                   canSync={canManageIntegrations}
+                  canCreateIssue={canManageIntegrations}
                   syncing={syncingRunResults}
                   onSync={() =>
                     selectedRunResults.githubRunId &&
                     void handleSyncRunResults(selectedRunResults.githubRunId)
                   }
+                  onCreateIssue={(resultId, target) => {
+                    startTransition(async () => {
+                      const res = await createIssueFromCiResultAction(resultId, target);
+                      if (!res.ok) {
+                        setFeedback({ type: "error", message: res.error });
+                      } else {
+                        setFeedback({
+                          type: "success",
+                          message: `Created ${res.result.externalIssueLabel ?? "issue"} cleanly.`,
+                        });
+                        if (selectedRunResults.githubRunId) {
+                          void handleViewRunResults(selectedRunResults.githubRunId);
+                        }
+                      }
+                    });
+                  }}
                   onClose={() => setSelectedRunResults(null)}
                 />
               )}

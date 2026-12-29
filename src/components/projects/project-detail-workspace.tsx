@@ -309,7 +309,6 @@ export function ProjectDetailWorkspace({
       }
       setEditOpen(false);
       setFeedback({ type: "success", message: "Project updated." });
-      router.refresh();
     });
   }
 
@@ -345,7 +344,6 @@ export function ProjectDetailWorkspace({
         type: "success",
         message: `Connected ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs). Code indexing is running in the background.`,
       });
-      router.refresh();
     });
   }
 
@@ -373,7 +371,6 @@ export function ProjectDetailWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Re-run requested for #${githubRunId}.` });
-      router.refresh();
     });
   }
 
@@ -387,7 +384,6 @@ export function ProjectDetailWorkspace({
         setFeedback({ type: "success", message: "Repository disconnected from project." });
       }
       setDeletingRepoId(null);
-      router.refresh();
     });
   }
 
@@ -480,7 +476,6 @@ export function ProjectDetailWorkspace({
         type: "success",
         message: `Synced ${res.syncedCount} work item(s) from ${azOrg.trim()}/${targetProject}.`,
       });
-      router.refresh();
     });
   }
 
@@ -498,7 +493,6 @@ export function ProjectDetailWorkspace({
         });
       }
       setDeletingAzureOpen(false);
-      router.refresh();
     });
   }
 
@@ -535,19 +529,17 @@ export function ProjectDetailWorkspace({
       setChannelEmails("");
       setChannelCcEmails("");
       setFeedback({ type: "success", message: "Channel added to project." });
-      router.refresh();
     });
   }
 
   function handleDeleteChannel(destId: string) {
     startTransition(async () => {
-      const res = await deleteDestinationAction(destId);
+      const res = await deleteDestinationAction(destId, project.id);
       if (!res.success) {
         setFeedback({ type: "error", message: res.error ?? "Failed to remove channel." });
       } else {
         setFeedback({ type: "success", message: "Channel removed." });
       }
-      router.refresh();
     });
   }
 

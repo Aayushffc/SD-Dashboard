@@ -18,15 +18,12 @@ import type { QaTestRunItem } from "@/lib/services/qa";
 interface CiRunResultsPanelProps {
   run: QaTestRunItem;
   canSync?: boolean;
+  canCreateIssue?: boolean;
   syncing?: boolean;
+  creatingIssueForId?: string | null;
   onSync?: () => void;
   onClose?: () => void;
-  onLogDefect?: (failure: {
-    title: string;
-    description: string;
-    stackTrace: string;
-    testCaseId: string | null;
-  }) => void;
+  onCreateIssue?: (resultId: string, target: "AZURE_DEVOPS" | "GITHUB") => void;
 }
 
 function StepIcon({ status, conclusion }: { status: string; conclusion: string | null }) {
@@ -45,10 +42,12 @@ function StepIcon({ status, conclusion }: { status: string; conclusion: string |
 export function CiRunResultsPanel({
   run,
   canSync = false,
+  canCreateIssue = false,
   syncing = false,
+  creatingIssueForId = null,
   onSync,
   onClose,
-  onLogDefect,
+  onCreateIssue,
 }: CiRunResultsPanelProps) {
   const [filter, setFilter] = useState<"ALL" | "FAILED" | "PASSED" | "SKIPPED">("ALL");
   const jobs = useMemo(() => (Array.isArray(run.jobsJson) ? run.jobsJson : []), [run.jobsJson]);
@@ -192,12 +191,12 @@ export function CiRunResultsPanel({
         </div>
       )}
 
-      {/* Individual Test Case Results from JUnit/JSON Artifacts */}
+      {/* Individual Test Results */}
       {run.results.length > 0 ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-semibold text-foreground">
-              Test Case Results ({run.results.length})
+              Test Results ({run.results.length})
             </p>
             <div className="flex items-center gap-1">
               {(["ALL", "FAILED", "PASSED", "SKIPPED"] as const).map((tab) => (
@@ -234,13 +233,8 @@ export function CiRunResultsPanel({
                         {r.status}
                       </Badge>
                       <span className="font-medium text-foreground">
-                        {r.testTitle || r.testCase?.title || "Test case"}
+                        {r.testTitle || "Test case"}
                       </span>
-                      {r.testCase && (
-                        <Badge variant="secondary" className="font-mono text-[10px]">
-                          {r.testCase.code}
-                        </Badge>
-                      )}
                     </div>
                     {(r.suiteName || r.testFilePath) && (
                       <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
@@ -250,29 +244,51 @@ export function CiRunResultsPanel({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {r.durationMs != null && (
                       <span className="font-mono text-[10px] text-muted-foreground">
                         {r.durationMs}ms
                       </span>
                     )}
-                    {r.status === "FAILED" && onLogDefect && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-6 px-2 text-[10px]"
-                        onClick={() =>
-                          onLogDefect({
-                            title: `Failure in ${r.testTitle || r.testCase?.code || run.name}`,
-                            description: r.errorMessage || r.notes || "Test failed in CI.",
-                            stackTrace: r.stackTrace || "",
-                            testCaseId: r.testCase?.id ?? null,
-                          })
-                        }
+                    {r.externalIssueUrl && r.externalIssueLabel ? (
+                      <a
+                        href={r.externalIssueUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-border px-2 py-0.5 font-mono text-[10px] text-brand-text hover:underline"
                       >
-                        Log Defect
-                      </Button>
+                        {r.externalIssueLabel} ↗
+                      </a>
+                    ) : (
+                      r.status === "FAILED" &&
+                      canCreateIssue &&
+                      onCreateIssue && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-[10px]"
+                            disabled={creatingIssueForId === r.id}
+                            onClick={() => onCreateIssue(r.id, "GITHUB")}
+                          >
+                            {creatingIssueForId === r.id ? (
+                              <Loader2 className="mr-1 h-2.5 w-2.5 animate-spin" />
+                            ) : null}
+                            GitHub Issue
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-[10px]"
+                            disabled={creatingIssueForId === r.id}
+                            onClick={() => onCreateIssue(r.id, "AZURE_DEVOPS")}
+                          >
+                            Azure Bug
+                          </Button>
+                        </>
+                      )
                     )}
                   </div>
                 </div>
@@ -284,7 +300,7 @@ export function CiRunResultsPanel({
                 )}
                 {r.aiFailureAnalysis && (
                   <p className="rounded bg-muted/40 px-2 py-1 text-[11px] text-foreground">
-                    <strong>Root Cause:</strong> {r.aiFailureAnalysis}
+                    <strong>AI Root Cause:</strong> {r.aiFailureAnalysis}
                   </p>
                 )}
               </div>

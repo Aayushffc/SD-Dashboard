@@ -13,7 +13,6 @@ export type QaTestType =
   | "MANUAL"
   | "CODE_QUALITY";
 
-export type QaAutomationStatus = "MANUAL" | "AUTOMATED" | "PLANNED";
 export type QaExecutionStatus =
   | "PENDING"
   | "RUNNING"
@@ -21,13 +20,6 @@ export type QaExecutionStatus =
   | "FAILED"
   | "BLOCKED"
   | "SKIPPED";
-export type QaSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
-export type QaDefectStatus =
-  | "OPEN"
-  | "IN_PROGRESS"
-  | "RESOLVED"
-  | "VERIFIED"
-  | "WONT_FIX";
 
 export interface QaProjectOption {
   id: string;
@@ -38,6 +30,12 @@ export interface QaProjectOption {
     fullName: string;
     defaultBranch: string;
     projectId: string;
+    branches?: Array<{ name: string; isDefault: boolean }>;
+    testProfile?: {
+      frameworks: string[];
+      ciWorkflows: string[];
+      packageManager: string | null;
+    } | null;
   }>;
   azureConnection: { id: string; azureProject: string } | null;
 }
@@ -106,82 +104,11 @@ export interface DiscoveredTestItem {
   branch: string;
   commitSha: string;
   discoveredAt: string;
-  qaMappings: Array<{
-    id: string;
-    mappingType: string;
-    qaTestCase: { id: string; code: string; title: string };
-  }>;
-}
-
-export interface QaTestCaseItem {
-  id: string;
-  code: string;
-  title: string;
-  description: string | null;
-  preconditions: string[];
-  steps: Array<{ step: string; expected: string }>;
-  expectedResult: string;
-  testData: string | null;
-  priority: QaSeverity;
-  severity: QaSeverity;
-  testType: QaTestType;
-  automationStatus: QaAutomationStatus;
-  framework: string | null;
-  automatedFilePath: string | null;
-  versionTag: string | null;
-  branchName: string | null;
-  pullRequestNumber: number | null;
-  lastStatus: QaExecutionStatus;
-  lastRunAt: string | null;
-  isAiGenerated: boolean;
-  projectId: string;
-  repositoryId: string | null;
-  azureWorkItemId: string | null;
-  project: { id: string; code: string; name: string };
-  repository: { id: string; fullName: string } | null;
-  azureWorkItem: {
-    id: string;
-    externalId: number;
-    title: string;
-    state: string;
+  latestResult?: {
+    status: QaExecutionStatus;
+    durationMs: number | null;
+    executedAt: string;
   } | null;
-  suites: Array<{ suiteId: string }>;
-  automationMappings?: Array<{
-    id: string;
-    mappingType: string;
-    discoveredTestCase: {
-      id: string;
-      currentTitle: string;
-      currentFilePath: string;
-      framework: string;
-      testCategory: QaTestType;
-      currentModifier: DiscoveredTestModifier;
-    };
-  }>;
-}
-
-export interface QaTestSuiteItem {
-  id: string;
-  code: string;
-  name: string;
-  description: string | null;
-  suiteType: QaTestType;
-  projectId: string;
-  repositoryId: string | null;
-  project: { id: string; code: string; name: string };
-  repository: { id: string; fullName: string } | null;
-  cases: Array<{
-    testCase: {
-      id: string;
-      code: string;
-      title: string;
-      testType: QaTestType;
-      automationStatus: QaAutomationStatus;
-      lastStatus: QaExecutionStatus;
-      priority: QaSeverity;
-    };
-  }>;
-  _count: { cases: number; runs: number };
 }
 
 export interface CiJobItem {
@@ -209,10 +136,27 @@ export interface CiArtifactItem {
   parsedTests: number;
 }
 
+export interface QaTestResultItem {
+  id: string;
+  testTitle?: string | null;
+  testFilePath?: string | null;
+  suiteName?: string | null;
+  durationMs?: number | null;
+  failureClusterKey?: string | null;
+  status: QaExecutionStatus;
+  notes: string | null;
+  errorMessage: string | null;
+  stackTrace: string | null;
+  evidenceUrls: string[];
+  aiFailureAnalysis: string | null;
+  suspectedFiles: string[];
+  externalIssueUrl?: string | null;
+  externalIssueLabel?: string | null;
+}
+
 export interface QaTestRunItem {
   id: string;
   name: string;
-  executionMode: "MANUAL" | "AUTOMATED_CI";
   scopeType: string;
   scopeRef: string | null;
   status: QaExecutionStatus;
@@ -238,48 +182,39 @@ export interface QaTestRunItem {
   startedAt: string;
   completedAt: string | null;
   project?: { id: string; code: string; name: string };
-  suite?: { id: string; code: string; name: string } | null;
   repository?: { id: string; fullName: string } | null;
   release?: { id: string; name: string; version: string } | null;
   triggeredBy?: { id: string; name: string } | null;
-  results: Array<{
-    id: string;
-    testTitle?: string | null;
-    testFilePath?: string | null;
-    suiteName?: string | null;
-    durationMs?: number | null;
-    failureClusterKey?: string | null;
-    status: QaExecutionStatus;
-    notes: string | null;
-    errorMessage: string | null;
-    stackTrace: string | null;
-    evidenceUrls: string[];
-    aiFailureAnalysis: string | null;
-    suspectedFiles: string[];
-    testCase: { id: string; code: string; title: string } | null;
-  }>;
+  results: QaTestResultItem[];
 }
 
-export interface QaDefectItem {
+export interface RecentWorkflowRunItem {
   id: string;
-  code: string;
+  githubRunId: string;
+  name: string;
+  branch: string | null;
+  commitSha: string | null;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string;
+  runNumber: number | null;
+  startedAt: string | null;
+  repositoryId: string;
+  repository: {
+    id: string;
+    fullName: string;
+    projectId: string;
+    project: { id: string; code: string; name: string };
+  };
+}
+
+export interface AiTestGapSuggestion {
   title: string;
-  description: string;
-  severity: QaSeverity;
-  status: QaDefectStatus;
-  reproductionSteps: string | null;
-  stackTrace: string | null;
-  aiRootCause: string | null;
-  suspectedCommits: string[];
-  azureWorkItemId: number | null;
-  azureWorkItemUrl: string | null;
-  githubIssueNumber: number | null;
-  githubIssueUrl: string | null;
-  createdAt: string;
-  project: { id: string; code: string; name: string };
-  testCase: { id: string; code: string; title: string } | null;
-  repository: { id: string; fullName: string } | null;
-  reportedBy: { id: string; name: string } | null;
+  rationale: string;
+  testCategory: "UNIT" | "INTEGRATION" | "API" | "E2E" | "SECURITY";
+  framework: string;
+  targetFilePath: string;
+  codeSnippet: string;
 }
 
 export interface QaWorkspaceResponse {
@@ -293,11 +228,9 @@ export interface QaWorkspaceResponse {
     projectId: string;
   }>;
   testProfiles: QaTestProfileItem[];
-  suites: QaTestSuiteItem[];
-  testCases: QaTestCaseItem[];
   runs: QaTestRunItem[];
-  defects: QaDefectItem[];
-  discoveredTests?: DiscoveredTestItem[];
+  recentWorkflowRuns: RecentWorkflowRunItem[];
+  discoveredTests: DiscoveredTestItem[];
   releases: Array<{
     id: string;
     name: string;
@@ -310,19 +243,16 @@ export interface QaWorkspaceResponse {
     project: { id: string; code: string; name: string };
   }>;
   metrics: {
-    totalCases: number;
-    automatedCases: number;
-    executedCases: number;
-    passedCases: number;
-    failedCases: number;
-    passRate: number;
-    totalSuites: number;
-    openDefects: number;
-    criticalDefects: number;
+    totalDiscoveredTests: number;
+    discoveredSkippedCount: number;
+    discoveredFocusedCount: number;
+    totalCiRuns: number;
+    failingRuns: number;
+    passedCiResults: number;
+    failedCiResults: number;
+    executedCiResults: number;
+    ciPassRate: number;
     verifiedProfiles: number;
-    totalDiscoveredTests?: number;
-    discoveredSkippedCount?: number;
-    discoveredFocusedCount?: number;
   };
 }
 

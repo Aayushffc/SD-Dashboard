@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Check,
@@ -150,7 +149,6 @@ export function TicketResultPanel({
   azureConnectionId: string;
   canEdit: boolean;
 }) {
-  const router = useRouter();
   const toast = useToast();
 
   const [tickets, setTickets] = useState<GeneratedTicketItem[]>(result.tickets);
@@ -250,7 +248,6 @@ export function TicketResultPanel({
           `Pushed ${res.data.createdCount} ticket(s) to ${res.data.organization}/${res.data.azureProject}.`
         );
       }
-      router.refresh();
     } finally {
       setIsPushingAzure(false);
     }

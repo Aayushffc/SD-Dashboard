@@ -5,7 +5,7 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SettingsWorkspace } from "@/components/settings/settings-workspace";
 import { getSettingsData } from "@/lib/services/documentation";
 import { getRbacData, type RbacData } from "@/lib/services/rbac";
-import { getAzureDevOpsData, getGitHubData } from "@/lib/services/operations";
+import { getAzureDevOpsOAuthStatus, getGitHubOAuthStatus } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { hasPermission } from "@/lib/rbac";
 
@@ -27,15 +27,15 @@ async function SettingsContent({
 
   let data: Awaited<ReturnType<typeof getSettingsData>> | null = null;
   let rbac: RbacData = { roles: [], permissionGroups: [] };
-  let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
-  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
+  let githubOAuth: Awaited<ReturnType<typeof getGitHubOAuthStatus>>["oauthStatus"] | null = null;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsOAuthStatus>>["oauthStatus"] | null = null;
   let dbError: string | undefined;
 
   try {
     const [settingsRes, ghRes, azRes, rbacRes] = await Promise.all([
       getSettingsData(),
-      getGitHubData().catch(() => null),
-      getAzureDevOpsData().catch(() => null),
+      getGitHubOAuthStatus().catch(() => null),
+      getAzureDevOpsOAuthStatus().catch(() => null),
       getRbacData().catch(() => null),
     ]);
     data = settingsRes;

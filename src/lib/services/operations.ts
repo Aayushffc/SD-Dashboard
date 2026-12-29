@@ -609,31 +609,6 @@ export interface GitHubRepoWorkspaceData extends Omit<GitHubRepoIntelligence, 's
     openPrCount: number;
     workflowsCount: number;
   };
-  qaSummary?: {
-    totalCases: number;
-    passedCases: number;
-    failedCases: number;
-    pendingCases: number;
-    automatedCases: number;
-    cases: Array<{
-      id: string;
-      code: string;
-      title: string;
-      testType: string;
-      automationStatus: string;
-      automatedFilePath: string | null;
-      lastStatus: string;
-      lastRunAt: string | null;
-      priority: string;
-    }>;
-    suites: Array<{
-      id: string;
-      code: string;
-      name: string;
-      suiteType: string;
-      _count: { cases: number; runs: number };
-    }>;
-  };
   commits: RepoCommitItem[];
   pullRequests: RepoPullRequestAnalyzed[];
   workflowRuns: GitHubRunItem[];
@@ -724,6 +699,17 @@ export async function getGitHubData(): Promise<GitHubWorkspaceResponse> {
   return apiGet<GitHubWorkspaceResponse>('/github', session.accessToken);
 }
 
+export async function getGitHubOAuthStatus(): Promise<{
+  oauthStatus: GitHubOAuthStatus;
+  hasEnvToken: boolean;
+}> {
+  const session = await requireAuthSession();
+  return apiGet<{ oauthStatus: GitHubOAuthStatus; hasEnvToken: boolean }>(
+    '/github/oauth/status',
+    session.accessToken,
+  );
+}
+
 export async function getRepositoryWorkspaceData(
   repoId: string,
 ): Promise<GitHubRepoWorkspaceData> {
@@ -737,6 +723,19 @@ export async function getRepositoryWorkspaceData(
 export async function getAzureDevOpsData(): Promise<AzureDevOpsWorkspaceResponse> {
   const session = await requireAuthSession();
   return apiGet<AzureDevOpsWorkspaceResponse>('/azure-devops', session.accessToken);
+}
+
+export async function getAzureDevOpsOAuthStatus(): Promise<{
+  oauthStatus: AzureOAuthStatus;
+  hasEnvPat: boolean;
+  defaultOrganization: string;
+}> {
+  const session = await requireAuthSession();
+  return apiGet<{
+    oauthStatus: AzureOAuthStatus;
+    hasEnvPat: boolean;
+    defaultOrganization: string;
+  }>('/azure-devops/oauth/status', session.accessToken);
 }
 
 export async function getAiWorkspaceData(): Promise<AiWorkspaceResponse> {

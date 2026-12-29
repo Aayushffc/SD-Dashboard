@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
@@ -92,7 +91,6 @@ export function DocumentationWorkspace({
   canEdit,
   projectScopeId,
 }: DocumentationWorkspaceProps) {
-  const router = useRouter();
   const toast = useToast();
   const [isPending, startTransition] = useTransition();
 
@@ -232,7 +230,6 @@ export function DocumentationWorkspace({
       );
       setIsEditorOpen(false);
       setEditingDoc(null);
-      router.refresh();
     } finally {
       setSubmittingPr(false);
     }
@@ -269,21 +266,19 @@ export function DocumentationWorkspace({
       toast.success(editingDoc ? "Document updated." : "Document published.");
       setIsEditorOpen(false);
       setEditingDoc(null);
-      router.refresh();
     });
   }
 
   function handleDelete() {
     if (!deletingDoc) return;
     startTransition(async () => {
-      const res = await deleteDocumentAction(deletingDoc.id);
+      const res = await deleteDocumentAction(deletingDoc.id, projectScopeId ?? projectId);
       if (!res.ok) {
         toast.error(res.error);
         return;
       }
       toast.success("Document deleted.");
       setDeletingDoc(null);
-      router.refresh();
     });
   }
 
@@ -685,7 +680,6 @@ export function DocumentationWorkspace({
                       onRestored={(nextVersion) => {
                         toast.success(`Restored document to v${nextVersion}.`);
                         setHistoryOpen(false);
-                        router.refresh();
                       }}
                       onError={(msg) => toast.error(msg)}
                       onClose={() => setHistoryOpen(false)}
