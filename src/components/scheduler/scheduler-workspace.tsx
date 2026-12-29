@@ -2105,170 +2105,233 @@ export function SchedulerWorkspace({
 
       {/* CREATE AUTOMATION RULE MODAL */}
       <Dialog open={ruleModalOpen} onOpenChange={setRuleModalOpen}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:max-w-xl">
+        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>New Automation Rule</DialogTitle>
             <DialogDescription>
-              Notify selected destinations automatically when an engineering event occurs.
+              Automatically send updates to selected channels when engineering events occur.
             </DialogDescription>
           </DialogHeader>
+
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Rule Name</Label>
-                <Input
-                  value={ruleName}
-                  onChange={(e) => setRuleName(e.target.value)}
-                  placeholder="Main Branch Merge Alert"
-                />
+            {/* 1. Trigger & Filters */}
+            <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                1 · When Event Occurs
+              </p>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="min-w-0 space-y-1 sm:col-span-3">
+                  <Label className="text-xs text-muted-foreground">Rule Name</Label>
+                  <Input
+                    value={ruleName}
+                    onChange={(e) => setRuleName(e.target.value)}
+                    placeholder="e.g., Main Branch Merge Alert"
+                    className="bg-background/70"
+                  />
+                </div>
+                <div className="min-w-0 space-y-1 sm:col-span-2">
+                  <Label className="text-xs text-muted-foreground">Trigger Event</Label>
+                  <Select
+                    value={ruleEvent}
+                    onValueChange={(v) => setRuleEvent(v as AutomationEventType)}
+                  >
+                    <SelectTrigger className="w-full min-w-0 bg-background/70 [&>span]:truncate">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(EVENT_TYPE_LABELS).map(([val, label]) => (
+                        <SelectItem key={val} value={val}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <Label className="text-xs text-muted-foreground">Project Scope</Label>
+                  <Select value={ruleProjectId} onValueChange={setRuleProjectId}>
+                    <SelectTrigger className="w-full min-w-0 bg-background/70 [&>span]:truncate">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE">All Projects</SelectItem>
+                      {initialData.projects.map((p) => (
+                        <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
+                          {p.name} ({p.code})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Event</Label>
-                <Select
-                  value={ruleEvent}
-                  onValueChange={(v) => setRuleEvent(v as AutomationEventType)}
+
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowRuleConditions((v) => !v)}
+                  className="cursor-pointer text-xs font-medium text-brand-text hover:underline"
                 >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(EVENT_TYPE_LABELS).map(([val, label]) => (
-                      <SelectItem key={val} value={val}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Content Type</Label>
-                <Select
-                  value={ruleContentType}
-                  onValueChange={(v) => setRuleContentType(v as DeliveryContentType)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
-                      <SelectItem key={val} value={val}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Project Scope</Label>
-                <Select value={ruleProjectId} onValueChange={setRuleProjectId}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">All Projects</SelectItem>
-                    {initialData.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
-                        {p.name} ({p.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Subject</Label>
-              <Input value={ruleSubject} onChange={(e) => setRuleSubject(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Message</Label>
-              <Textarea rows={3} value={ruleBody} onChange={(e) => setRuleBody(e.target.value)} />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Destinations</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {activeDestinations.map((dest) => {
-                  const selected = ruleDestinationIds.includes(dest.id);
-                  return (
+                  {showRuleConditions
+                    ? "− Hide optional filters"
+                    : "+ Add branch / environment filters"}
+                </button>
+                {showRuleConditions && (
+                  <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+                    <Input
+                      value={ruleBranchCond}
+                      onChange={(e) => setRuleBranchCond(e.target.value)}
+                      placeholder="Branch (e.g. main)"
+                      className="h-8 bg-background/70 text-xs"
+                    />
+                    <Input
+                      value={ruleEnvCond}
+                      onChange={(e) => setRuleEnvCond(e.target.value)}
+                      placeholder="Env (e.g. production)"
+                      className="h-8 bg-background/70 text-xs"
+                    />
+                    <Input
+                      value={ruleSeverityCond}
+                      onChange={(e) => setRuleSeverityCond(e.target.value)}
+                      placeholder="Severity (e.g. high)"
+                      className="h-8 bg-background/70 text-xs"
+                    />
                     <button
-                      key={dest.id}
                       type="button"
-                      onClick={() =>
-                        setRuleDestinationIds((prev) =>
-                          prev.includes(dest.id)
-                            ? prev.filter((x) => x !== dest.id)
-                            : [...prev, dest.id],
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
-                        selected
-                          ? "border-primary bg-primary/10 font-medium text-foreground"
-                          : "border-border text-muted-foreground"
+                      onClick={() => setRuleOnlyFailure((v) => !v)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 justify-self-start rounded-md border px-2.5 py-1 text-xs transition-colors sm:col-span-3 ${
+                        ruleOnlyFailure
+                          ? "border-destructive/40 bg-destructive/10 font-medium text-destructive"
+                          : "border-border bg-background/60 text-muted-foreground"
                       }`}
                     >
-                      <ChannelIcon channel={dest.channelType} />
-                      <span>{dest.name}</span>
+                      {ruleOnlyFailure ? "✓ " : ""}Only trigger on failure status
                     </button>
-                  );
-                })}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowRuleConditions((v) => !v)}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                {showRuleConditions ? "− Hide conditions" : "+ Add conditions (branch, env, failure)"}
-              </button>
-              {showRuleConditions && (
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <Input
-                    value={ruleBranchCond}
-                    onChange={(e) => setRuleBranchCond(e.target.value)}
-                    placeholder="Branch (main)"
-                    className="h-8 text-xs"
-                  />
-                  <Input
-                    value={ruleEnvCond}
-                    onChange={(e) => setRuleEnvCond(e.target.value)}
-                    placeholder="Env (production)"
-                    className="h-8 text-xs"
-                  />
-                  <Input
-                    value={ruleSeverityCond}
-                    onChange={(e) => setRuleSeverityCond(e.target.value)}
-                    placeholder="Severity (high)"
-                    className="h-8 text-xs"
-                  />
-                  <label className="flex cursor-pointer items-center gap-2 text-xs sm:col-span-3">
-                    <input
-                      type="checkbox"
-                      checked={ruleOnlyFailure}
-                      onChange={(e) => setRuleOnlyFailure(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    Only trigger on failure status
-                  </label>
+            {/* 2. Delivery Channels */}
+            <div className="space-y-2.5 rounded-lg border border-border/70 bg-muted/20 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  2 · Notify Destinations
+                </p>
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  {ruleDestinationIds.length} selected
+                </span>
+              </div>
+
+              {activeDestinations.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No active Email or Teams destinations configured yet.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {activeDestinations.map((dest) => {
+                    const selected = ruleDestinationIds.includes(dest.id);
+                    return (
+                      <button
+                        key={dest.id}
+                        type="button"
+                        onClick={() =>
+                          setRuleDestinationIds((prev) =>
+                            prev.includes(dest.id)
+                              ? prev.filter((x) => x !== dest.id)
+                              : [...prev, dest.id],
+                          )
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                          selected
+                            ? "border-brand/40 bg-brand-subtle font-medium text-foreground"
+                            : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <ChannelIcon channel={dest.channelType} />
+                        <span>{dest.name}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
+
+            {/* 3. Message Template */}
+            <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  3 · Message Content
+                </p>
+                <div className="flex flex-wrap items-center gap-1">
+                  {["ProjectName", "Branch", "Version", "Repository"].map((token) => (
+                    <button
+                      key={token}
+                      type="button"
+                      onClick={() =>
+                        setRuleBody((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}{{${token}}}`)
+                      }
+                      className="cursor-pointer rounded border border-border bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                    >
+                      +{`{{${token}}}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 space-y-1">
+                  <Label className="text-xs text-muted-foreground">Content Type</Label>
+                  <Select
+                    value={ruleContentType}
+                    onValueChange={(v) => setRuleContentType(v as DeliveryContentType)}
+                  >
+                    <SelectTrigger className="w-full min-w-0 bg-background/70 [&>span]:truncate">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
+                        <SelectItem key={val} value={val}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <Label className="text-xs text-muted-foreground">Subject</Label>
+                  <Input
+                    value={ruleSubject}
+                    onChange={(e) => setRuleSubject(e.target.value)}
+                    className="bg-background/70"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">Message Body</Label>
+                <Textarea
+                  rows={3}
+                  value={ruleBody}
+                  onChange={(e) => setRuleBody(e.target.value)}
+                  className="bg-background/70"
+                />
+              </div>
+            </div>
           </div>
-          <DialogFooter className="flex items-center justify-between sm:justify-between">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={ruleRequireApproval}
-                onChange={(e) => setRuleRequireApproval(e.target.checked)}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              Require approval
-            </label>
+
+          <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2 sm:justify-between">
+            <button
+              type="button"
+              onClick={() => setRuleRequireApproval((v) => !v)}
+              className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                ruleRequireApproval
+                  ? "border-brand/40 bg-brand-subtle font-medium text-brand-text"
+                  : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {ruleRequireApproval ? "✓ " : ""}Require approval before sending
+            </button>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setRuleModalOpen(false)}>
                 Cancel

@@ -4,16 +4,20 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
   ExternalLink,
-  History,
+  FileText,
+  GitBranch,
+  GitPullRequest,
   Loader2,
+  Mail,
+  MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Send,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -22,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,22 +45,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import {
-  addManualChangeAction,
   collectChangesAction,
-  decideReleaseApprovalAction,
+  collectPrsIntoReleaseAction,
   deleteChangeAction,
+  fetchLatestMergedPrAction,
+  fetchRepoRefsAction,
   generateReleaseNotesAction,
   publishReleaseAction,
   retryPublicationAction,
-  submitReleaseReviewAction,
   updateChangeAction,
   updateReleaseNoteAction,
 } from "@/lib/actions/releases";
 import type {
+  LatestMergedPrResponse,
   ReleaseChangeCategory,
   ReleaseDetailRecord,
   ReleaseNoteAudience,
-  ReleaseNoteVisibility,
   ReleasesWorkspaceData,
 } from "@/lib/services/releases";
 
@@ -96,7 +101,6 @@ export function ReleaseDetailWorkspace({
   release,
   workspace,
   canEdit,
-  canApprove,
 }: {
   release: ReleaseDetailRecord;
   workspace: ReleasesWorkspaceData;
@@ -104,7 +108,7 @@ export function ReleaseDetailWorkspace({
   canApprove: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
-  const [activeTab, setActiveTab] = useState("notes");
+  const [activeTab, setActiveTab] = useState("changes");
   const [feedback, setFeedback] = useState<ToastMessage | null>(null);
 
   // Notes editor state
@@ -124,12 +128,41 @@ export function ReleaseDetailWorkspace({
   const [noteMarkdown, setNoteMarkdown] = useState(currentNote?.markdownContent ?? "");
   const [customInstructions, setCustomInstructions] = useState("");
 
-  // Manual change dialog
-  const [manualOpen, setManualOpen] = useState(false);
-  const [chgTitle, setChgTitle] = useState("");
-  const [chgDesc, setChgDesc] = useState("");
-  const [chgCat, setChgCat] = useState<ReleaseChangeCategory>("IMPROVEMENTS");
-  const [chgVis, setChgVis] = useState<ReleaseNoteVisibility>("INTERNAL_ONLY");
+  // Add PRs / Commits modal
+  const [addPrOpen, setAddPrOpen] = useState(false);
+  const [prLookupBranch, setPrLookupBranch] = useState(
+    release.sourceBranch || release.repository?.defaultBranch || "",
+  );
+  const [branchOptions, setBranchOptions] = useState<string[]>([]);
+  const [fetchedPrs, setFetchedPrs] = useState<LatestMergedPrResponse | null>(null);
+  const [pickedPrNumbers, setPickedPrNumbers] = useState<number[]>([]);
+  const [pickedCommitShas, setPickedCommitShas] = useState<string[]>([]);
+
+  // Order changes newest to oldest cleanly
+  const orderedChanges = useMemo(() => {
+    return [...release.changes].sort((a, b) => {
+      const timeDiff =
+        (b.createdAt ? new Date(b.createdAt).getTime() : 0) -
+        (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+      if (timeDiff !== 0) return timeDiff;
+      return (b.prNumber ?? 0) - (a.prNumber ?? 0);
+    });
+  }, [release.changes]);
+
+  const includedCount = useMemo(
+    () => release.changes.filter((c) => !c.isExcluded).length,
+    [release.changes],
+  );
+  const excludedCount = release.changes.length - includedCount;
+
+  const existingPrNumbers = useMemo(
+    () => new Set(release.changes.map((c) => c.prNumber).filter((n): n is number => n !== null)),
+    [release.changes],
+  );
+  const existingCommitShas = useMemo(
+    () => new Set(release.changes.map((c) => c.commitSha).filter((s): s is string => Boolean(s))),
+    [release.changes],
+  );
 
   const changelogPub = useMemo(
     () => release.publications.find((p) => p.targetType === "INTERNAL_CHANGELOG") ?? null,
@@ -149,7 +182,6 @@ export function ReleaseDetailWorkspace({
     return map;
   }, [release.publications]);
 
-  // Publish state — only default-check unpublished targets
   const [pubChangelog, setPubChangelog] = useState(
     !release.publications.some(
       (p) => p.targetType === "INTERNAL_CHANGELOG" && p.status === "PUBLISHED",
@@ -162,23 +194,16 @@ export function ReleaseDetailWorkspace({
       ),
   );
   const [pubDestIds, setPubDestIds] = useState<string[]>([]);
-  const [approvalComment, setApprovalComment] = useState("");
 
   const projectDestinations = useMemo(
-    () =>
-      workspace.destinations.filter(
-        (d) => d.project?.id === release.project.id || d.channelType === "MICROSOFT_TEAMS",
-      ),
+    () => workspace.destinations.filter((d) => d.project?.id === release.project.id),
     [workspace.destinations, release.project.id],
   );
-  const teamsDestinations = useMemo(
-    () => projectDestinations.filter((d) => d.channelType === "MICROSOFT_TEAMS"),
-    [projectDestinations],
-  );
-  const emailDestinations = useMemo(
-    () => projectDestinations.filter((d) => d.channelType === "EMAIL"),
-    [projectDestinations],
-  );
+
+  const selectedPublishCount =
+    (pubChangelog && changelogPub?.status !== "PUBLISHED" ? 1 : 0) +
+    (release.repository && pubGitHub && githubPub?.status !== "PUBLISHED" ? 1 : 0) +
+    pubDestIds.length;
 
   function syncNoteFields(note: ReleaseDetailRecord["notes"][number] | null) {
     setNoteTitle(note?.title ?? "");
@@ -202,27 +227,68 @@ export function ReleaseDetailWorkspace({
     });
   }
 
-  function handleAddManualChange(e: React.FormEvent) {
-    e.preventDefault();
-    if (!chgTitle.trim()) return;
-    startTransition(async () => {
-      const res = await addManualChangeAction(release.id, {
-        title: chgTitle.trim(),
-        description: chgDesc.trim() || null,
-        category: chgCat,
-        visibility: chgVis,
+  function handleOpenAddPrModal() {
+    setAddPrOpen(true);
+    setFetchedPrs(null);
+    setPickedPrNumbers([]);
+    setPickedCommitShas([]);
+    if (release.repository) {
+      startTransition(async () => {
+        const refs = await fetchRepoRefsAction(release.repository!.id);
+        if (refs.success && refs.data) {
+          setBranchOptions(refs.data.branches);
+        }
+        const prRes = await fetchLatestMergedPrAction(
+          release.repository!.id,
+          prLookupBranch || release.repository!.defaultBranch,
+        );
+        if (prRes.success && prRes.data) {
+          setFetchedPrs(prRes.data);
+          setPrLookupBranch(prRes.data.selectedBranch);
+        }
       });
-      if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to add change." });
+    }
+  }
+
+  function handleLoadPrsForBranch() {
+    if (!release.repository) return;
+    startTransition(async () => {
+      const res = await fetchLatestMergedPrAction(
+        release.repository!.id,
+        prLookupBranch || undefined,
+      );
+      if (!res.success || !res.data) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to load PRs for branch." });
         return;
       }
-      setManualOpen(false);
-      setChgTitle("");
-      setChgDesc("");
+      setFetchedPrs(res.data);
+      setPrLookupBranch(res.data.selectedBranch);
+      setPickedPrNumbers([]);
+      setPickedCommitShas([]);
     });
   }
 
-  function handleGenerateNotes() {
+  function handleAddPickedPrs() {
+    if (pickedPrNumbers.length === 0 && pickedCommitShas.length === 0) return;
+    startTransition(async () => {
+      const res = await collectPrsIntoReleaseAction(release.id, {
+        branch: prLookupBranch || undefined,
+        prNumbers: pickedPrNumbers,
+        commitShas: pickedCommitShas,
+      });
+      if (!res.success) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to add selected PRs." });
+        return;
+      }
+      setAddPrOpen(false);
+      setFeedback({
+        type: "success",
+        message: `Added ${res.data?.addedCount ?? 0} change(s) to this release.`,
+      });
+    });
+  }
+
+  function handleGenerateNotes(switchToNotesTab = false) {
     setFeedback(null);
     startTransition(async () => {
       const res = await generateReleaseNotesAction(release.id, {
@@ -234,6 +300,9 @@ export function ReleaseDetailWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "Release notes generated." });
+      if (switchToNotesTab) {
+        setActiveTab("notes");
+      }
     });
   }
 
@@ -290,25 +359,10 @@ export function ReleaseDetailWorkspace({
     });
   }
 
-  function handleDecideApproval(decision: "APPROVED" | "CHANGES_REQUESTED") {
-    startTransition(async () => {
-      const res = await decideReleaseApprovalAction(release.id, {
-        decision,
-        comment: approvalComment.trim() || null,
-        noteId: currentNote?.id ?? null,
-      });
-      if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to record decision." });
-        return;
-      }
-      setApprovalComment("");
-      setFeedback({ type: "success", message: `Decision recorded: ${decision}.` });
-    });
-  }
-
   return (
     <div className="space-y-6">
       <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Button size="sm" variant="outline" asChild>
@@ -321,7 +375,6 @@ export function ReleaseDetailWorkspace({
             {release.project.code} · {release.version}
           </Badge>
           <Badge variant="secondary">{release.environment}</Badge>
-          <Badge variant="outline">{release.status.replace(/_/g, " ")}</Badge>
           {release.sourceBranch && (
             <span className="font-mono">branch: {release.sourceBranch}</span>
           )}
@@ -330,13 +383,181 @@ export function ReleaseDetailWorkspace({
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList>
-          <TabsTrigger value="notes">Release Notes</TabsTrigger>
           <TabsTrigger value="changes">Changes</TabsTrigger>
+          <TabsTrigger value="notes">Release Notes</TabsTrigger>
           <TabsTrigger value="publish">Publish</TabsTrigger>
-          <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
 
-        {/* TAB 1: Release Notes Editor & AI Generator */}
+        {/* TAB 1: Changes First (Newest -> Oldest, Crisp Include/Exclude, Add PRs) */}
+        <TabsContent value="changes" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{includedCount} included</span>
+              {excludedCount > 0 && <span>· {excludedCount} excluded</span>}
+              <span>· newest first</span>
+            </div>
+
+            {canEdit && (
+              <div className="flex flex-wrap items-center gap-2">
+                {release.repository && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={handleOpenAddPrModal}
+                  >
+                    <GitPullRequest className="mr-1.5 h-3.5 w-3.5" />
+                    Add PRs
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" disabled={isPending} onClick={handleCollectChanges}>
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  Sync Branch
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={isPending || includedCount === 0}
+                  onClick={() => handleGenerateNotes(true)}
+                >
+                  {isPending ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Generate Release Notes
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {orderedChanges.length === 0 ? (
+            <EmptySection
+              icon={GitPullRequest}
+              title="No changes collected yet"
+              description="Add merged PRs or sync your branch to populate changes for this release."
+              action={
+                canEdit && release.repository ? (
+                  <Button size="sm" onClick={handleOpenAddPrModal}>
+                    <GitPullRequest className="mr-1.5 h-3.5 w-3.5" />
+                    Add PRs
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <HairlineList>
+              {orderedChanges.map((chg) => (
+                <div
+                  key={chg.id}
+                  className={`flex flex-col gap-3 px-4 py-3 text-xs transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                    chg.isExcluded ? "bg-muted/25" : "hover:bg-muted/20"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {chg.externalRef || chg.sourceType}
+                      </Badge>
+                      <span
+                        className={`font-medium ${
+                          chg.isExcluded
+                            ? "text-muted-foreground line-through"
+                            : "text-foreground"
+                        }`}
+                      >
+                        {chg.title}
+                      </span>
+                      {chg.isExcluded && (
+                        <Badge variant="secondary" className="text-[10px] text-muted-foreground">
+                          Excluded
+                        </Badge>
+                      )}
+                    </div>
+                    {chg.description && (
+                      <p className="line-clamp-2 text-[11px] text-muted-foreground">
+                        {chg.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {canEdit && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Select
+                        value={chg.category}
+                        onValueChange={(v) =>
+                          startTransition(async () => {
+                            await updateChangeAction(release.id, chg.id, {
+                              category: v as ReleaseChangeCategory,
+                            });
+                          })
+                        }
+                      >
+                        <SelectTrigger className="h-7 w-36 min-w-0 text-[11px] [&>span]:truncate">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CATEGORY_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={chg.isExcluded ? "outline" : "secondary"}
+                        disabled={isPending}
+                        onClick={() =>
+                          startTransition(async () => {
+                            await updateChangeAction(release.id, chg.id, {
+                              isExcluded: !chg.isExcluded,
+                            });
+                          })
+                        }
+                        className={`h-7 cursor-pointer px-2.5 text-[11px] ${
+                          chg.isExcluded
+                            ? "border-brand/40 text-brand-text hover:bg-brand-subtle"
+                            : "border-status-success/30 bg-status-success/10 text-status-success hover:bg-status-success/20"
+                        }`}
+                      >
+                        {chg.isExcluded ? (
+                          <>
+                            <Plus className="mr-1 h-3 w-3" />
+                            Include
+                          </>
+                        ) : (
+                          <>
+                            <Check className="mr-1 h-3 w-3" />
+                            Included
+                          </>
+                        )}
+                      </Button>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={isPending}
+                        className="h-7 w-7 p-0 text-destructive"
+                        onClick={() =>
+                          startTransition(async () => {
+                            await deleteChangeAction(release.id, chg.id);
+                          })
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </HairlineList>
+          )}
+        </TabsContent>
+
+        {/* TAB 2: Release Notes Editor & AI Generator (No review workflow clutter) */}
         <TabsContent value="notes" className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-border bg-card p-4">
             <div className="grid flex-1 gap-3 sm:grid-cols-2">
@@ -373,7 +594,7 @@ export function ReleaseDetailWorkspace({
               </div>
             </div>
             {canEdit && (
-              <Button size="sm" disabled={isPending} onClick={handleGenerateNotes}>
+              <Button size="sm" disabled={isPending} onClick={() => handleGenerateNotes(false)}>
                 {isPending ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 ) : (
@@ -388,10 +609,10 @@ export function ReleaseDetailWorkspace({
             <EmptySection
               icon={Sparkles}
               title="No release notes generated yet"
-              description="Collect changes or click Generate Release Notes above to produce structured Markdown notes."
+              description="Include the changes you want in the Changes tab, then click Generate Release Notes."
               action={
                 canEdit ? (
-                  <Button size="sm" disabled={isPending} onClick={handleGenerateNotes}>
+                  <Button size="sm" disabled={isPending} onClick={() => handleGenerateNotes(false)}>
                     Generate Release Notes
                   </Button>
                 ) : undefined
@@ -419,16 +640,9 @@ export function ReleaseDetailWorkspace({
               </div>
 
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs">
-                    Markdown Release Notes (v{currentNote.versionNumber})
-                  </Label>
-                  {currentNote.isApproved && (
-                    <Badge variant="outline" className="text-[10px] text-emerald-600">
-                      Approved
-                    </Badge>
-                  )}
-                </div>
+                <Label className="text-xs">
+                  Markdown Release Notes (v{currentNote.versionNumber})
+                </Label>
                 <Textarea
                   rows={16}
                   value={noteMarkdown}
@@ -439,226 +653,28 @@ export function ReleaseDetailWorkspace({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {canEdit && (
-                    <Button size="sm" disabled={isPending} onClick={handleSaveNote}>
-                      <Save className="mr-1.5 h-3.5 w-3.5" />
-                      Save Changes
-                    </Button>
-                  )}
-                  {canEdit && release.status !== "UNDER_REVIEW" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={isPending}
-                      onClick={() =>
-                        startTransition(async () => {
-                          await submitReleaseReviewAction(release.id);
-                        })
-                      }
-                    >
-                      Submit for Review
-                    </Button>
-                  )}
-                </div>
-
-                {canApprove && (
-                  <div className="flex items-center gap-2">
-                    <Input
-                      value={approvalComment}
-                      onChange={(e) => setApprovalComment(e.target.value)}
-                      placeholder="Review note..."
-                      className="h-8 w-44 text-xs"
-                    />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={isPending}
-                      onClick={() => handleDecideApproval("APPROVED")}
-                    >
-                      <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-                      Approve
-                    </Button>
-                  </div>
+                {canEdit && (
+                  <Button size="sm" disabled={isPending} onClick={handleSaveNote}>
+                    <Save className="mr-1.5 h-3.5 w-3.5" />
+                    Save Changes
+                  </Button>
                 )}
+                <Button size="sm" variant="outline" onClick={() => setActiveTab("publish")}>
+                  <Send className="mr-1.5 h-3.5 w-3.5" />
+                  Continue to Publish
+                </Button>
               </div>
             </div>
           )}
         </TabsContent>
 
-        {/* TAB 2: Collected Changes */}
-        <TabsContent value="changes" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">
-              {release.changes.length} collected change(s) included in this release.
-            </p>
-            {canEdit && (
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="outline" disabled={isPending} onClick={handleCollectChanges}>
-                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                  Collect GitHub &amp; Azure Changes
-                </Button>
-                <Button size="sm" onClick={() => setManualOpen(true)}>
-                  <Plus className="mr-1.5 h-3.5 w-3.5" />
-                  Add Manual Change
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {release.changes.length === 0 ? (
-            <EmptySection
-              icon={RefreshCw}
-              title="No changes collected yet"
-              description="Collect merged PRs, commits, and Azure work items or add manual entries."
-            />
-          ) : (
-            <HairlineList>
-              {release.changes.map((chg) => (
-                <div
-                  key={chg.id}
-                  className={`flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${
-                    chg.isExcluded ? "opacity-50" : ""
-                  }`}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="font-mono text-[10px]">
-                        {chg.externalRef || chg.sourceType}
-                      </Badge>
-                      <span className="font-medium text-foreground">{chg.title}</span>
-                    </div>
-                    {chg.description && (
-                      <p className="line-clamp-2 text-[11px] text-muted-foreground">
-                        {chg.description}
-                      </p>
-                    )}
-                  </div>
-                  {canEdit && (
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Select
-                        value={chg.category}
-                        onValueChange={(v) =>
-                          startTransition(async () => {
-                            await updateChangeAction(release.id, chg.id, {
-                              category: v as ReleaseChangeCategory,
-                            });
-                          })
-                        }
-                      >
-                        <SelectTrigger className="h-7 w-36 min-w-0 text-[11px] [&>span]:truncate">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {CATEGORY_OPTIONS.map((opt) => (
-                            <SelectItem key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-[11px]"
-                        onClick={() =>
-                          startTransition(async () => {
-                            await updateChangeAction(release.id, chg.id, {
-                              isExcluded: !chg.isExcluded,
-                            });
-                          })
-                        }
-                      >
-                        {chg.isExcluded ? "Include" : "Exclude"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 w-7 p-0 text-destructive"
-                        onClick={() =>
-                          startTransition(async () => {
-                            await deleteChangeAction(release.id, chg.id);
-                          })
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </HairlineList>
-          )}
-        </TabsContent>
-
-        {/* TAB 3: Publish */}
-        <TabsContent value="publish" className="space-y-6">
-          {/* Signal Summary Strip */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                label: "Microsoft Teams",
-                doneCount: teamsDestinations.filter(
-                  (d) => destPubMap.get(d.id)?.status === "PUBLISHED",
-                ).length,
-                totalCount: teamsDestinations.length,
-                emptyText: "No channels linked",
-              },
-              {
-                label: "GitHub Releases",
-                doneCount: githubPub?.status === "PUBLISHED" ? 1 : 0,
-                totalCount: release.repository ? 1 : 0,
-                failed: githubPub?.status === "FAILED",
-                emptyText: "No repo linked",
-              },
-              {
-                label: "Email Lists",
-                doneCount: emailDestinations.filter(
-                  (d) => destPubMap.get(d.id)?.status === "PUBLISHED",
-                ).length,
-                totalCount: emailDestinations.length,
-                emptyText: "No email lists",
-              },
-              {
-                label: "Changelog",
-                doneCount: changelogPub?.status === "PUBLISHED" ? 1 : 0,
-                totalCount: 1,
-                emptyText: "Not published",
-              },
-            ].map((sig) => (
-              <div
-                key={sig.label}
-                className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3 text-xs"
-              >
-                <span className="font-medium text-muted-foreground">{sig.label}</span>
-                {sig.totalCount === 0 ? (
-                  <span className="text-[11px] text-muted-foreground">{sig.emptyText}</span>
-                ) : sig.failed ? (
-                  <Badge variant="destructive" className="text-[10px]">
-                    Failed
-                  </Badge>
-                ) : sig.doneCount > 0 ? (
-                  <Badge
-                    variant="outline"
-                    className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
-                  >
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {sig.totalCount > 1 ? `${sig.doneCount}/${sig.totalCount} Sent` : "Published"}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                    Not Sent
-                  </Badge>
-                )}
-              </div>
-            ))}
-          </div>
-
+        {/* TAB 3: Clean Publish Workspace (Top Publish Bar + Interactive Targets) */}
+        <TabsContent value="publish" className="space-y-5">
           {!currentNote ? (
             <EmptySection
               icon={Sparkles}
               title="Generate release notes first"
-              description="Generate or write release notes in the Release Notes tab before publishing."
+              description="Generate release notes from your selected PRs before publishing."
               action={
                 <Button size="sm" onClick={() => setActiveTab("notes")}>
                   Go to Release Notes
@@ -667,36 +683,198 @@ export function ReleaseDetailWorkspace({
             />
           ) : (
             <div className="space-y-5">
-              {/* 1. Microsoft Teams Channels */}
-              <div className="space-y-3 rounded-lg border border-border bg-card p-5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold">Microsoft Teams Channels</h3>
-                    <p className="text-muted-foreground">
-                      Post formatted Adaptive Card release notes directly to Teams.
-                    </p>
-                  </div>
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href={`/projects/${release.project.id}?tab=channels`}>
-                      Manage Channels
-                    </Link>
-                  </Button>
+              {/* Top Publish Action Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-semibold text-foreground">
+                    Publish: {currentNote.title}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {selectedPublishCount} destination{selectedPublishCount === 1 ? "" : "s"} selected
+                  </p>
                 </div>
 
-                {teamsDestinations.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-border px-3 py-3 text-muted-foreground">
-                    No Microsoft Teams channels connected yet. Add one in{" "}
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    disabled={isPending || selectedPublishCount === 0}
+                    onClick={() => handlePublish()}
+                  >
+                    {isPending ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Publish Selected ({selectedPublishCount})
+                  </Button>
+                )}
+              </div>
+
+              {/* Section 1: Repository & Changelog */}
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                <div className="border-b border-border/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  GitHub &amp; Changelog
+                </div>
+                <div className="divide-y divide-border/60 text-xs">
+                  {release.repository && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                      <button
+                        type="button"
+                        disabled={githubPub?.status === "PUBLISHED" || !canEdit}
+                        onClick={() => setPubGitHub((v) => !v)}
+                        className={`flex items-center gap-3 text-left ${
+                          githubPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            githubPub?.status === "PUBLISHED" || pubGitHub
+                              ? "border-brand bg-brand text-brand-foreground"
+                              : "border-border bg-background"
+                          }`}
+                        >
+                          {(githubPub?.status === "PUBLISHED" || pubGitHub) && (
+                            <Check className="h-3 w-3" />
+                          )}
+                        </span>
+                        <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+                        <div>
+                          <span className="font-medium text-foreground">
+                            GitHub Releases ({release.repository.fullName})
+                          </span>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            Tag: {release.targetTag || `v${release.version}`}
+                          </p>
+                          {githubPub?.status === "FAILED" && githubPub.errorMessage && (
+                            <p className="text-[11px] text-destructive">{githubPub.errorMessage}</p>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        {githubPub?.status === "PUBLISHED" ? (
+                          <>
+                            {githubPub.externalUrl && (
+                              <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" asChild>
+                                <a href={githubPub.externalUrl} target="_blank" rel="noreferrer">
+                                  View Release <ExternalLink className="ml-1 h-3 w-3" />
+                                </a>
+                              </Button>
+                            )}
+                            <Badge
+                              variant="outline"
+                              className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                            >
+                              <CheckCircle2 className="mr-1 h-3 w-3" />
+                              Published
+                            </Badge>
+                            {canEdit && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2.5 text-[11px]"
+                                disabled={isPending}
+                                onClick={() => handlePublish({ github: true })}
+                              >
+                                Update
+                              </Button>
+                            )}
+                          </>
+                        ) : githubPub?.status === "FAILED" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-[11px]"
+                            disabled={isPending}
+                            onClick={() =>
+                              startTransition(async () => {
+                                await retryPublicationAction(release.id, githubPub.id);
+                              })
+                            }
+                          >
+                            <RotateCcw className="mr-1 h-3 w-3" />
+                            Retry
+                          </Button>
+                        ) : (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                            Ready
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    <button
+                      type="button"
+                      disabled={changelogPub?.status === "PUBLISHED" || !canEdit}
+                      onClick={() => setPubChangelog((v) => !v)}
+                      className={`flex items-center gap-3 text-left ${
+                        changelogPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          changelogPub?.status === "PUBLISHED" || pubChangelog
+                            ? "border-brand bg-brand text-brand-foreground"
+                            : "border-border bg-background"
+                        }`}
+                      >
+                        {(changelogPub?.status === "PUBLISHED" || pubChangelog) && (
+                          <Check className="h-3 w-3" />
+                        )}
+                      </span>
+                      <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="font-medium text-foreground">
+                        Internal Engineering Changelog
+                      </span>
+                    </button>
+
+                    {changelogPub?.status === "PUBLISHED" ? (
+                      <Badge
+                        variant="outline"
+                        className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
+                      >
+                        <CheckCircle2 className="mr-1 h-3 w-3" />
+                        Published
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Ready
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Project Teams Channels & Email Recipients */}
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Teams Channels &amp; Email Recipients
+                  </span>
+                  <Link
+                    href={`/projects/${release.project.id}?tab=channels`}
+                    className="text-xs font-medium text-brand-text hover:underline"
+                  >
+                    Manage Channels &amp; Emails →
+                  </Link>
+                </div>
+
+                {projectDestinations.length === 0 ? (
+                  <p className="px-4 py-4 text-xs text-muted-foreground">
+                    No Teams channels or Email lists linked to {release.project.name} yet.{" "}
                     <Link
                       href={`/projects/${release.project.id}?tab=channels`}
-                      className="font-medium text-primary hover:underline"
+                      className="font-medium text-brand-text hover:underline"
                     >
-                      {release.project.name} &rarr; Channels &amp; Emails
+                      Add channels or emails
                     </Link>
                     .
                   </p>
                 ) : (
-                  <HairlineList>
-                    {teamsDestinations.map((dest) => {
+                  <div className="divide-y divide-border/60 text-xs">
+                    {projectDestinations.map((dest) => {
                       const pub = destPubMap.get(dest.id);
                       const isDone = pub?.status === "PUBLISHED";
                       const isFailed = pub?.status === "FAILED";
@@ -707,42 +885,51 @@ export function ReleaseDetailWorkspace({
                           key={dest.id}
                           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                         >
-                          <label
-                            className={`flex items-center gap-2.5 ${
+                          <button
+                            type="button"
+                            disabled={isDone || !canEdit}
+                            onClick={() =>
+                              setPubDestIds((prev) =>
+                                checked
+                                  ? prev.filter((x) => x !== dest.id)
+                                  : [...prev, dest.id],
+                              )
+                            }
+                            className={`flex items-center gap-3 text-left ${
                               isDone ? "cursor-default" : "cursor-pointer"
                             }`}
                           >
-                            <input
-                              type="checkbox"
-                              disabled={isDone || !canEdit}
-                              checked={isDone ? true : checked}
-                              onChange={() =>
-                                setPubDestIds((prev) =>
-                                  checked
-                                    ? prev.filter((x) => x !== dest.id)
-                                    : [...prev, dest.id],
-                                )
-                              }
-                            />
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                isDone || checked
+                                  ? "border-brand bg-brand text-brand-foreground"
+                                  : "border-border bg-background"
+                              }`}
+                            >
+                              {(isDone || checked) && <Check className="h-3 w-3" />}
+                            </span>
+                            {dest.channelType === "EMAIL" ? (
+                              <Mail className="h-3.5 w-3.5 text-status-info" />
+                            ) : (
+                              <MessageSquare className="h-3.5 w-3.5 text-brand-text" />
+                            )}
                             <div>
                               <span className="font-medium text-foreground">{dest.name}</span>
-                              {dest.project && (
-                                <span className="ml-2 text-[11px] text-muted-foreground">
-                                  ({dest.project.code})
-                                </span>
-                              )}
+                              <span className="ml-2 text-[11px] text-muted-foreground">
+                                {dest.channelType === "EMAIL" ? "Email" : "Microsoft Teams"}
+                              </span>
                               {isFailed && pub?.errorMessage && (
                                 <p className="text-[11px] text-destructive">{pub.errorMessage}</p>
                               )}
                             </div>
-                          </label>
+                          </button>
 
                           <div className="flex items-center gap-2">
                             {isDone ? (
                               <>
                                 <Badge
                                   variant="outline"
-                                  className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                                  className="border-status-success/30 bg-status-success/10 text-[10px] text-status-success"
                                 >
                                   <CheckCircle2 className="mr-1 h-3 w-3" />
                                   Sent {pub?.publishedAt ? `· ${formatDateTime(pub.publishedAt)}` : ""}
@@ -790,331 +977,177 @@ export function ReleaseDetailWorkspace({
                         </div>
                       );
                     })}
-                  </HairlineList>
-                )}
-              </div>
-
-              {/* 2. Email Lists, GitHub Releases & Changelog */}
-              <div className="space-y-3 rounded-lg border border-border bg-card p-5 text-xs">
-                <h3 className="text-sm font-semibold">GitHub Releases, Email &amp; Changelog</h3>
-
-                <HairlineList>
-                  {/* GitHub Release Row */}
-                  {release.repository && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                      <label
-                        className={`flex items-center gap-2.5 ${
-                          githubPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={githubPub?.status === "PUBLISHED" || !canEdit}
-                          checked={githubPub?.status === "PUBLISHED" ? true : pubGitHub}
-                          onChange={(e) => setPubGitHub(e.target.checked)}
-                        />
-                        <div>
-                          <span className="font-medium text-foreground">
-                            GitHub Releases ({release.repository.fullName})
-                          </span>
-                          <p className="font-mono text-[11px] text-muted-foreground">
-                            Tag: {release.targetTag || `v${release.version}`}
-                          </p>
-                          {githubPub?.status === "FAILED" && githubPub.errorMessage && (
-                            <p className="text-[11px] text-destructive">{githubPub.errorMessage}</p>
-                          )}
-                        </div>
-                      </label>
-                      <div className="flex items-center gap-2">
-                        {githubPub?.status === "PUBLISHED" ? (
-                          <>
-                            {githubPub.externalUrl && (
-                              <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" asChild>
-                                <a href={githubPub.externalUrl} target="_blank" rel="noreferrer">
-                                  View Release <ExternalLink className="ml-1 h-3 w-3" />
-                                </a>
-                              </Button>
-                            )}
-                            <Badge
-                              variant="outline"
-                              className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
-                            >
-                              <CheckCircle2 className="mr-1 h-3 w-3" />
-                              Published
-                            </Badge>
-                            {canEdit && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px]"
-                                disabled={isPending}
-                                onClick={() => handlePublish({ github: true })}
-                              >
-                                Update
-                              </Button>
-                            )}
-                          </>
-                        ) : githubPub?.status === "FAILED" ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2.5 text-[11px]"
-                            disabled={isPending}
-                            onClick={() =>
-                              startTransition(async () => {
-                                await retryPublicationAction(release.id, githubPub.id);
-                              })
-                            }
-                          >
-                            <RotateCcw className="mr-1 h-3 w-3" />
-                            Retry
-                          </Button>
-                        ) : (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                            Not Published
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Project Email Lists */}
-                  {emailDestinations.map((dest) => {
-                    const pub = destPubMap.get(dest.id);
-                    const isDone = pub?.status === "PUBLISHED";
-                    const isFailed = pub?.status === "FAILED";
-                    const checked = pubDestIds.includes(dest.id);
-
-                    return (
-                      <div
-                        key={dest.id}
-                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                      >
-                        <label
-                          className={`flex items-center gap-2.5 ${
-                            isDone ? "cursor-default" : "cursor-pointer"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={isDone || !canEdit}
-                            checked={isDone ? true : checked}
-                            onChange={() =>
-                              setPubDestIds((prev) =>
-                                checked ? prev.filter((x) => x !== dest.id) : [...prev, dest.id],
-                              )
-                            }
-                          />
-                          <div>
-                            <span className="font-medium text-foreground">Email: {dest.name}</span>
-                            {isFailed && pub?.errorMessage && (
-                              <p className="text-[11px] text-destructive">{pub.errorMessage}</p>
-                            )}
-                          </div>
-                        </label>
-                        <div className="flex items-center gap-2">
-                          {isDone ? (
-                            <>
-                              <Badge
-                                variant="outline"
-                                className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
-                              >
-                                <CheckCircle2 className="mr-1 h-3 w-3" />
-                                Sent
-                              </Badge>
-                              {canEdit && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 px-2.5 text-[11px]"
-                                  disabled={isPending}
-                                  onClick={() => handlePublish({ destinationId: dest.id })}
-                                >
-                                  Re-send
-                                </Button>
-                              )}
-                            </>
-                          ) : isFailed && pub ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2.5 text-[11px]"
-                              disabled={isPending}
-                              onClick={() =>
-                                startTransition(async () => {
-                                  await retryPublicationAction(release.id, pub.id);
-                                })
-                              }
-                            >
-                              <RotateCcw className="mr-1 h-3 w-3" />
-                              Retry
-                            </Button>
-                          ) : (
-                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                              Not Sent
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* Internal Changelog Row */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                    <label
-                      className={`flex items-center gap-2.5 ${
-                        changelogPub?.status === "PUBLISHED" ? "cursor-default" : "cursor-pointer"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={changelogPub?.status === "PUBLISHED" || !canEdit}
-                        checked={changelogPub?.status === "PUBLISHED" ? true : pubChangelog}
-                        onChange={(e) => setPubChangelog(e.target.checked)}
-                      />
-                      <span className="font-medium text-foreground">
-                        Internal Engineering Changelog
-                      </span>
-                    </label>
-                    {changelogPub?.status === "PUBLISHED" ? (
-                      <Badge
-                        variant="outline"
-                        className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
-                      >
-                        <CheckCircle2 className="mr-1 h-3 w-3" />
-                        Published
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                        Not Published
-                      </Badge>
-                    )}
-                  </div>
-                </HairlineList>
-
-                {canEdit && (
-                  <div className="flex items-center justify-end pt-2">
-                    <Button
-                      size="sm"
-                      disabled={
-                        isPending ||
-                        (!pubChangelog && !pubGitHub && pubDestIds.length === 0)
-                      }
-                      onClick={() => handlePublish()}
-                    >
-                      {isPending ? (
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Send className="mr-1.5 h-3.5 w-3.5" />
-                      )}
-                      Publish Selected
-                    </Button>
                   </div>
                 )}
               </div>
             </div>
-          )}
-        </TabsContent>
-
-        {/* TAB 4: Activity History */}
-        <TabsContent value="history">
-          {release.activities.length === 0 ? (
-            <EmptySection
-              icon={History}
-              title="No activity yet"
-              description="Release actions appear here."
-            />
-          ) : (
-            <HairlineList>
-              {release.activities.map((act) => (
-                <div
-                  key={act.id}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                >
-                  <div>
-                    <p className="font-medium">{act.summary}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {act.actor?.name ?? "System"} · {act.action}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {formatDateTime(act.createdAt)}
-                  </span>
-                </div>
-              ))}
-            </HairlineList>
           )}
         </TabsContent>
       </Tabs>
 
-      {/* Add Manual Change Dialog */}
-      <Dialog open={manualOpen} onOpenChange={setManualOpen}>
-        <DialogContent className="sm:max-w-md">
+      {/* Add PRs / Past Changes Modal */}
+      <Dialog open={addPrOpen} onOpenChange={setAddPrOpen}>
+        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Add Manual Change</DialogTitle>
+            <DialogTitle>Add Past PRs &amp; Commits</DialogTitle>
+            <DialogDescription>
+              Pick a branch and select merged PRs or commits to add into this release.
+            </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleAddManualChange} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label>Title</Label>
-              <Input
-                value={chgTitle}
-                onChange={(e) => setChgTitle(e.target.value)}
-                placeholder="Updated production environment configuration"
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Description</Label>
-              <Textarea
-                rows={2}
-                value={chgDesc}
-                onChange={(e) => setChgDesc(e.target.value)}
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Category</Label>
-                <Select
-                  value={chgCat}
-                  onValueChange={(v) => setChgCat(v as ReleaseChangeCategory)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
+
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-48 flex-1 space-y-1">
+                <Label className="text-xs text-muted-foreground">Branch</Label>
+                <Select value={prLookupBranch} onValueChange={setPrLookupBranch}>
+                  <SelectTrigger className="h-9 w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                    <SelectValue placeholder="Choose branch" />
                   </SelectTrigger>
                   <SelectContent>
-                    {CATEGORY_OPTIONS.map((c) => (
-                      <SelectItem key={c.value} value={c.value}>
-                        {c.label}
+                    {(branchOptions.length > 0 ? branchOptions : [prLookupBranch]).map((b) => (
+                      <SelectItem key={b} value={b}>
+                        {b}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label>Visibility</Label>
-                <Select
-                  value={chgVis}
-                  onValueChange={(v) => setChgVis(v as ReleaseNoteVisibility)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="INTERNAL_ONLY">Internal Only</SelectItem>
-                    <SelectItem value="PUBLIC">Public</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleLoadPrsForBranch}
+              >
+                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Load PRs
+              </Button>
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setManualOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending}>
-                Add Change
-              </Button>
-            </DialogFooter>
-          </form>
+
+            {fetchedPrs && (
+              <div className="space-y-3">
+                {fetchedPrs.recentMergedPrs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-foreground">
+                      Merged PRs targeting {fetchedPrs.selectedBranch}
+                    </p>
+                    <div className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-card">
+                      {fetchedPrs.recentMergedPrs.map((pr) => {
+                        const alreadyIn = existingPrNumbers.has(pr.number);
+                        const checked = pickedPrNumbers.includes(pr.number);
+                        return (
+                          <button
+                            key={pr.number}
+                            type="button"
+                            disabled={alreadyIn}
+                            onClick={() =>
+                              setPickedPrNumbers((prev) =>
+                                checked
+                                  ? prev.filter((n) => n !== pr.number)
+                                  : [...prev, pr.number],
+                              )
+                            }
+                            className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs ${
+                              alreadyIn
+                                ? "cursor-default bg-muted/30 text-muted-foreground"
+                                : "cursor-pointer hover:bg-muted/30"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  alreadyIn || checked
+                                    ? "border-brand bg-brand text-brand-foreground"
+                                    : "border-border bg-background"
+                                }`}
+                              >
+                                {(alreadyIn || checked) && <Check className="h-3 w-3" />}
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                                #{pr.number}
+                              </span>
+                              <span className="truncate font-medium">{pr.title}</span>
+                            </div>
+                            {alreadyIn ? (
+                              <Badge variant="outline" className="text-[10px]">
+                                Already added
+                              </Badge>
+                            ) : (
+                              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                                @{pr.author}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {fetchedPrs.recentCommits.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-foreground">
+                      Recent Direct Commits on {fetchedPrs.selectedBranch}
+                    </p>
+                    <div className="max-h-40 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-card">
+                      {fetchedPrs.recentCommits.map((c) => {
+                        const alreadyIn = existingCommitShas.has(c.sha);
+                        const checked = pickedCommitShas.includes(c.sha);
+                        return (
+                          <button
+                            key={c.sha}
+                            type="button"
+                            disabled={alreadyIn}
+                            onClick={() =>
+                              setPickedCommitShas((prev) =>
+                                checked
+                                  ? prev.filter((s) => s !== c.sha)
+                                  : [...prev, c.sha],
+                              )
+                            }
+                            className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs ${
+                              alreadyIn
+                                ? "cursor-default bg-muted/30 text-muted-foreground"
+                                : "cursor-pointer hover:bg-muted/30"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  alreadyIn || checked
+                                    ? "border-brand bg-brand text-brand-foreground"
+                                    : "border-border bg-background"
+                                }`}
+                              >
+                                {(alreadyIn || checked) && <Check className="h-3 w-3" />}
+                              </span>
+                              <span className="truncate font-medium">{c.message}</span>
+                            </div>
+                            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                              {alreadyIn ? "Added" : c.shortSha}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAddPrOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isPending || (pickedPrNumbers.length === 0 && pickedCommitShas.length === 0)}
+              onClick={handleAddPickedPrs}
+            >
+              {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Add Selected ({pickedPrNumbers.length + pickedCommitShas.length})
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -2,20 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Check,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  FlaskConical,
-  FolderKanban,
-  GitBranch,
-  Loader2,
-  Play,
-  RefreshCw,
-  ScanSearch,
-  Sparkles,
-} from "lucide-react";
+import { Check, Copy, ExternalLink, FlaskConical, Loader2, Play, RefreshCw, ScanSearch, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
+import { WorkspaceScopeBar } from "@/components/shared/workspace-scope-bar";
 import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
 import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import { qaStatusBadgeClass, qaStatusDotClass } from "@/components/qa/qa-status-styles";
@@ -336,81 +324,45 @@ export function QaWorkspace({
       <FloatingToast toast={toast} onDismiss={() => setToast(null)} />
 
       {/* Clean Inline Context Bar — Project -> Repository */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" />
-            <Select value={activeProject?.id ?? ""} onValueChange={handleSelectProject}>
-              <SelectTrigger className="h-8 w-52 min-w-0 bg-card text-xs font-medium [&>span]:truncate">
-                <SelectValue placeholder="Select project" />
-              </SelectTrigger>
-              <SelectContent>
-                {data.projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
-
-          <div className="flex items-center gap-1.5">
-            <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-            <Select
-              value={activeRepo?.id ?? "NONE"}
-              onValueChange={(v) => v !== "NONE" && handleSelectRepo(v)}
-              disabled={projectRepos.length === 0}
-            >
-              <SelectTrigger className="h-8 w-60 min-w-0 bg-card font-mono text-xs [&>span]:truncate">
-                <SelectValue placeholder="No repository linked" />
-              </SelectTrigger>
-              <SelectContent>
-                {projectRepos.length === 0 ? (
-                  <SelectItem value="NONE">No repositories linked</SelectItem>
+      <WorkspaceScopeBar
+        projects={data.projects}
+        selectedProjectId={activeProject?.id ?? ""}
+        onSelectProject={handleSelectProject}
+        repositories={projectRepos}
+        selectedRepoId={activeRepo?.id ?? "NONE"}
+        onSelectRepo={(v) => handleSelectRepo(v)}
+        actions={
+          canWriteQa && activeRepo ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={detectingTests || isPending}
+                onClick={() => void handleDetectTests()}
+              >
+                {detectingTests ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  projectRepos.map((r) => (
-                    <SelectItem key={r.id} value={r.id}>
-                      {r.fullName}
-                    </SelectItem>
-                  ))
+                  <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
                 )}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {canWriteQa && activeRepo && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={detectingTests || isPending}
-              onClick={() => void handleDetectTests()}
-            >
-              {detectingTests ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Detect Tests
-            </Button>
-            <Button
-              size="sm"
-              disabled={isPending || detectingTests}
-              onClick={handleSyncLatestRepoCiRuns}
-            >
-              {isPending ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Sync CI Runs
-            </Button>
-          </div>
-        )}
-      </div>
+                Detect Tests
+              </Button>
+              <Button
+                size="sm"
+                disabled={isPending || detectingTests}
+                onClick={handleSyncLatestRepoCiRuns}
+              >
+                {isPending ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Sync CI Runs
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
 
       {/* Focused 3-Metric Strip */}
       <MetricStrip

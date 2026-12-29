@@ -53,6 +53,9 @@ export async function createReleaseFromPrAction(input: {
   repositoryId: string;
   branch: string;
   prNumber?: number | null;
+  prNumbers?: number[];
+  commitShas?: string[];
+  generateNotesNow?: boolean;
   version?: string | null;
   name?: string | null;
   environment?: ProjectReleaseEnvironment | null;
@@ -60,6 +63,29 @@ export async function createReleaseFromPrAction(input: {
   try {
     const session = await requireAuthSession();
     const data = await apiPost<{ id: string }>("/releases/from-pr", input, session.accessToken);
+    revalidatePath("/releases");
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function collectPrsIntoReleaseAction(
+  releaseId: string,
+  input: {
+    branch?: string;
+    prNumbers: number[];
+    commitShas: string[];
+  },
+): Promise<ReleaseActionResult<{ addedCount: number }>> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiPost<{ addedCount: number }>(
+      `/releases/${releaseId}/collect-prs`,
+      input,
+      session.accessToken,
+    );
+    revalidatePath(`/releases/${releaseId}`);
     revalidatePath("/releases");
     return { success: true, data };
   } catch (err) {

@@ -162,6 +162,7 @@ export interface ReleaseChangeRecord {
   workItemId: number | null;
   isManual: boolean;
   isExcluded: boolean;
+  createdAt?: string;
 }
 
 export interface ReleaseNoteVersionRecord {
@@ -273,6 +274,16 @@ export interface ReleasesWorkspaceData {
     githubWebhookId?: string | null;
   }>;
   destinations: ReleaseDestinationRef[];
+  automationRules?: Array<{
+    id: string;
+    name: string;
+    eventType: string;
+    isActive: boolean;
+    projectId: string | null;
+    destinations: Array<{
+      destination: { id: string; name: string; channelType: DeliveryChannelType };
+    }>;
+  }>;
 }
 
 export interface RepositoryRefsResponse {

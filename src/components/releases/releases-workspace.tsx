@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  ExternalLink,
+  Check,
   FolderKanban,
   GitBranch,
   GitPullRequest,
   Loader2,
+  Mail,
+  MessageSquare,
   Plus,
   RefreshCw,
   Rocket,
@@ -17,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Webhook,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,8 +44,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { useToast } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
+import { WorkspaceScopeBar } from "@/components/shared/workspace-scope-bar";
 import {
-  createReleaseAction,
   createReleaseFromPrAction,
   deleteReleaseAction,
   fetchLatestMergedPrAction,
@@ -52,9 +55,7 @@ import {
 } from "@/lib/actions/releases";
 import type {
   LatestMergedPrResponse,
-  ProjectReleaseEnvironment,
   ProjectReleaseStatus,
-  ProjectReleaseType,
   ReleasesWorkspaceData,
   ReleaseSummaryItem,
   RepositoryRefsResponse,
@@ -108,46 +109,42 @@ export function ReleasesWorkspace({
     if (msg) toast.showToast(msg);
   };
 
-  // Unified top-level Project scope driving every tab & modal
+  // Top Project & Repository Scope Bar
   const defaultProjectId = initialData.projects[0]?.id ?? "ALL";
   const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
+  const [selectedRepoId, setSelectedRepoId] = useState(
+    initialData.projects[0]?.repositories?.[0]?.id ?? "",
+  );
 
-  // Releases list filters
+  // Releases filters
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-
-  // Create Manual Release Dialog
-  const [createOpen, setCreateOpen] = useState(false);
-  const [relProjectId, setRelProjectId] = useState(initialData.projects[0]?.id ?? "");
-  const [relRepoId, setRelRepoId] = useState(
-    initialData.projects[0]?.repositories?.[0]?.id ?? "NONE",
-  );
-  const [relBranch, setRelBranch] = useState(
-    initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? "",
-  );
-  const [relName, setRelName] = useState("");
-  const [relVersion, setRelVersion] = useState("1.0.0");
-  const [relType, setRelType] = useState<ProjectReleaseType>("MINOR");
-  const [relEnv, setRelEnv] = useState<ProjectReleaseEnvironment>("PRODUCTION");
 
   // Live GitHub branches cache per repoId
   const [repoRefsMap, setRepoRefsMap] = useState<Record<string, RepositoryRefsResponse>>({});
 
-  // Fetch Latest Merged PR state scoped to the active project
-  const [prRepoId, setPrRepoId] = useState(
+  // PR-based New Release Modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [modalProjectId, setModalProjectId] = useState(initialData.projects[0]?.id ?? "");
+  const [modalRepoId, setModalRepoId] = useState(
     initialData.projects[0]?.repositories?.[0]?.id ?? "",
   );
-  const [prBranch, setPrBranch] = useState(
+  const [modalBranch, setModalBranch] = useState(
     initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? "",
   );
-  const [prNumberFilter, setPrNumberFilter] = useState<number | null>(null);
   const [fetchedPrData, setFetchedPrData] = useState<LatestMergedPrResponse | null>(null);
+  const [selectedPrNumbers, setSelectedPrNumbers] = useState<number[]>([]);
+  const [selectedCommitShas, setSelectedCommitShas] = useState<string[]>([]);
+  const [relName, setRelName] = useState("");
+  const [relVersion, setRelVersion] = useState("");
 
-  // Webhook Automation editing per repo
+  // Auto-release branch configuration per repo
   const [editingRepoId, setEditingRepoId] = useState<string | null>(null);
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
+  const [autoPublishGh, setAutoPublishGh] = useState(true);
+  const [autoNotify, setAutoNotify] = useState(true);
 
-  // Changelog search state
+  // Changelog search
   const [changelogSearch, setChangelogSearch] = useState("");
   const [changelogItems, setChangelogItems] = useState<ReleaseSummaryItem[] | null>(null);
 
@@ -167,26 +164,49 @@ export function ReleasesWorkspace({
     [initialData.repositories, selectedProjectId],
   );
 
-  const scopedReleases = useMemo(
+  const activeProjectDestinations = useMemo(
     () =>
       selectedProjectId === "ALL"
-        ? initialData.releases
-        : initialData.releases.filter((r) => r.project.id === selectedProjectId),
-    [initialData.releases, selectedProjectId],
+        ? []
+        : initialData.destinations.filter((d) => d.project?.id === selectedProjectId),
+    [initialData.destinations, selectedProjectId],
   );
 
+  const activeProjectRules = useMemo(
+    () =>
+      (initialData.automationRules ?? []).filter(
+        (rule) =>
+          rule.isActive &&
+          (!rule.projectId || rule.projectId === selectedProjectId),
+      ),
+    [initialData.automationRules, selectedProjectId],
+  );
+
+  const scopedReleases = useMemo(() => {
+    return initialData.releases.filter((r) => {
+      if (selectedProjectId !== "ALL" && r.project.id !== selectedProjectId) return false;
+      if (
+        selectedProjectId !== "ALL" &&
+        selectedRepoId &&
+        r.repository &&
+        r.repository.id !== selectedRepoId
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [initialData.releases, selectedProjectId, selectedRepoId]);
+
   const scopedMetrics = useMemo(() => {
-    const drafts = scopedReleases.filter((r) => r.status === "DRAFT").length;
-    const awaitingApproval = scopedReleases.filter(
-      (r) => r.status === "UNDER_REVIEW" || r.status === "NOTES_GENERATED",
+    const inProgress = scopedReleases.filter(
+      (r) => r.status !== "PUBLISHED" && r.status !== "PARTIALLY_PUBLISHED" && r.status !== "ARCHIVED",
     ).length;
     const published = scopedReleases.filter(
       (r) => r.status === "PUBLISHED" || r.status === "PARTIALLY_PUBLISHED",
     ).length;
     return {
       total: scopedReleases.length,
-      drafts,
-      awaitingApproval,
+      inProgress,
       published,
     };
   }, [scopedReleases]);
@@ -203,9 +223,9 @@ export function ReleasesWorkspace({
     });
   }, [scopedReleases, statusFilter, searchQuery]);
 
-  const createDialogRepos = useMemo(
-    () => initialData.repositories.filter((r) => r.projectId === relProjectId),
-    [initialData.repositories, relProjectId],
+  const modalProjectRepos = useMemo(
+    () => initialData.repositories.filter((r) => r.projectId === modalProjectId),
+    [initialData.repositories, modalProjectId],
   );
 
   async function ensureRepoRefsLoaded(repoId: string) {
@@ -221,85 +241,72 @@ export function ReleasesWorkspace({
   function handleSelectTopProject(pid: string) {
     setSelectedProjectId(pid);
     setChangelogItems(null);
-    setFetchedPrData(null);
-    setPrNumberFilter(null);
     setEditingRepoId(null);
 
     if (pid === "ALL") {
-      setPrRepoId("");
-      setPrBranch("");
+      setSelectedRepoId("");
       return;
     }
 
     const firstRepo = initialData.repositories.find((r) => r.projectId === pid);
-    setPrRepoId(firstRepo?.id ?? "");
-    setPrBranch(firstRepo?.defaultBranch ?? "");
+    setSelectedRepoId(firstRepo?.id ?? "");
     if (firstRepo?.id) {
       void ensureRepoRefsLoaded(firstRepo.id);
     }
+  }
+
+  function handleSelectTopRepo(rid: string) {
+    setSelectedRepoId(rid);
+    setEditingRepoId(null);
+    void ensureRepoRefsLoaded(rid);
   }
 
   function handleOpenCreateDialog() {
-    const targetProject =
-      activeProject ?? initialData.projects[0] ?? null;
-    const firstRepo = targetProject
-      ? initialData.repositories.find((r) => r.projectId === targetProject.id)
-      : undefined;
-    setRelProjectId(targetProject?.id ?? "");
-    setRelRepoId(firstRepo?.id ?? "NONE");
-    setRelBranch(firstRepo?.defaultBranch ?? "");
+    const targetProject = activeProject ?? initialData.projects[0] ?? null;
+    const projectRepos = targetProject
+      ? initialData.repositories.filter((r) => r.projectId === targetProject.id)
+      : [];
+    const targetRepo =
+      projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null;
+
+    setModalProjectId(targetProject?.id ?? "");
+    setModalRepoId(targetRepo?.id ?? "");
+    setModalBranch(targetRepo?.defaultBranch ?? "");
+    setFetchedPrData(null);
+    setSelectedPrNumbers([]);
+    setSelectedCommitShas([]);
+    setRelName("");
+    setRelVersion("");
     setCreateOpen(true);
-    if (firstRepo?.id) {
-      void ensureRepoRefsLoaded(firstRepo.id);
+
+    if (targetRepo?.id) {
+      void ensureRepoRefsLoaded(targetRepo.id);
     }
   }
 
-  function handleCreateRelease(e: React.FormEvent) {
-    e.preventDefault();
-    if (!relProjectId || !relName.trim() || !relVersion.trim()) return;
-    setFeedback(null);
-    startTransition(async () => {
-      const res = await createReleaseAction({
-        projectId: relProjectId,
-        repositoryId: relRepoId === "NONE" ? null : relRepoId,
-        sourceBranch: relBranch.trim() || null,
-        name: relName.trim(),
-        version: relVersion.trim(),
-        releaseType: relType,
-        environment: relEnv,
-        autoCollect: true,
-      });
-      if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to create release." });
-        return;
-      }
-      setCreateOpen(false);
-      setRelName("");
-      if (res.data?.id) {
-        router.push(`/releases/${res.data.id}`);
-      }
-    });
-  }
-
-  function handleFetchLatestPr(explicitBranch?: string, explicitPrNum?: number | null) {
-    if (!prRepoId) return;
+  function handleFetchBranchHistory(explicitBranch?: string) {
+    if (!modalRepoId) return;
     setFeedback(null);
     startTransition(async () => {
       const res = await fetchLatestMergedPrAction(
-        prRepoId,
-        explicitBranch ?? (prBranch || undefined),
-        explicitPrNum ?? undefined,
+        modalRepoId,
+        explicitBranch ?? (modalBranch || undefined),
       );
       if (!res.success || !res.data) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to fetch merged PR." });
+        setFeedback({ type: "error", message: res.error ?? "Failed to fetch merged PRs." });
         return;
       }
       setFetchedPrData(res.data);
-      setPrBranch(res.data.selectedBranch);
-      setPrNumberFilter(res.data.latestPr?.number ?? null);
+      setModalBranch(res.data.selectedBranch);
+      setSelectedPrNumbers(res.data.latestPr ? [res.data.latestPr.number] : []);
+      setSelectedCommitShas(
+        !res.data.latestPr && res.data.recentCommits.length > 0
+          ? [res.data.recentCommits[0].sha]
+          : [],
+      );
       setRepoRefsMap((prev) => ({
         ...prev,
-        [prRepoId]: {
+        [modalRepoId]: {
           repositoryId: res.data!.repositoryId,
           fullName: res.data!.fullName,
           defaultBranch: res.data!.defaultBranch,
@@ -310,22 +317,31 @@ export function ReleasesWorkspace({
     });
   }
 
-  function handleGenerateFromFetchedPr() {
-    if (!prRepoId || !prBranch) return;
+  function handleCreateFromPrSelection(generateNotesNow: boolean) {
+    if (!modalRepoId || !modalBranch) return;
+    if (selectedPrNumbers.length === 0 && selectedCommitShas.length === 0) {
+      setFeedback({ type: "error", message: "Select at least one PR or commit to include." });
+      return;
+    }
     setFeedback(null);
     startTransition(async () => {
       const res = await createReleaseFromPrAction({
-        repositoryId: prRepoId,
-        branch: prBranch,
-        prNumber: fetchedPrData?.latestPr?.number ?? null,
+        repositoryId: modalRepoId,
+        branch: modalBranch,
+        prNumbers: selectedPrNumbers,
+        commitShas: selectedCommitShas,
+        generateNotesNow,
+        name: relName.trim() || null,
+        version: relVersion.trim() || null,
       });
       if (!res.success || !res.data?.id) {
         setFeedback({
           type: "error",
-          message: res.error ?? "Failed to generate release notes from PR.",
+          message: res.error ?? "Failed to create release.",
         });
         return;
       }
+      setCreateOpen(false);
       router.push(`/releases/${res.data.id}`);
     });
   }
@@ -334,6 +350,8 @@ export function ReleasesWorkspace({
     repo: ReleasesWorkspaceData["repositories"][number],
     nextEnabled: boolean,
     branchesToUse?: string[],
+    publishGh?: boolean,
+    notifyChannels?: boolean,
   ) {
     setFeedback(null);
     const actualBranches =
@@ -346,11 +364,11 @@ export function ReleasesWorkspace({
       const res = await updateRepoAutomationAction(repo.id, {
         autoReleaseOnPush: nextEnabled,
         autoReleaseBranches: nextEnabled ? actualBranches : [],
-        autoPublishToGitHub: repo.autoPublishToGitHub ?? true,
-        autoReleaseNotify: repo.autoReleaseNotify ?? true,
+        autoPublishToGitHub: publishGh ?? repo.autoPublishToGitHub ?? true,
+        autoReleaseNotify: notifyChannels ?? repo.autoReleaseNotify ?? true,
       });
       if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to update automation." });
+        setFeedback({ type: "error", message: res.error ?? "Failed to update auto-release." });
         return;
       }
       setEditingRepoId(null);
@@ -360,7 +378,7 @@ export function ReleasesWorkspace({
           res.data?.webhookNotice ||
           (nextEnabled
             ? `Auto-release enabled for ${repo.fullName}.`
-            : `Auto-release disabled for ${repo.fullName}.`),
+            : `Auto-release paused for ${repo.fullName}.`),
       });
     });
   }
@@ -372,6 +390,8 @@ export function ReleasesWorkspace({
         ? repo.autoReleaseBranches
         : [repo.defaultBranch],
     );
+    setAutoPublishGh(repo.autoPublishToGitHub ?? true);
+    setAutoNotify(repo.autoReleaseNotify ?? true);
     void ensureRepoRefsLoaded(repo.id);
   }
 
@@ -401,93 +421,59 @@ export function ReleasesWorkspace({
   const publishedDefaultChangelog = useMemo(
     () =>
       scopedReleases.filter(
-        (r) =>
-          r.status === "PUBLISHED" ||
-          r.status === "PARTIALLY_PUBLISHED" ||
-          r.status === "APPROVED",
+        (r) => r.status === "PUBLISHED" || r.status === "PARTIALLY_PUBLISHED",
       ),
     [scopedReleases],
   );
 
   const visibleChangelog = changelogItems ?? publishedDefaultChangelog;
 
+  if (initialData.projects.length === 0) {
+    return (
+      <EmptySection
+        icon={Rocket}
+        title="No projects configured yet"
+        description="Create a Project first and connect its GitHub repositories to manage releases and automated release notes."
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {/* Top Unified Project Scope Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <FolderKanban className="h-3.5 w-3.5 text-brand-text" />
-            <span>Project</span>
-          </div>
-          <div className="w-64 max-w-full">
-            <Select value={selectedProjectId} onValueChange={handleSelectTopProject}>
-              <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
-                <SelectValue placeholder="Choose project" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All Projects</SelectItem>
-                {initialData.projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {activeProject ? (
-          <div className="flex items-center gap-3 text-xs text-muted-foreground">
-            <span>
-              {scopedRepositories.length} connected{" "}
-              {scopedRepositories.length === 1 ? "repository" : "repositories"}
-            </span>
-          </div>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            Showing releases across all workspace projects
-          </span>
-        )}
-      </div>
+      <WorkspaceScopeBar
+        projects={initialData.projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={handleSelectTopProject}
+        includeAllProjects
+        repositories={activeProject ? scopedRepositories : undefined}
+        selectedRepoId={selectedRepoId}
+        onSelectRepo={handleSelectTopRepo}
+        actions={
+          canEdit ? (
+            <Button size="sm" onClick={handleOpenCreateDialog}>
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
+              New Release
+            </Button>
+          ) : undefined
+        }
+      />
 
       <MetricStrip
         items={[
           { label: "Total Releases", value: scopedMetrics.total },
-          { label: "Drafts", value: scopedMetrics.drafts },
-          { label: "Awaiting Review", value: scopedMetrics.awaitingApproval },
+          { label: "In Progress", value: scopedMetrics.inProgress },
           { label: "Published", value: scopedMetrics.published },
         ]}
       />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
-            <TabsTrigger value="releases">Releases</TabsTrigger>
-            <TabsTrigger value="fetch-pr">Fetch Merged PR</TabsTrigger>
-            <TabsTrigger value="webhooks">Auto-Release</TabsTrigger>
-            <TabsTrigger value="changelog">Changelog</TabsTrigger>
-          </TabsList>
+        <TabsList>
+          <TabsTrigger value="releases">Releases</TabsTrigger>
+          <TabsTrigger value="webhooks">Auto-Release</TabsTrigger>
+          <TabsTrigger value="changelog">Changelog</TabsTrigger>
+        </TabsList>
 
-          {canEdit && (
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setActiveTab("fetch-pr")}
-              >
-                <GitPullRequest className="mr-1.5 h-3.5 w-3.5" />
-                From Latest PR
-              </Button>
-              <Button size="sm" onClick={handleOpenCreateDialog}>
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
-                New Release
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {/* TAB 1: Releases List */}
+        {/* TAB 1: Releases */}
         <TabsContent value="releases" className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative min-w-56 flex-1">
@@ -501,15 +487,13 @@ export function ReleasesWorkspace({
             </div>
             <div className="w-48">
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                <SelectTrigger className="w-full min-w-0 bg-card text-xs [&>span]:truncate">
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All Statuses</SelectItem>
-                  <SelectItem value="DRAFT">Draft</SelectItem>
+                  <SelectItem value="COLLECTING_CHANGES">Collecting Changes</SelectItem>
                   <SelectItem value="NOTES_GENERATED">Notes Generated</SelectItem>
-                  <SelectItem value="UNDER_REVIEW">Under Review</SelectItem>
-                  <SelectItem value="APPROVED">Approved</SelectItem>
                   <SelectItem value="PUBLISHED">Published</SelectItem>
                 </SelectContent>
               </Select>
@@ -520,11 +504,12 @@ export function ReleasesWorkspace({
             <EmptySection
               icon={Rocket}
               title="No releases yet"
-              description="Generate release notes from your latest merged PR or create a manual release."
+              description="Click New Release above to select merged PRs (single or bundled) and build release notes."
               action={
                 canEdit ? (
-                  <Button size="sm" onClick={() => setActiveTab("fetch-pr")}>
-                    Fetch Latest Merged PR
+                  <Button size="sm" onClick={handleOpenCreateDialog}>
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                    New Release
                   </Button>
                 ) : undefined
               }
@@ -592,283 +577,19 @@ export function ReleasesWorkspace({
           )}
         </TabsContent>
 
-        {/* TAB 2: Fetch Latest Merged PR */}
-        <TabsContent value="fetch-pr" className="space-y-6">
-          {!activeProject ? (
-            <EmptySection
-              icon={FolderKanban}
-              title="Select a project above"
-              description="Choose a project in the top bar to load its connected repositories and merged PRs."
-            />
-          ) : scopedRepositories.length === 0 ? (
-            <EmptySection
-              icon={GitPullRequest}
-              title={`No repositories linked to ${activeProject.name}`}
-              description="Connect a GitHub repository inside this Project first to inspect branches and merged PRs."
-              action={
-                <Button size="sm" asChild>
-                  <Link href={`/projects/${activeProject.id}`}>Open Project</Link>
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <div className="grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Repository</Label>
-                  <Select
-                    value={prRepoId}
-                    onValueChange={(id) => {
-                      setPrRepoId(id);
-                      const r = scopedRepositories.find((x) => x.id === id);
-                      const branch = r?.defaultBranch ?? "";
-                      setPrBranch(branch);
-                      setFetchedPrData(null);
-                      setPrNumberFilter(null);
-                      void ensureRepoRefsLoaded(id);
-                    }}
-                  >
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue placeholder="Choose repository" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {scopedRepositories.map((r) => (
-                        <SelectItem key={r.id} value={r.id}>
-                          {r.fullName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Target Branch</Label>
-                  <Select
-                    value={prBranch}
-                    onValueChange={(val) => {
-                      setPrBranch(val);
-                      setPrNumberFilter(null);
-                    }}
-                  >
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue placeholder="Branch" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(
-                        repoRefsMap[prRepoId]?.branches ??
-                        (prBranch ? [prBranch] : [])
-                      ).map((b) => (
-                        <SelectItem key={b} value={b}>
-                          {b}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="flex items-end">
-                  <Button
-                    className="w-full"
-                    disabled={isPending || !prRepoId}
-                    onClick={() => handleFetchLatestPr()}
-                  >
-                    {isPending ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Fetch Latest Merged PR
-                  </Button>
-                </div>
-              </div>
-
-              {fetchedPrData && (
-                <div className="space-y-5">
-                  {fetchedPrData.recentMergedPrs.length > 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="text-xs text-muted-foreground">
-                        Showing merged PRs into{" "}
-                        <strong className="font-mono text-foreground">
-                          {fetchedPrData.selectedBranch}
-                        </strong>{" "}
-                        of <span className="font-mono">{fetchedPrData.fullName}</span>
-                      </p>
-                      <div className="w-full sm:w-80">
-                        <Select
-                          value={prNumberFilter ? String(prNumberFilter) : ""}
-                          onValueChange={(val) => {
-                            const num = Number(val);
-                            setPrNumberFilter(num);
-                            handleFetchLatestPr(fetchedPrData.selectedBranch, num);
-                          }}
-                        >
-                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                            <SelectValue placeholder="Select merged PR" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {fetchedPrData.recentMergedPrs.map((pr) => (
-                              <SelectItem key={pr.number} value={String(pr.number)}>
-                                #{pr.number} · {pr.title}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  )}
-
-                  {fetchedPrData.latestPr ? (
-                    <div className="space-y-4 rounded-lg border border-border bg-card p-5">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="outline" className="font-mono text-xs">
-                              PR #{fetchedPrData.latestPr.number}
-                            </Badge>
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {fetchedPrData.latestPr.headBranch} →{" "}
-                              {fetchedPrData.latestPr.baseBranch}
-                            </span>
-                            {fetchedPrData.latestPr.mergedAt && (
-                              <span className="text-xs text-muted-foreground">
-                                · merged {formatDate(fetchedPrData.latestPr.mergedAt)}
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="text-base font-semibold">
-                            {fetchedPrData.latestPr.title}
-                          </h3>
-                          <p className="text-xs text-muted-foreground">
-                            Author: @{fetchedPrData.latestPr.author} ·{" "}
-                            <a
-                              href={fetchedPrData.latestPr.htmlUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-primary hover:underline"
-                            >
-                              View on GitHub <ExternalLink className="h-3 w-3" />
-                            </a>
-                          </p>
-                        </div>
-
-                        {canEdit && (
-                          <Button
-                            disabled={isPending}
-                            onClick={handleGenerateFromFetchedPr}
-                          >
-                            {isPending ? (
-                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                            )}
-                            Generate Release Notes
-                          </Button>
-                        )}
-                      </div>
-
-                      {fetchedPrData.latestPr.body && (
-                        <div className="rounded-md border border-border/70 bg-muted/20 p-3 text-xs whitespace-pre-wrap text-muted-foreground">
-                          {fetchedPrData.latestPr.body}
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          Commits in PR ({fetchedPrData.latestPr.commits.length})
-                        </p>
-                        <HairlineList>
-                          {fetchedPrData.latestPr.commits.map((c) => (
-                            <div
-                              key={c.sha}
-                              className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
-                            >
-                              <span className="truncate">{c.message.split("\n")[0]}</span>
-                              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                                {c.sha.slice(0, 7)} · @{c.author}
-                              </span>
-                            </div>
-                          ))}
-                        </HairlineList>
-                      </div>
-
-                      {fetchedPrData.linkedWorkItems.length > 0 && (
-                        <div className="space-y-2">
-                          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                            Linked Azure Work Items
-                          </p>
-                          <HairlineList>
-                            {fetchedPrData.linkedWorkItems.map((wi) => (
-                              <div
-                                key={wi.externalId}
-                                className="flex items-center justify-between px-3.5 py-2 text-xs"
-                              >
-                                <span className="truncate font-medium">
-                                  AB#{wi.externalId} · {wi.title}
-                                </span>
-                                <Badge variant="outline" className="text-[10px]">
-                                  {wi.state}
-                                </Badge>
-                              </div>
-                            ))}
-                          </HairlineList>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-4 rounded-lg border border-border bg-card p-5">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <h3 className="text-sm font-semibold">
-                            No merged PRs found targeting {fetchedPrData.selectedBranch}
-                          </h3>
-                          <p className="text-xs text-muted-foreground">
-                            {fetchedPrData.recentCommits.length} recent direct commit(s) found on{" "}
-                            <span className="font-mono">{fetchedPrData.selectedBranch}</span>.
-                          </p>
-                        </div>
-                        {canEdit && fetchedPrData.recentCommits.length > 0 && (
-                          <Button disabled={isPending} onClick={handleGenerateFromFetchedPr}>
-                            <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                            Generate Notes from Branch Commits
-                          </Button>
-                        )}
-                      </div>
-                      {fetchedPrData.recentCommits.length > 0 && (
-                        <HairlineList>
-                          {fetchedPrData.recentCommits.map((c) => (
-                            <div
-                              key={c.sha}
-                              className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
-                            >
-                              <span className="truncate">{c.message}</span>
-                              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                                {c.shortSha} · @{c.author}
-                              </span>
-                            </div>
-                          ))}
-                        </HairlineList>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </TabsContent>
-
-        {/* TAB 3: Scoped Auto-Release per Selected Project */}
+        {/* TAB 2: Scoped Auto-Release & Connected Delivery Rules */}
         <TabsContent value="webhooks" className="space-y-5">
           {!activeProject ? (
             <EmptySection
               icon={FolderKanban}
               title="Select a project above"
-              description="Choose a project in the top bar to configure auto-release branches for its repositories."
+              description="Choose a specific project in the top bar to configure auto-release branches and connected notification channels."
             />
           ) : scopedRepositories.length === 0 ? (
             <EmptySection
               icon={Webhook}
               title={`No repositories in ${activeProject.name}`}
-              description="Connect a repository inside this project first to configure watched release branches."
+              description="Connect a GitHub repository inside this project first to enable automatic release notes on PR merge."
               action={
                 <Button size="sm" asChild>
                   <Link href={`/projects/${activeProject.id}`}>Open Project</Link>
@@ -876,112 +597,230 @@ export function ReleasesWorkspace({
               }
             />
           ) : (
-            <HairlineList>
-              {scopedRepositories.map((repo) => {
-                const isEditing = editingRepoId === repo.id;
-                const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
-                const watched =
-                  repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
-                    ? repo.autoReleaseBranches
-                    : [repo.defaultBranch];
+            <div className="space-y-5">
+              <HairlineList>
+                {scopedRepositories.map((repo) => {
+                  const isEditing = editingRepoId === repo.id;
+                  const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
+                  const watched =
+                    repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
+                      ? repo.autoReleaseBranches
+                      : [repo.defaultBranch];
 
-                return (
-                  <div key={repo.id} className="space-y-3 px-4 py-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-                          <span className="font-mono text-xs font-semibold">{repo.fullName}</span>
-                          <Badge
-                            variant={repo.autoReleaseOnPush ? "default" : "secondary"}
-                            className="text-[10px]"
-                          >
-                            {repo.autoReleaseOnPush ? "Active" : "Paused"}
-                          </Badge>
+                  return (
+                    <div key={repo.id} className="space-y-3 px-4 py-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${
+                                repo.autoReleaseOnPush ? "bg-status-success" : "bg-muted-foreground/45"
+                              }`}
+                            />
+                            <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+                            <span className="font-mono text-xs font-semibold text-foreground">
+                              {repo.fullName}
+                            </span>
+                            <Badge
+                              variant="outline"
+                              className={
+                                repo.autoReleaseOnPush
+                                  ? "border-status-success/40 bg-status-success/10 text-[10px] text-status-success"
+                                  : "text-[10px] text-muted-foreground"
+                              }
+                            >
+                              {repo.autoReleaseOnPush ? "Active" : "Inactive"}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            Watched branches:{" "}
+                            <span className="font-mono text-foreground">{watched.join(", ")}</span>
+                            {" · "}
+                            {repo.autoPublishToGitHub ? "Publishes to GitHub" : "Draft only"}
+                            {" · "}
+                            {repo.autoReleaseNotify
+                              ? `Notifies ${activeProjectDestinations.length} project channel(s) & ${activeProjectRules.length} rule(s)`
+                              : "Channel notifications off"}
+                          </p>
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                          Default: <span className="font-mono">{repo.defaultBranch}</span> ·
-                          Watched branches:{" "}
-                          <span className="font-mono text-foreground">{watched.join(", ")}</span>
-                        </p>
+
+                        {canEdit && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
+                              }
+                            >
+                              {isEditing ? "Close" : "Configure"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant={repo.autoReleaseOnPush ? "outline" : "default"}
+                              disabled={isPending}
+                              onClick={() =>
+                                handleToggleWebhook(repo, !repo.autoReleaseOnPush)
+                              }
+                            >
+                              {repo.autoReleaseOnPush ? "Pause" : "Enable"}
+                            </Button>
+                          </div>
+                        )}
                       </div>
 
-                      {canEdit && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
-                            }
-                          >
-                            {isEditing ? "Close Branches" : "Select Branches"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={repo.autoReleaseOnPush ? "outline" : "default"}
-                            disabled={isPending}
-                            onClick={() =>
-                              handleToggleWebhook(repo, !repo.autoReleaseOnPush)
-                            }
-                          >
-                            {repo.autoReleaseOnPush ? "Pause" : "Enable"}
-                          </Button>
+                      {isEditing && (
+                        <div className="space-y-3 rounded-lg border border-border/80 bg-muted/25 p-3.5 text-xs">
+                          <div className="space-y-2">
+                            <p className="font-medium text-foreground">
+                              Watched branches for automatic release notes
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {liveBranches.map((branch) => {
+                                const checked = selectedBranches.includes(branch);
+                                return (
+                                  <button
+                                    key={branch}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedBranches((prev) =>
+                                        prev.includes(branch)
+                                          ? prev.filter((b) => b !== branch)
+                                          : [...prev, branch],
+                                      )
+                                    }
+                                    className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                                      checked
+                                        ? "border-brand/40 bg-brand-subtle font-medium text-brand-text"
+                                        : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                                    }`}
+                                  >
+                                    {branch}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setAutoPublishGh((v) => !v)}
+                                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                                  autoPublishGh
+                                    ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
+                                    : "border-border bg-background/60 text-muted-foreground"
+                                }`}
+                              >
+                                {autoPublishGh ? "✓ " : ""}Publish to GitHub Releases
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAutoNotify((v) => !v)}
+                                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                                  autoNotify
+                                    ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
+                                    : "border-border bg-background/60 text-muted-foreground"
+                                }`}
+                              >
+                                {autoNotify ? "✓ " : ""}Notify all project channels ({activeProjectDestinations.length})
+                              </button>
+                            </div>
+                            <Button
+                              size="sm"
+                              disabled={isPending || selectedBranches.length === 0}
+                              onClick={() =>
+                                handleToggleWebhook(
+                                  repo,
+                                  true,
+                                  selectedBranches,
+                                  autoPublishGh,
+                                  autoNotify,
+                                )
+                              }
+                            >
+                              Save &amp; Enable
+                            </Button>
+                          </div>
                         </div>
                       )}
                     </div>
+                  );
+                })}
+              </HairlineList>
 
-                    {isEditing && (
-                      <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-xs">
-                        <p className="font-medium">
-                          Select branches in {repo.fullName} to watch:
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {liveBranches.map((branch) => {
-                            const checked = selectedBranches.includes(branch);
-                            return (
-                              <button
-                                key={branch}
-                                type="button"
-                                onClick={() =>
-                                  setSelectedBranches((prev) =>
-                                    prev.includes(branch)
-                                      ? prev.filter((b) => b !== branch)
-                                      : [...prev, branch],
-                                  )
-                                }
-                                className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                                  checked
-                                    ? "border-primary bg-primary text-primary-foreground"
-                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
-                                }`}
-                              >
-                                {branch}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <div className="flex justify-end">
-                          <Button
-                            size="sm"
-                            disabled={isPending || selectedBranches.length === 0}
-                            onClick={() =>
-                              handleToggleWebhook(repo, true, selectedBranches)
-                            }
-                          >
-                            Save &amp; Enable
-                          </Button>
-                        </div>
-                      </div>
-                    )}
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2.5 rounded-lg border border-border/70 bg-card p-4 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      Project Channels ({activeProjectDestinations.length})
+                    </span>
+                    <Link
+                      href={`/projects/${activeProject.id}?tab=channels`}
+                      className="text-brand-text hover:underline"
+                    >
+                      Manage Channels &amp; Emails →
+                    </Link>
                   </div>
-                );
-              })}
-            </HairlineList>
+                  {activeProjectDestinations.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      No Teams or Email destinations linked to {activeProject.name} yet.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeProjectDestinations.map((dest) => (
+                        <Badge
+                          key={dest.id}
+                          variant="outline"
+                          className="gap-1.5 font-normal text-foreground"
+                        >
+                          {dest.channelType === "EMAIL" ? (
+                            <Mail className="h-3 w-3 text-status-info" />
+                          ) : (
+                            <MessageSquare className="h-3 w-3 text-brand-text" />
+                          )}
+                          {dest.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5 rounded-lg border border-border/70 bg-card p-4 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                      <Zap className="h-3.5 w-3.5 text-brand-text" />
+                      <span>Schedule Automation Rules ({activeProjectRules.length})</span>
+                    </div>
+                    <Link href="/scheduler" className="text-brand-text hover:underline">
+                      Open Scheduler Rules →
+                    </Link>
+                  </div>
+                  {activeProjectRules.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      No active PR Merged or Release Created rules in Scheduling &amp; Delivery.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeProjectRules.map((rule) => (
+                        <Badge
+                          key={rule.id}
+                          variant="outline"
+                          className="border-brand/30 bg-brand-subtle text-brand-text"
+                        >
+                          {rule.name} ({rule.destinations.length} ch)
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
         </TabsContent>
 
-        {/* TAB 4: Changelog */}
+        {/* TAB 3: Changelog */}
         <TabsContent value="changelog" className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative min-w-56 flex-1">
@@ -1037,152 +876,305 @@ export function ReleasesWorkspace({
         </TabsContent>
       </Tabs>
 
-      {/* Create Manual Release Dialog */}
+      {/* PR-Only New Release Modal (Supports bundling 1 or Multiple PRs) */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Create Release</DialogTitle>
+            <DialogTitle>New Release from Merged PRs</DialogTitle>
             <DialogDescription>
-              Pick a repository and branch to collect merged PRs and commits.
+              Select one or multiple merged PRs from your repository to include in this release.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateRelease} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Project</Label>
-                <Select
-                  value={relProjectId}
-                  onValueChange={(pid) => {
-                    setRelProjectId(pid);
-                    const first = initialData.repositories.find((r) => r.projectId === pid);
-                    setRelRepoId(first?.id ?? "NONE");
-                    setRelBranch(first?.defaultBranch ?? "");
-                    if (first?.id) void ensureRepoRefsLoaded(first.id);
-                  }}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {initialData.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.code} · {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Repository</Label>
-                <Select
-                  value={relRepoId}
-                  onValueChange={(rid) => {
-                    setRelRepoId(rid);
-                    const found = initialData.repositories.find((r) => r.id === rid);
-                    setRelBranch(found?.defaultBranch ?? "");
-                    if (rid !== "NONE") void ensureRepoRefsLoaded(rid);
-                  }}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {createDialogRepos.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.fullName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Release Name</Label>
-                <Input
-                  value={relName}
-                  onChange={(e) => setRelName(e.target.value)}
-                  placeholder="Sprint 14 Release"
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Version</Label>
-                <Input
-                  value={relVersion}
-                  onChange={(e) => setRelVersion(e.target.value)}
-                  placeholder="1.0.0"
-                  required
-                />
-              </div>
-            </div>
+          {initialData.repositories.length === 0 ? (
+            <EmptySection
+              icon={GitPullRequest}
+              title="No GitHub repositories connected"
+              description="Connect a GitHub repository inside a Project first to create releases from merged PRs."
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                {!activeProject && (
+                  <div className="space-y-1.5 sm:col-span-3">
+                    <Label className="text-xs text-muted-foreground">Project</Label>
+                    <Select
+                      value={modalProjectId}
+                      onValueChange={(pid) => {
+                        setModalProjectId(pid);
+                        const first = initialData.repositories.find((r) => r.projectId === pid);
+                        setModalRepoId(first?.id ?? "");
+                        setModalBranch(first?.defaultBranch ?? "");
+                        setFetchedPrData(null);
+                        setSelectedPrNumbers([]);
+                        setSelectedCommitShas([]);
+                        if (first?.id) void ensureRepoRefsLoaded(first.id);
+                      }}
+                    >
+                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                        <SelectValue placeholder="Choose project" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {initialData.projects.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.code} · {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label>Type</Label>
-                <Select value={relType} onValueChange={(v) => setRelType(v as ProjectReleaseType)}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="MAJOR">Major</SelectItem>
-                    <SelectItem value="MINOR">Minor</SelectItem>
-                    <SelectItem value="PATCH">Patch</SelectItem>
-                    <SelectItem value="HOTFIX">Hotfix</SelectItem>
-                    <SelectItem value="BETA">Beta</SelectItem>
-                    <SelectItem value="INTERNAL">Internal</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Repository</Label>
+                  <Select
+                    value={modalRepoId}
+                    onValueChange={(rid) => {
+                      setModalRepoId(rid);
+                      const r = modalProjectRepos.find((x) => x.id === rid);
+                      setModalBranch(r?.defaultBranch ?? "");
+                      setFetchedPrData(null);
+                      setSelectedPrNumbers([]);
+                      setSelectedCommitShas([]);
+                      void ensureRepoRefsLoaded(rid);
+                    }}
+                  >
+                    <SelectTrigger className="w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                      <SelectValue placeholder="Choose repository" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {modalProjectRepos.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.fullName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Branch</Label>
+                  <Select value={modalBranch} onValueChange={setModalBranch}>
+                    <SelectTrigger className="w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                      <SelectValue placeholder="Branch" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(
+                        repoRefsMap[modalRepoId]?.branches ??
+                        (modalBranch ? [modalBranch] : [])
+                      ).map((b) => (
+                        <SelectItem key={b} value={b}>
+                          {b}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={isPending || !modalRepoId}
+                    onClick={() => handleFetchBranchHistory()}
+                  >
+                    {isPending && !fetchedPrData ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Load Merged PRs
+                  </Button>
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <Label>Environment</Label>
-                <Select
-                  value={relEnv}
-                  onValueChange={(v) => setRelEnv(v as ProjectReleaseEnvironment)}
+
+              {fetchedPrData && (
+                <div className="space-y-3">
+                  {fetchedPrData.recentMergedPrs.length > 0 ? (
+                    <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-foreground">
+                          Recent Merged PRs on{" "}
+                          <span className="font-mono text-brand-text">
+                            {fetchedPrData.selectedBranch}
+                          </span>{" "}
+                          ({selectedPrNumbers.length} selected)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPrNumbers(
+                                fetchedPrData.recentMergedPrs.map((p) => p.number),
+                              )
+                            }
+                            className="cursor-pointer text-[11px] font-medium text-brand-text hover:underline"
+                          >
+                            Select all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPrNumbers(
+                                fetchedPrData.latestPr ? [fetchedPrData.latestPr.number] : [],
+                              )
+                            }
+                            className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                          >
+                            Latest only
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70 bg-card">
+                        {fetchedPrData.recentMergedPrs.map((pr) => {
+                          const checked = selectedPrNumbers.includes(pr.number);
+                          return (
+                            <button
+                              key={pr.number}
+                              type="button"
+                              onClick={() =>
+                                setSelectedPrNumbers((prev) =>
+                                  checked
+                                    ? prev.filter((n) => n !== pr.number)
+                                    : [...prev, pr.number],
+                                )
+                              }
+                              className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/35"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                    checked
+                                      ? "border-brand bg-brand text-brand-foreground"
+                                      : "border-border bg-background"
+                                  }`}
+                                >
+                                  {checked && <Check className="h-3 w-3" />}
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                                  #{pr.number}
+                                </span>
+                                <span className="truncate font-medium text-foreground">
+                                  {pr.title}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                                @{pr.author}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+                      <p className="text-xs font-medium text-foreground">
+                        No merged PRs found targeting {fetchedPrData.selectedBranch}. Pick commits:
+                      </p>
+                      <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70 bg-card">
+                        {fetchedPrData.recentCommits.map((c) => {
+                          const checked = selectedCommitShas.includes(c.sha);
+                          return (
+                            <button
+                              key={c.sha}
+                              type="button"
+                              onClick={() =>
+                                setSelectedCommitShas((prev) =>
+                                  checked
+                                    ? prev.filter((s) => s !== c.sha)
+                                    : [...prev, c.sha],
+                                )
+                              }
+                              className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/35"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                    checked
+                                      ? "border-brand bg-brand text-brand-foreground"
+                                      : "border-border bg-background"
+                                  }`}
+                                >
+                                  {checked && <Check className="h-3 w-3" />}
+                                </span>
+                                <span className="truncate font-medium text-foreground">
+                                  {c.message}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                                {c.shortSha}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">
+                        Release Title (optional)
+                      </Label>
+                      <Input
+                        value={relName}
+                        onChange={(e) => setRelName(e.target.value)}
+                        placeholder="Auto-named from selected PRs"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">
+                        Version Tag (optional)
+                      </Label>
+                      <Input
+                        value={relVersion}
+                        onChange={(e) => setRelVersion(e.target.value)}
+                        placeholder="Auto-versioned if blank"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <DialogFooter className="flex flex-wrap justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    isPending ||
+                    !fetchedPrData ||
+                    (selectedPrNumbers.length === 0 && selectedCommitShas.length === 0)
+                  }
+                  onClick={() => handleCreateFromPrSelection(false)}
                 >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="DEVELOPMENT">Development</SelectItem>
-                    <SelectItem value="STAGING">Staging</SelectItem>
-                    <SelectItem value="PRODUCTION">Production</SelectItem>
-                    <SelectItem value="INTERNAL">Internal</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Branch</Label>
-                <Select value={relBranch} onValueChange={setRelBranch} disabled={relRepoId === "NONE"}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue placeholder="Branch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(
-                      repoRefsMap[relRepoId]?.branches ??
-                      (relBranch ? [relBranch] : [])
-                    ).map((b) => (
-                      <SelectItem key={b} value={b}>
-                        {b}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  Create &amp; Curate Changes
+                </Button>
+                <Button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    !fetchedPrData ||
+                    (selectedPrNumbers.length === 0 && selectedCommitShas.length === 0)
+                  }
+                  onClick={() => handleCreateFromPrSelection(true)}
+                >
+                  {isPending && fetchedPrData ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Create &amp; Generate Notes
+                </Button>
+              </DialogFooter>
             </div>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending}>
-                {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                Create &amp; Collect
-              </Button>
-            </DialogFooter>
-          </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>
