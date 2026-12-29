@@ -81,10 +81,6 @@ async function DashboardContent() {
         description="Here's what's happening across your engineering workspace."
         actions={
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-status-success" />
-              Systems operational
-            </span>
             <Button size="sm" asChild>
               <Link href="/projects">
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
