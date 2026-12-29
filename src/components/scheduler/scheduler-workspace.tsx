@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   FileText,
+  Info,
   Mail,
   MessageSquare,
   Pause,
@@ -130,6 +131,24 @@ const WEEKDAY_OPTIONS = [
   { value: 0, label: "Sun" },
 ];
 
+const HOW_IT_WORKS_STEPS = [
+  {
+    step: "1",
+    title: "Compose",
+    text: "Pick a content type (or a template) and edit the message.",
+  },
+  {
+    step: "2",
+    title: "Choose destinations",
+    text: "Select Email, Teams, or Dashboard channels - add new ones.",
+  },
+  {
+    step: "3",
+    title: "Send or schedule",
+    text: "Send immediately, or set when and how often it repeats.",
+  },
+];
+
 const TIMEZONE_OPTIONS = [
   "Asia/Kolkata",
   "UTC",
@@ -232,7 +251,8 @@ export function SchedulerWorkspace({
   const [deliveryTypeFilter, setDeliveryTypeFilter] = useState<string>("ALL");
   const notify = useToast();
 
-  // Composer modal (handles Send Now & New Schedule)
+  // Unified delivery composer (send now or schedule)
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [isAdHocMode, setIsAdHocMode] = useState(false);
   const [title, setTitle] = useState("");
@@ -256,7 +276,6 @@ export function SchedulerWorkspace({
   const [dayOfMonth, setDayOfMonth] = useState(1);
   const [intervalDays, setIntervalDays] = useState(3);
   const [requireApproval, setRequireApproval] = useState(false);
-  const [sendNowOnCreate, setSendNowOnCreate] = useState(false);
 
   // Template modal
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
@@ -315,6 +334,11 @@ export function SchedulerWorkspace({
     () => initialData.destinations.filter((d) => d.isActive),
     [initialData.destinations],
   );
+
+  const visibleDestinations = useMemo(() => {
+    if (projectId === "NONE") return activeDestinations;
+    return activeDestinations.filter((d) => d.projectId === projectId);
+  }, [activeDestinations, projectId]);
 
   const projectGroupedDestinations = useMemo(() => {
     const projectChannels =
@@ -392,22 +416,27 @@ export function SchedulerWorkspace({
   function handleComposerProjectChange(nextProjectId: string) {
     setProjectId(nextProjectId);
     if (nextProjectId !== "NONE") {
-      const projDestIds = activeDestinations
-        .filter((d) => d.projectId === nextProjectId)
-        .map((d) => d.id);
-      if (projDestIds.length > 0) {
-        setSelectedDestinationIds(projDestIds);
-      }
+      setSelectedDestinationIds(
+        activeDestinations.filter((d) => d.projectId === nextProjectId).map((d) => d.id),
+      );
       const proj = initialData.projects.find((p) => p.id === nextProjectId);
       if (proj) {
         setTemplateVars((prev) => ({ ...prev, ProjectName: proj.name }));
       }
+    } else {
+      setSelectedDestinationIds(
+        activeDestinations.filter((d) => d.isDefault).map((d) => d.id),
+      );
     }
+  }
+
+  function openDestinationModal(defaultProjectId = "NONE") {
+    setDestProjectId(defaultProjectId);
+    setDestModalOpen(true);
   }
 
   function openComposer(adHoc: boolean, prefillTemplate?: ContentTemplateRecord) {
     setIsAdHocMode(adHoc);
-    setSendNowOnCreate(false);
     setRequireApproval(false);
     if (prefillTemplate) {
       setTemplateId(prefillTemplate.id);
@@ -467,10 +496,13 @@ export function SchedulerWorkspace({
         }
         notify.success(
           requireApproval
-            ? "Delivery queued for approval."
-            : "Delivery dispatched to selected destinations.",
+            ? "Delivery queued for approval. Track it in Delivery History."
+            : "Delivery sent. Track progress in Delivery History.",
         );
         setComposerOpen(false);
+        setDeliveryFilter("ALL");
+        setDeliveryTypeFilter("ALL");
+        setDeliverySearch("");
         setActiveTab("deliveries");
         router.refresh();
         return;
@@ -497,7 +529,7 @@ export function SchedulerWorkspace({
         dayOfMonth: frequency === "MONTHLY" ? dayOfMonth : null,
         intervalDays: frequency === "CUSTOM" ? intervalDays : null,
         requireApproval,
-        sendNow: sendNowOnCreate,
+        sendNow: false,
       });
 
       if (!res.success) {
@@ -505,7 +537,9 @@ export function SchedulerWorkspace({
         return;
       }
       notify.success(
-        sendNowOnCreate ? "Schedule created and dispatched immediately." : "Schedule created.",
+        requireApproval
+          ? "Schedule created. First run needs approval."
+          : "Schedule created. Next run is shown in Schedules.",
       );
       setComposerOpen(false);
       setActiveTab("schedules");
@@ -687,7 +721,19 @@ export function SchedulerWorkspace({
         notify.error(res.error ?? "Failed to create destination");
         return;
       }
-      notify.success("Destination added.");
+      const created = res.data as { id?: string } | undefined;
+      const visibleForCurrentProject =
+        projectId === "NONE" || destProjectId === "NONE" || destProjectId === projectId;
+      if (created?.id && visibleForCurrentProject) {
+        setSelectedDestinationIds((prev) =>
+          prev.includes(created.id as string) ? prev : [...prev, created.id as string],
+        );
+      }
+      notify.success(
+        composerOpen
+          ? "Destination added and selected for this delivery."
+          : "Destination added.",
+      );
       setDestModalOpen(false);
       setDestName("");
       setDestEmails("");
@@ -695,6 +741,7 @@ export function SchedulerWorkspace({
       setDestWebhook("");
       setDestTeamName("");
       setDestChannelName("");
+      setDestProjectId("NONE");
       router.refresh();
     });
   }
@@ -705,23 +752,24 @@ export function SchedulerWorkspace({
         title="Scheduling & Delivery"
         description="Schedule engineering updates, release notes, and event alerts across Email, Microsoft Teams, and the dashboard."
         actions={
-          canEdit ? (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => openComposer(true)}
-                disabled={isPending}
-              >
-                <Send className="mr-1.5 h-3.5 w-3.5" />
-                Send Now
-              </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground"
+              onClick={() => setHowItWorksOpen(true)}
+              title="How Scheduling & Delivery works"
+              aria-label="How Scheduling & Delivery works"
+            >
+              <Info className="h-4 w-4" />
+            </Button>
+            {canEdit && (
               <Button size="sm" onClick={() => openComposer(false)} disabled={isPending}>
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
-                New Schedule
+                New Delivery
               </Button>
-            </div>
-          ) : undefined
+            )}
+          </div>
         }
       />
 
@@ -754,6 +802,46 @@ export function SchedulerWorkspace({
               },
             ]}
           />
+
+          {initialData.stats.totalSchedules === 0 && initialData.executions.length === 0 && (
+            <div className="rounded-[10px] border border-border bg-card p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    New here? Send or schedule an update in 3 steps
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Everything happens in one form - you can even add a destination without leaving
+                    it.
+                  </p>
+                </div>
+                {canEdit && (
+                  <Button size="sm" onClick={() => openComposer(false)}>
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                    Create first delivery
+                  </Button>
+                )}
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                {HOW_IT_WORKS_STEPS.map((item) => (
+                  <div
+                    key={item.step}
+                    className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+                        {item.step}
+                      </span>
+                      <span className="text-xs font-medium text-foreground">{item.title}</span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                      {item.text}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border/60 pb-3 text-xs text-muted-foreground">
             <span className="font-medium text-foreground">Channels:</span>
@@ -923,21 +1011,25 @@ export function SchedulerWorkspace({
                       <Button
                         variant="ghost"
                         size="sm"
+                        title="Send this schedule now"
+                        aria-label="Send this schedule now"
                         disabled={isPending}
                         onClick={() =>
                           handleAction(
                             () => runScheduleNowAction(sch.id),
-                            "Schedule dispatched now.",
+                            "Schedule dispatched now. Check Delivery History for progress.",
                           )
                         }
                       >
                         <Send className="mr-1 h-3.5 w-3.5" />
-                        Run
+                        Run now
                       </Button>
                       {sch.status === "ACTIVE" ? (
                         <Button
                           variant="ghost"
                           size="sm"
+                          title="Pause schedule"
+                          aria-label="Pause schedule"
                           disabled={isPending}
                           onClick={() =>
                             handleAction(() => pauseScheduleAction(sch.id), "Schedule paused.")
@@ -950,6 +1042,8 @@ export function SchedulerWorkspace({
                           <Button
                             variant="ghost"
                             size="sm"
+                            title="Resume schedule"
+                            aria-label="Resume schedule"
                             disabled={isPending}
                             onClick={() =>
                               handleAction(
@@ -967,6 +1061,7 @@ export function SchedulerWorkspace({
                           variant="ghost"
                           size="sm"
                           title="Skip next occurrence"
+                          aria-label="Skip next occurrence"
                           disabled={isPending}
                           onClick={() =>
                             handleAction(
@@ -981,7 +1076,8 @@ export function SchedulerWorkspace({
                       <Button
                         variant="ghost"
                         size="sm"
-                        title="Duplicate"
+                        title="Duplicate as draft"
+                        aria-label="Duplicate as draft"
                         disabled={isPending}
                         onClick={() =>
                           handleAction(
@@ -995,7 +1091,8 @@ export function SchedulerWorkspace({
                       <Button
                         variant="ghost"
                         size="sm"
-                        title="Delete"
+                        title="Delete schedule"
+                        aria-label="Delete schedule"
                         className="text-rose-600 hover:text-rose-700"
                         disabled={isPending}
                         onClick={() =>
@@ -1308,7 +1405,7 @@ export function SchedulerWorkspace({
               delivery.
             </p>
             {canEdit && (
-              <Button size="sm" onClick={() => setDestModalOpen(true)}>
+              <Button size="sm" onClick={() => openDestinationModal("NONE")}>
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
                 Add Destination
               </Button>
@@ -1388,22 +1485,69 @@ export function SchedulerWorkspace({
         </div>
       )}
 
-      {/* CLEAN COMPOSER MODAL (SEND NOW / NEW SCHEDULE) */}
-      <Dialog open={composerOpen} onOpenChange={setComposerOpen}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto p-6 sm:max-w-3xl">
+      {/* HOW IT WORKS */}
+      <Dialog open={howItWorksOpen} onOpenChange={setHowItWorksOpen}>
+        <DialogContent className="w-full sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{isAdHocMode ? "Send Update" : "New Schedule"}</DialogTitle>
+            <DialogTitle>How Scheduling &amp; Delivery works</DialogTitle>
             <DialogDescription>
-              Pick a content type and project. Matching template and project channels load
-              automatically.
+              Everything happens in one form - you can add destinations without leaving it.
             </DialogDescription>
           </DialogHeader>
+          <div className="space-y-2.5">
+            {HOW_IT_WORKS_STEPS.map((item) => (
+              <div
+                key={item.step}
+                className="flex gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5"
+              >
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+                  {item.step}
+                </span>
+                <div>
+                  <p className="text-xs font-medium text-foreground">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                    {item.text}
+                  </p>
+                </div>
+              </div>
+            ))}
+            <p className="pt-1 text-[11px] leading-relaxed text-muted-foreground">
+              Tips: <strong>Schedule</strong> supports one-time or repeating updates with timezone
+              control. Use <strong>Automation Rules</strong> to notify destinations automatically
+              when engineering events occur.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setHowItWorksOpen(false)}>
+              Close
+            </Button>
+            {canEdit && (
+              <Button
+                type="button"
+                onClick={() => {
+                  setHowItWorksOpen(false);
+                  openComposer(false);
+                }}
+              >
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                New Delivery
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-          <div className="space-y-5 pt-2">
-            {/* Row 1: Content Type, Project, Title */}
+      {/* UNIFIED DELIVERY COMPOSER (SEND NOW OR SCHEDULE) */}
+      <Dialog open={composerOpen} onOpenChange={setComposerOpen}>
+        <DialogContent className="max-h-[90vh] w-full overflow-y-auto p-6 sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>New Delivery</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Content Type</Label>
+                <Label className="text-xs text-muted-foreground">Content type</Label>
                 <Select
                   value={contentType}
                   onValueChange={(v) => applyContentTypeTemplate(v as DeliveryContentType, true)}
@@ -1448,7 +1592,6 @@ export function SchedulerWorkspace({
               </div>
             </div>
 
-            {/* Row 2: Subject & Body */}
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Subject</Label>
@@ -1461,7 +1604,7 @@ export function SchedulerWorkspace({
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Message</Label>
                 <Textarea
-                  rows={6}
+                  rows={4}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   placeholder="Write your update, release notes, or paste AI-generated MOM..."
@@ -1469,175 +1612,222 @@ export function SchedulerWorkspace({
               </div>
             </div>
 
-            {/* Row 3: Destinations (grouped cleanly) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs text-muted-foreground">Deliver To</Label>
-                {projectId !== "NONE" && projectGroupedDestinations.projectChannels.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedDestinationIds(
-                        projectGroupedDestinations.projectChannels.map((d) => d.id),
-                      )
-                    }
-                    className="cursor-pointer text-xs font-medium text-primary hover:underline"
-                  >
-                    Select all project channels
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {activeDestinations.map((dest) => {
-                  const selected = selectedDestinationIds.includes(dest.id);
-                  const isProjectDest = projectId !== "NONE" && dest.projectId === projectId;
-                  return (
+            <div className="space-y-2.5 border-t border-border/60 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs text-muted-foreground">Send to</Label>
+                <div className="flex items-center gap-3">
+                  {projectId !== "NONE" &&
+                    projectGroupedDestinations.projectChannels.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedDestinationIds(
+                            projectGroupedDestinations.projectChannels.map((d) => d.id),
+                          )
+                        }
+                        className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        Select all
+                      </button>
+                    )}
+                  {canEdit && visibleDestinations.length > 0 && (
                     <button
-                      key={dest.id}
                       type="button"
-                      onClick={() => toggleDestination(dest.id)}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-                        selected
-                          ? "border-primary bg-primary/10 font-medium text-foreground"
-                          : "border-border bg-background text-muted-foreground hover:text-foreground"
-                      }`}
+                      onClick={() => openDestinationModal(projectId)}
+                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline"
                     >
-                      <ChannelIcon channel={dest.channelType} />
-                      <span className="max-w-[200px] truncate">{dest.name}</span>
-                      {isProjectDest && (
-                        <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">
-                          Project
-                        </span>
-                      )}
+                      <Plus className="h-3 w-3" />
+                      Add destination
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
+
+              {visibleDestinations.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-4 text-center">
+                  <p className="text-xs text-muted-foreground">
+                    {activeDestinations.length === 0
+                      ? "No destinations yet."
+                      : "No destinations for this project yet."}
+                  </p>
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openDestinationModal(projectId)}
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" />
+                      Add destination
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {visibleDestinations.map((dest) => {
+                    const selected = selectedDestinationIds.includes(dest.id);
+                    return (
+                      <button
+                        key={dest.id}
+                        type="button"
+                        onClick={() => toggleDestination(dest.id)}
+                        aria-pressed={selected}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                          selected
+                            ? "border-primary bg-primary/10 font-medium text-foreground"
+                            : "border-border bg-background text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <ChannelIcon channel={dest.channelType} />
+                        <span className="max-w-[200px] truncate">{dest.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {/* Row 4: Timing (Only for New Schedule) */}
-            {!isAdHocMode && (
-              <div className="grid gap-3 border-t border-border/60 pt-4 sm:grid-cols-3">
-                <div className="min-w-0 space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">Frequency</Label>
-                  <Select
-                    value={frequency}
-                    onValueChange={(v) => setFrequency(v as ScheduleFrequency)}
-                  >
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(FREQUENCY_LABELS).map(([val, label]) => (
-                        <SelectItem key={val} value={val}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="min-w-0 space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">Start Date & Time</Label>
-                  <Input
-                    type="datetime-local"
-                    value={runAtLocal}
-                    onChange={(e) => setRunAtLocal(e.target.value)}
-                  />
-                </div>
-
-                <div className="min-w-0 space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">Timezone</Label>
-                  <Select value={timezone} onValueChange={setTimezone}>
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TIMEZONE_OPTIONS.map((tz) => (
-                        <SelectItem key={tz} value={tz}>
-                          {tz}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {frequency === "WEEKLY" && (
-                  <div className="flex flex-wrap items-center gap-1.5 sm:col-span-3">
-                    {WEEKDAY_OPTIONS.map((d) => (
-                      <Button
-                        key={d.value}
-                        type="button"
-                        size="sm"
-                        variant={weekdays.includes(d.value) ? "default" : "outline"}
-                        className="h-7 px-2.5 text-xs"
-                        onClick={() => toggleWeekday(d.value)}
-                      >
-                        {d.label}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-
-                {frequency === "MONTHLY" && (
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Day of Month</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={dayOfMonth}
-                      onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
-                    />
-                  </div>
-                )}
-
-                {frequency === "CUSTOM" && (
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Repeat Every N Days</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={intervalDays}
-                      onChange={(e) => setIntervalDays(Number(e.target.value) || 2)}
-                    />
-                  </div>
-                )}
+            <div className="space-y-3 border-t border-border/60 pt-4">
+              <Label className="text-xs text-muted-foreground">When</Label>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+                <button
+                  type="button"
+                  aria-pressed={isAdHocMode}
+                  onClick={() => setIsAdHocMode(true)}
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isAdHocMode
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Send now
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!isAdHocMode}
+                  onClick={() => setIsAdHocMode(false)}
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    !isAdHocMode
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Schedule
+                </button>
               </div>
-            )}
+
+              {!isAdHocMode && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Frequency</Label>
+                    <Select
+                      value={frequency}
+                      onValueChange={(v) => setFrequency(v as ScheduleFrequency)}
+                    >
+                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(FREQUENCY_LABELS).map(([val, label]) => (
+                          <SelectItem key={val} value={val}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">First run</Label>
+                    <Input
+                      type="datetime-local"
+                      value={runAtLocal}
+                      onChange={(e) => setRunAtLocal(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Timezone</Label>
+                    <Select value={timezone} onValueChange={setTimezone}>
+                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TIMEZONE_OPTIONS.map((tz) => (
+                          <SelectItem key={tz} value={tz}>
+                            {tz}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {frequency === "WEEKLY" && (
+                    <div className="flex flex-wrap items-center gap-1.5 sm:col-span-3">
+                      {WEEKDAY_OPTIONS.map((d) => (
+                        <Button
+                          key={d.value}
+                          type="button"
+                          size="sm"
+                          variant={weekdays.includes(d.value) ? "default" : "outline"}
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => toggleWeekday(d.value)}
+                        >
+                          {d.label}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+
+                  {frequency === "MONTHLY" && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs text-muted-foreground">Day of month</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={31}
+                        value={dayOfMonth}
+                        onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
+                      />
+                    </div>
+                  )}
+
+                  {frequency === "CUSTOM" && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs text-muted-foreground">Repeat every N days</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={intervalDays}
+                        onChange={(e) => setIntervalDays(Number(e.target.value) || 2)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <DialogFooter className="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-              <label className="flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={requireApproval}
-                  onChange={(e) => setRequireApproval(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Require approval
-              </label>
-              {!isAdHocMode && (
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={sendNowOnCreate}
-                    onChange={(e) => setSendNowOnCreate(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-primary"
-                  />
-                  Send first run now
-                </label>
-              )}
-            </div>
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={requireApproval}
+                onChange={(e) => setRequireApproval(e.target.checked)}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Require approval
+            </label>
             <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => setComposerOpen(false)}>
+              <Button type="button" variant="outline" onClick={() => setComposerOpen(false)}>
                 Cancel
               </Button>
-              <Button disabled={isPending} onClick={handleSubmitComposer}>
-                {isAdHocMode ? "Send" : "Save Schedule"}
+              <Button type="button" disabled={isPending} onClick={handleSubmitComposer}>
+                {isPending ? "Working..." : isAdHocMode ? "Send now" : "Schedule delivery"}
               </Button>
             </div>
           </DialogFooter>
@@ -1687,7 +1877,7 @@ export function SchedulerWorkspace({
               <Input
                 value={tplSubject}
                 onChange={(e) => setTplSubject(e.target.value)}
-                placeholder="[{{ProjectName}}] Summary — {{Date}}"
+                placeholder="[{{ProjectName}}] Summary - {{Date}}"
               />
             </div>
             <div className="space-y-1">
@@ -1973,87 +2163,100 @@ export function SchedulerWorkspace({
 
       {/* CREATE DESTINATION MODAL */}
       <Dialog open={destModalOpen} onOpenChange={setDestModalOpen}>
-        <DialogContent className="w-full sm:max-w-xl">
+        <DialogContent className="w-full sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add Destination</DialogTitle>
-            <DialogDescription>
-              Connect a Microsoft Teams channel webhook, Client/Team Email list, or Dashboard stream.
-            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-5">
-            <div className="grid grid-cols-3 gap-2.5">
+
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
               {[
-                { type: "MICROSOFT_TEAMS" as DeliveryChannelType, label: "Microsoft Teams" },
-                { type: "EMAIL" as DeliveryChannelType, label: "Client / Team Email" },
-                { type: "DASHBOARD" as DeliveryChannelType, label: "Dashboard Log" },
+                {
+                  type: "MICROSOFT_TEAMS" as DeliveryChannelType,
+                  label: "Teams",
+                  icon: <MessageSquare className="h-3.5 w-3.5" />,
+                },
+                {
+                  type: "EMAIL" as DeliveryChannelType,
+                  label: "Email",
+                  icon: <Mail className="h-3.5 w-3.5" />,
+                },
+                {
+                  type: "DASHBOARD" as DeliveryChannelType,
+                  label: "Dashboard",
+                  icon: <FileText className="h-3.5 w-3.5" />,
+                },
               ].map((opt) => {
                 const selected = destChannel === opt.type;
                 return (
                   <button
                     key={opt.type}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => setDestChannel(opt.type)}
-                    className={`cursor-pointer rounded-xl border px-3 py-2.5 text-center text-xs font-medium transition-all ${
+                    className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
                       selected
-                        ? "border-primary bg-primary/5 text-foreground ring-1 ring-primary"
-                        : "border-border text-muted-foreground hover:bg-muted/30 hover:text-foreground"
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
+                    {opt.icon}
                     {opt.label}
                   </button>
                 );
               })}
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Destination Name</Label>
-                <Input
-                  value={destName}
-                  onChange={(e) => setDestName(e.target.value)}
-                  placeholder={
-                    destChannel === "MICROSOFT_TEAMS"
-                      ? "e.g., Releases Channel"
-                      : "e.g., Client Stakeholders"
-                  }
-                />
-              </div>
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Project</Label>
-                <Select value={destProjectId} onValueChange={setDestProjectId}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Company-wide</SelectItem>
-                    {initialData.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Name</Label>
+              <Input
+                value={destName}
+                onChange={(e) => setDestName(e.target.value)}
+                placeholder={
+                  destChannel === "MICROSOFT_TEAMS"
+                    ? "Releases Channel"
+                    : destChannel === "EMAIL"
+                      ? "Client Stakeholders"
+                      : "Sprint Updates Log"
+                }
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Project</Label>
+              <Select value={destProjectId} onValueChange={setDestProjectId}>
+                <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">Company-wide</SelectItem>
+                  {initialData.projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             {destChannel === "MICROSOFT_TEAMS" && (
-              <div className="space-y-4">
+              <>
                 <div className="space-y-1.5">
                   <Label className="text-xs text-muted-foreground">
-                    Teams Workflows Webhook URL
+                    Webhook URL <span className="font-normal">(optional)</span>
                   </Label>
                   <Input
                     value={destWebhook}
                     onChange={(e) => setDestWebhook(e.target.value)}
-                    placeholder="https://...powerplatform.com/... or https://...logic.azure.com/..."
+                    placeholder="https://...logic.azure.com/..."
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    From Teams channel &rarr; Workflows &rarr; Post to a channel when a webhook request is received.
+                    Leave empty to simulate delivery.
                   </p>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Team Name (optional)</Label>
+                    <Label className="text-xs text-muted-foreground">Team</Label>
                     <Input
                       value={destTeamName}
                       onChange={(e) => setDestTeamName(e.target.value)}
@@ -2061,7 +2264,7 @@ export function SchedulerWorkspace({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Channel Name (optional)</Label>
+                    <Label className="text-xs text-muted-foreground">Channel</Label>
                     <Input
                       value={destChannelName}
                       onChange={(e) => setDestChannelName(e.target.value)}
@@ -2069,15 +2272,13 @@ export function SchedulerWorkspace({
                     />
                   </div>
                 </div>
-              </div>
+              </>
             )}
 
             {destChannel === "EMAIL" && (
-              <div className="space-y-4">
+              <>
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">
-                    Recipients (To, comma or newline separated)
-                  </Label>
+                  <Label className="text-xs text-muted-foreground">Recipients</Label>
                   <Textarea
                     rows={3}
                     value={destEmails}
@@ -2086,22 +2287,31 @@ export function SchedulerWorkspace({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">CC Recipients (optional)</Label>
+                  <Label className="text-xs text-muted-foreground">
+                    CC <span className="font-normal">(optional)</span>
+                  </Label>
                   <Input
                     value={destCc}
                     onChange={(e) => setDestCc(e.target.value)}
                     placeholder="lead@company.com"
                   />
                 </div>
-              </div>
+              </>
+            )}
+
+            {destChannel === "DASHBOARD" && (
+              <p className="text-xs text-muted-foreground">
+                Updates appear in the internal delivery log.
+              </p>
             )}
           </div>
+
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDestModalOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => setDestModalOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={isPending} onClick={handleCreateDestination}>
-              Save Destination
+            <Button type="button" disabled={isPending} onClick={handleCreateDestination}>
+              Save
             </Button>
           </DialogFooter>
         </DialogContent>

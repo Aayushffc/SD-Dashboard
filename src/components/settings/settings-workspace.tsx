@@ -54,7 +54,6 @@ import type {
 import {
   updateEmailProviderSettingsAction,
   updateUserRoleAction,
-  updateWorkspaceSettingsAction,
 } from "@/lib/actions/documentation";
 import type { EmailProviderOption } from "@/lib/services/documentation";
 import {
@@ -65,15 +64,6 @@ import {
   saveGitHubPatAction,
 } from "@/lib/actions/operations";
 import type { AzureOAuthStatus, GitHubOAuthStatus } from "@/lib/services/operations";
-
-const TIMEZONES = [
-  "Asia/Kolkata",
-  "UTC",
-  "America/New_York",
-  "America/Los_Angeles",
-  "Europe/London",
-  "Asia/Singapore",
-];
 
 interface SettingsWorkspaceProps {
   workspace: {
@@ -167,12 +157,6 @@ export function SettingsWorkspace({
 }: SettingsWorkspaceProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [workspaceName, setWorkspaceName] = useState(workspace.workspaceName);
-  const [currentPhase, setCurrentPhase] = useState(workspace.currentPhase);
-  const [defaultTimezone, setDefaultTimezone] = useState(
-    workspace.defaultTimezone || "Asia/Kolkata",
-  );
-  const [description, setDescription] = useState(workspace.description ?? "");
   const [emailProviderState, setEmailProviderState] = useState<{
     activeEmailProvider: EmailProviderOption;
     smtpEnabled: boolean;
@@ -311,25 +295,6 @@ export function SettingsWorkspace({
     });
   }
 
-  function handleSaveWorkspace(e: React.FormEvent) {
-    e.preventDefault();
-    setFeedback(null);
-    startTransition(async () => {
-      const res = await updateWorkspaceSettingsAction({
-        workspaceName,
-        currentPhase,
-        defaultTimezone,
-        description,
-      });
-      if (!res.ok) {
-        setFeedback({ type: "error", message: res.error });
-        return;
-      }
-      setFeedback({ type: "success", message: "Workspace settings saved." });
-      router.refresh();
-    });
-  }
-
   function handleEmailProviderUpdate(patch: {
     activeEmailProvider?: EmailProviderOption;
     smtpEnabled?: boolean;
@@ -442,93 +407,14 @@ export function SettingsWorkspace({
     <div className="space-y-6">
       <FloatingToast toast={feedback} onDismiss={() => setFeedback(null)} />
 
-      <Tabs
-        defaultValue={initialNotice || initialError ? "integrations" : "general"}
-        className="space-y-6"
-      >
+      <Tabs defaultValue="integrations" className="space-y-6">
         <TabsList>
-          <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="team">Team &amp; Roles</TabsTrigger>
           {isAdmin ? (
             <TabsTrigger value="roles">Roles &amp; Permissions</TabsTrigger>
           ) : null}
         </TabsList>
-
-        {/* GENERAL */}
-        <TabsContent value="general">
-          <form
-            onSubmit={handleSaveWorkspace}
-            className="max-w-2xl space-y-4 rounded-[10px] border border-border bg-card p-6"
-          >
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="ws-name" className="text-xs text-muted-foreground">
-                  Workspace Name
-                </Label>
-                <Input
-                  id="ws-name"
-                  value={workspaceName}
-                  onChange={(e) => setWorkspaceName(e.target.value)}
-                  disabled={!isAdmin || isPending}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ws-phase" className="text-xs text-muted-foreground">
-                  Current Phase
-                </Label>
-                <Input
-                  id="ws-phase"
-                  value={currentPhase}
-                  onChange={(e) => setCurrentPhase(e.target.value)}
-                  disabled={!isAdmin || isPending}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5 sm:max-w-xs">
-              <Label className="text-xs text-muted-foreground">Default Timezone</Label>
-              <Select
-                value={defaultTimezone}
-                onValueChange={setDefaultTimezone}
-                disabled={!isAdmin || isPending}
-              >
-                <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TIMEZONES.map((tz) => (
-                    <SelectItem key={tz} value={tz}>
-                      {tz}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="ws-desc" className="text-xs text-muted-foreground">
-                Workspace Description
-              </Label>
-              <Textarea
-                id="ws-desc"
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                disabled={!isAdmin || isPending}
-              />
-            </div>
-
-            {isAdmin && (
-              <div className="flex justify-end pt-2">
-                <Button type="submit" size="sm" disabled={isPending}>
-                  {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Save Changes
-                </Button>
-              </div>
-            )}
-          </form>
-        </TabsContent>
 
         {/* INTEGRATIONS */}
         <TabsContent value="integrations" className="space-y-6">

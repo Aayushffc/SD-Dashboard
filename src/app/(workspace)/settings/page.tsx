@@ -50,7 +50,7 @@ async function SettingsContent({
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="Workspace configuration, GitHub & Azure OAuth connections, and access control."
+        description="GitHub & Azure OAuth connections, team access, and roles."
       />
 
       {!data ? (
