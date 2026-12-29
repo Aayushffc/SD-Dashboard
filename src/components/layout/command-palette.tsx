@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
   ArrowRight,
   CalendarClock,
+  FlaskConical,
   FolderKanban,
-  GitBranch,
-  Kanban,
   LayoutDashboard,
   Rocket,
   Search,
@@ -19,18 +19,18 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
 const QUICK_ROUTES = [
-  { label: "Overview", group: "Workspace", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Projects", group: "Workspace", href: "/projects", icon: FolderKanban },
-  { label: "AI Workspace", group: "Workspace", href: "/ai", icon: Sparkles },
-  { label: "Ticket Generator", group: "Workspace", href: "/tickets", icon: Ticket },
-  { label: "Release Management", group: "Engineering", href: "/releases", icon: Rocket },
-  { label: "Scheduling & Delivery", group: "Engineering", href: "/scheduler", icon: CalendarClock },
-  { label: "GitHub & Actions", group: "Integrations", href: "/github", icon: GitBranch },
-  { label: "Azure DevOps", group: "Integrations", href: "/azure-devops", icon: Kanban },
-  { label: "Settings", group: "Platform", href: "/settings", icon: Settings },
+  { label: "Overview", group: "Workspace", href: "/dashboard", icon: LayoutDashboard, adminOnly: false },
+  { label: "Projects", group: "Workspace", href: "/projects", icon: FolderKanban, adminOnly: false },
+  { label: "AI Workspace", group: "PM", href: "/ai", icon: Sparkles, adminOnly: false },
+  { label: "Ticket Generator", group: "PM", href: "/tickets", icon: Ticket, adminOnly: false },
+  { label: "Testing & QA", group: "Engineering", href: "/qa", icon: FlaskConical, adminOnly: false },
+  { label: "Release Management", group: "Engineering", href: "/releases", icon: Rocket, adminOnly: false },
+  { label: "Scheduling & Delivery", group: "Engineering", href: "/scheduler", icon: CalendarClock, adminOnly: false },
+  { label: "Recent Activities", group: "Platform", href: "/activity", icon: Activity, adminOnly: true },
+  { label: "Settings", group: "Platform", href: "/settings", icon: Settings, adminOnly: false },
 ] as const;
 
-export function CommandPalette() {
+export function CommandPalette({ isAdmin = false }: { isAdmin?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -47,15 +47,16 @@ export function CommandPalette() {
   }, []);
 
   const matches = useMemo(() => {
+    const visible = QUICK_ROUTES.filter((r) => !r.adminOnly || isAdmin);
     const q = query.trim().toLowerCase();
-    if (!q) return QUICK_ROUTES;
-    return QUICK_ROUTES.filter(
+    if (!q) return visible;
+    return visible.filter(
       (r) =>
         r.label.toLowerCase().includes(q) ||
         r.group.toLowerCase().includes(q) ||
         r.href.toLowerCase().includes(q)
     );
-  }, [query]);
+  }, [query, isAdmin]);
 
   function navigateTo(href: string) {
     setOpen(false);

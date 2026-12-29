@@ -91,6 +91,9 @@ export async function createDestinationAction(input: {
     const session = await requireAuthSession();
     const data = await apiPost("/scheduler/destinations", input, session.accessToken);
     revalidatePath("/scheduler");
+    if (input.projectId) {
+      revalidatePath(`/projects/${input.projectId}`);
+    }
     return { success: true, data };
   } catch (err) {
     return { success: false, error: toMessage(err) };
@@ -111,11 +114,17 @@ export async function toggleDestinationActiveAction(
   }
 }
 
-export async function deleteDestinationAction(id: string): Promise<ActionResult> {
+export async function deleteDestinationAction(
+  id: string,
+  projectId?: string | null,
+): Promise<ActionResult> {
   try {
     const session = await requireAuthSession();
     await apiDelete(`/scheduler/destinations/${id}`, session.accessToken);
     revalidatePath("/scheduler");
+    if (projectId) {
+      revalidatePath(`/projects/${projectId}`);
+    }
     return { success: true };
   } catch (err) {
     return { success: false, error: toMessage(err) };

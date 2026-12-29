@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -252,7 +251,6 @@ export function SchedulerWorkspace({
   canEdit: boolean;
   canApprove: boolean;
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [deliveryFilter, setDeliveryFilter] = useState<string>("ALL");
@@ -514,7 +512,6 @@ export function SchedulerWorkspace({
         setDeliveryTypeFilter("ALL");
         setDeliverySearch("");
         setActiveTab("deliveries");
-        router.refresh();
         return;
       }
 
@@ -553,7 +550,6 @@ export function SchedulerWorkspace({
       );
       setComposerOpen(false);
       setActiveTab("schedules");
-      router.refresh();
     });
   }
 
@@ -590,7 +586,6 @@ export function SchedulerWorkspace({
         return;
       }
       notify.success(successMsg);
-      router.refresh();
     });
   }
 
@@ -642,7 +637,6 @@ export function SchedulerWorkspace({
       setTplDesc("");
       setTplSubject("");
       setTplBody("");
-      router.refresh();
     });
   }
 
@@ -682,7 +676,6 @@ export function SchedulerWorkspace({
       notify.success("Automation rule created.");
       setRuleModalOpen(false);
       setRuleName("");
-      router.refresh();
     });
   }
 
@@ -715,7 +708,6 @@ export function SchedulerWorkspace({
       );
       setEventModalOpen(false);
       if (matched > 0) setActiveTab("deliveries");
-      router.refresh();
     });
   }
 
@@ -774,7 +766,6 @@ export function SchedulerWorkspace({
       setDestTeamName("");
       setDestChannelName("");
       setDestProjectId("NONE");
-      router.refresh();
     });
   }
 

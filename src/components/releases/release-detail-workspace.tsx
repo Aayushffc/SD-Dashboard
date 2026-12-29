@@ -2,7 +2,6 @@
 
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -104,7 +103,6 @@ export function ReleaseDetailWorkspace({
   canEdit: boolean;
   canApprove: boolean;
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState("notes");
   const [feedback, setFeedback] = useState<ToastMessage | null>(null);
@@ -201,7 +199,6 @@ export function ReleaseDetailWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "Collected changes from GitHub & Azure Boards." });
-      router.refresh();
     });
   }
 
@@ -222,7 +219,6 @@ export function ReleaseDetailWorkspace({
       setManualOpen(false);
       setChgTitle("");
       setChgDesc("");
-      router.refresh();
     });
   }
 
@@ -238,7 +234,6 @@ export function ReleaseDetailWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "Release notes generated." });
-      router.refresh();
     });
   }
 
@@ -256,7 +251,6 @@ export function ReleaseDetailWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "Saved release notes." });
-      router.refresh();
     });
   }
 
@@ -293,7 +287,6 @@ export function ReleaseDetailWorkspace({
           ? "Re-published release notes."
           : "Published to selected destinations.",
       });
-      router.refresh();
     });
   }
 
@@ -310,7 +303,6 @@ export function ReleaseDetailWorkspace({
       }
       setApprovalComment("");
       setFeedback({ type: "success", message: `Decision recorded: ${decision}.` });
-      router.refresh();
     });
   }
 
@@ -462,7 +454,6 @@ export function ReleaseDetailWorkspace({
                       onClick={() =>
                         startTransition(async () => {
                           await submitReleaseReviewAction(release.id);
-                          router.refresh();
                         })
                       }
                     >
@@ -552,7 +543,6 @@ export function ReleaseDetailWorkspace({
                             await updateChangeAction(release.id, chg.id, {
                               category: v as ReleaseChangeCategory,
                             });
-                            router.refresh();
                           })
                         }
                       >
@@ -576,7 +566,6 @@ export function ReleaseDetailWorkspace({
                             await updateChangeAction(release.id, chg.id, {
                               isExcluded: !chg.isExcluded,
                             });
-                            router.refresh();
                           })
                         }
                       >
@@ -589,7 +578,6 @@ export function ReleaseDetailWorkspace({
                         onClick={() =>
                           startTransition(async () => {
                             await deleteChangeAction(release.id, chg.id);
-                            router.refresh();
                           })
                         }
                       >
@@ -785,7 +773,6 @@ export function ReleaseDetailWorkspace({
                                     onClick={() =>
                                       startTransition(async () => {
                                         await retryPublicationAction(release.id, pub.id);
-                                        router.refresh();
                                       })
                                     }
                                   >
@@ -876,7 +863,6 @@ export function ReleaseDetailWorkspace({
                             onClick={() =>
                               startTransition(async () => {
                                 await retryPublicationAction(release.id, githubPub.id);
-                                router.refresh();
                               })
                             }
                           >
@@ -957,7 +943,6 @@ export function ReleaseDetailWorkspace({
                               onClick={() =>
                                 startTransition(async () => {
                                   await retryPublicationAction(release.id, pub.id);
-                                  router.refresh();
                                 })
                               }
                             >

@@ -46,7 +46,7 @@ export async function updateProjectAction(
     const session = await requirePermission("module:write");
     await apiPatch(`/projects/${projectId}`, input, session.accessToken);
     revalidatePath("/dashboard");
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const };
   } catch (err) {
     return {
@@ -272,7 +272,7 @@ export async function syncGitHubRepoAction(
     );
 
     revalidatePath("/dashboard");
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -326,6 +326,7 @@ export async function importGitHubRepoDocsAction(
       { paths },
       session.accessToken
     );
+    revalidatePath("/projects", "layout");
     revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -360,7 +361,7 @@ export async function indexGitHubRepoAction(
       undefined,
       90000
     );
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     revalidatePath("/ai");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -420,7 +421,7 @@ export async function updateGitHubRepoSettingsAction(
       fullName: string;
       docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED";
     }>(`/github/repos/${repositoryId}/settings`, { docSyncMode }, session.accessToken);
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -445,7 +446,7 @@ export async function registerGitHubWebhookAction(
       webhookBaseUrl ? { webhookBaseUrl } : {},
       session.accessToken
     );
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -482,7 +483,7 @@ export async function analyzeRepositoryPrAction(
     const pr = await apiPost<
       import("@/lib/services/operations").RepoPullRequestAnalyzed
     >(`/github/repos/${repositoryId}/prs/${prNumber}/analyze`, {}, session.accessToken);
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const, pr };
   } catch (err) {
     return {
@@ -528,7 +529,7 @@ export async function proposeRepoDocPrAction(
     const res = await apiPost<
       import("@/lib/services/operations").ProposeDocPrResponse
     >(`/github/repos/${repositoryId}/docs/propose-pr`, input, session.accessToken);
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
@@ -556,6 +557,7 @@ export async function dispatchGitHubWorkflowAction(
       { ref, inputs },
       session.accessToken
     );
+    revalidatePath("/projects", "layout");
     revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -584,6 +586,7 @@ export async function rerunGitHubWorkflowRunAction(
       {},
       session.accessToken
     );
+    revalidatePath("/projects", "layout");
     revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
@@ -599,7 +602,7 @@ export async function deleteGitHubRepoAction(repositoryId: string) {
     const session = await requirePermission("integration:write");
     await apiDelete(`/github/repos/${repositoryId}`, session.accessToken);
     revalidatePath("/dashboard");
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     revalidatePath("/github");
     return { ok: true as const };
   } catch (err) {
@@ -669,7 +672,7 @@ export async function deleteAzureConnectionAction(connectionId: string) {
     await apiDelete(`/azure-devops/connections/${connectionId}`, session.accessToken);
     revalidatePath("/dashboard");
     revalidatePath("/azure-devops");
-    revalidatePath("/projects");
+    revalidatePath("/projects", "layout");
     return { ok: true as const };
   } catch (err) {
     return {
@@ -864,6 +867,62 @@ export async function generateAiMomAction(input: {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to generate MOM from transcript",
+    };
+  }
+}
+
+export interface ProjectBriefTechRecommendation {
+  category: string;
+  technology: string;
+  status: "requested" | "recommended";
+  reason: string;
+}
+
+export interface ProjectBriefRequirementItem {
+  title: string;
+  category: string;
+  priority: "Must-Have" | "Should-Have" | "Nice-to-Have";
+  details: string;
+}
+
+export interface ProjectBriefAnalysisResponse {
+  model: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectTitle: string;
+  summary: string;
+  providedTechStack: string[];
+  recommendedTechStack: ProjectBriefTechRecommendation[];
+  coreRequirements: ProjectBriefRequirementItem[];
+  integrationsAndInfra: string[];
+  openQuestions: string[];
+  deliverySnapshot: {
+    complexity: "Low" | "Medium" | "High";
+    rolesNeeded: string[];
+    mvpNotes: string;
+  };
+  markdownSummary: string;
+}
+
+export async function analyzeProjectBriefAction(input: {
+  brief: string;
+  projectId?: string | null;
+  clientContext?: string | null;
+  constraints?: string | null;
+  attachedFiles?: AiAttachedFileInput[];
+}) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<ProjectBriefAnalysisResponse>(
+      "/ai/analyze-project-brief",
+      input,
+      session.accessToken
+    );
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to analyze project brief",
     };
   }
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   CheckCircle2,
@@ -155,7 +154,6 @@ export function SettingsWorkspace({
   canManageTeam,
   canEdit,
 }: SettingsWorkspaceProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [emailProviderState, setEmailProviderState] = useState<{
     activeEmailProvider: EmailProviderOption;
@@ -253,7 +251,6 @@ export function SettingsWorkspace({
       }
       setPatInput("");
       setFeedback({ type: "success", message: `Connected GitHub PAT (@${res.githubUsername}).` });
-      router.refresh();
     });
   }
 
@@ -266,7 +263,6 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Removed GitHub connection (@${username}).` });
-      router.refresh();
     });
   }
 
@@ -291,7 +287,6 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Removed Azure account (${username}).` });
-      router.refresh();
     });
   }
 
@@ -316,7 +311,6 @@ export function SettingsWorkspace({
             ? "Email delivery disabled."
             : `Active email provider set to ${res.workspace.activeEmailProvider}.`,
       });
-      router.refresh();
     });
   }
 
@@ -367,7 +361,6 @@ export function SettingsWorkspace({
         type: "success",
         message: editingRole ? `Role "${name}" updated.` : `Role "${name}" created.`,
       });
-      router.refresh();
     });
   }
 
@@ -383,7 +376,6 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: `Role "${role.name}" deleted.` });
-      router.refresh();
     });
   }
 
@@ -396,7 +388,6 @@ export function SettingsWorkspace({
         return;
       }
       setFeedback({ type: "success", message: "User role updated." });
-      router.refresh();
     });
   }
 

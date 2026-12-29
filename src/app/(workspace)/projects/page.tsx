@@ -4,8 +4,8 @@ import { ProjectsSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ProjectsWorkspace } from "@/components/projects/projects-workspace";
 import {
-  getAzureDevOpsData,
-  getGitHubData,
+  getAzureDevOpsOAuthStatus,
+  getGitHubOAuthStatus,
   getProjectsData,
 } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
@@ -26,8 +26,8 @@ async function ProjectsContent({
   const params = await searchParams;
 
   let projectsData: Awaited<ReturnType<typeof getProjectsData>> | null = null;
-  let githubOAuth: Awaited<ReturnType<typeof getGitHubData>>["oauthStatus"] | null = null;
-  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
+  let githubOAuth: Awaited<ReturnType<typeof getGitHubOAuthStatus>>["oauthStatus"] | null = null;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsOAuthStatus>>["oauthStatus"] | null = null;
   let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
     defaultOrganization: "",
     hasEnvPat: false,
@@ -37,8 +37,8 @@ async function ProjectsContent({
   try {
     const [projRes, ghRes, azRes] = await Promise.all([
       getProjectsData(),
-      getGitHubData().catch(() => null),
-      getAzureDevOpsData().catch(() => null),
+      getGitHubOAuthStatus().catch(() => null),
+      getAzureDevOpsOAuthStatus().catch(() => null),
     ]);
     projectsData = projRes;
     githubOAuth = ghRes?.oauthStatus ?? null;

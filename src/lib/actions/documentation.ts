@@ -52,10 +52,16 @@ export async function updateDocumentAction(
   }
 }
 
-export async function deleteDocumentAction(documentId: string) {
+export async function deleteDocumentAction(
+  documentId: string,
+  projectId?: string | null,
+) {
   try {
     const session = await requirePermission("documentation:write");
     await apiDelete(`/documentation/${documentId}`, session.accessToken);
+    if (projectId) {
+      revalidatePath("/projects", "layout");
+    }
     return { ok: true as const };
   } catch (err) {
     return {
@@ -94,7 +100,7 @@ export async function restoreDocumentRevisionAction(
       session.accessToken,
     );
     if (projectId) {
-      revalidatePath(`/projects/${projectId}`);
+      revalidatePath("/projects", "layout");
     }
     return { ok: true as const, doc };
   } catch (err) {

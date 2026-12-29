@@ -7,8 +7,8 @@ import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { Button } from "@/components/ui/button";
 import { ProjectDetailWorkspace } from "@/components/projects/project-detail-workspace";
 import {
-  getAzureDevOpsData,
-  getGitHubData,
+  getAzureDevOpsOAuthStatus,
+  getGitHubOAuthStatus,
   getProjectDetailData,
 } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
@@ -29,7 +29,7 @@ async function ProjectDetailContent({
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
   let hasGitHubAuth = false;
-  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsData>>["oauthStatus"] | null = null;
+  let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsOAuthStatus>>["oauthStatus"] | null = null;
   let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
     defaultOrganization: "",
     hasEnvPat: false,
@@ -39,8 +39,8 @@ async function ProjectDetailContent({
   try {
     const [res, ghRes, azRes] = await Promise.all([
       getProjectDetailData(id),
-      getGitHubData().catch(() => null),
-      getAzureDevOpsData().catch(() => null),
+      getGitHubOAuthStatus().catch(() => null),
+      getAzureDevOpsOAuthStatus().catch(() => null),
     ]);
     detail = res;
     hasGitHubAuth = Boolean(

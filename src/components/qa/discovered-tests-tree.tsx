@@ -1,19 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   ChevronDown,
   ChevronRight,
   FileCode2,
   FlaskConical,
   GitBranch,
-  Loader2,
-  Plus,
   Search,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -23,16 +19,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { EmptySection } from "@/components/shared/hairline-list";
-import { promoteDiscoveredTestsAction } from "@/lib/actions/qa";
 import { formatRelativeTime } from "@/lib/constants";
 import type { DiscoveredTestItem } from "@/lib/services/qa";
 
 interface DiscoveredTestsTreeProps {
   tests: DiscoveredTestItem[];
-  suites?: Array<{ id: string; code: string; name: string }>;
-  canWriteQa?: boolean;
-  onSuccess?: (message: string) => void;
-  onError?: (message: string) => void;
 }
 
 interface SuiteTreeNode {
@@ -72,18 +63,22 @@ function modifierBadgeClass(modifier: string): string {
   }
 }
 
+function ciStatusBadgeClass(status: string): string {
+  if (status === "PASSED") {
+    return "border-status-success/40 bg-status-success/10 text-status-success";
+  }
+  if (status === "FAILED" || status === "BLOCKED") {
+    return "border-destructive/40 bg-destructive/10 text-destructive";
+  }
+  return "border-border bg-muted/40 text-muted-foreground";
+}
+
 function SuiteBranchView({
   node,
   depth,
-  selectedIds,
-  canSelect,
-  onToggleSelect,
 }: {
   node: SuiteTreeNode;
   depth: number;
-  selectedIds: Set<string>;
-  canSelect: boolean;
-  onToggleSelect: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const childSuites = Array.from(node.children.values());
@@ -108,7 +103,6 @@ function SuiteBranchView({
       {(!node.name || expanded) && (
         <div className="space-y-1">
           {node.tests.map((tc) => {
-            const checked = selectedIds.has(tc.id);
             const modLabel =
               tc.modifier === "NORMAL" ? "Automated" : tc.modifier;
             return (
@@ -117,14 +111,6 @@ function SuiteBranchView({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-muted/35"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {canSelect && (
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleSelect(tc.id)}
-                      className="cursor-pointer"
-                    />
-                  )}
                   <span className="truncate font-medium text-foreground">
                     {tc.title}
                   </span>
@@ -139,15 +125,17 @@ function SuiteBranchView({
                   >
                     {modLabel}
                   </Badge>
-                  {tc.qaMappings.map((m) => (
+                  {tc.latestResult && (
                     <Badge
-                      key={m.id}
-                      variant="secondary"
-                      className="font-mono text-[10px]"
+                      variant="outline"
+                      className={`text-[10px] ${ciStatusBadgeClass(tc.latestResult.status)}`}
                     >
-                      {m.qaTestCase.code}
+                      CI: {tc.latestResult.status}
+                      {tc.latestResult.durationMs != null
+                        ? ` · ${tc.latestResult.durationMs}ms`
+                        : ""}
                     </Badge>
-                  ))}
+                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-muted-foreground">
@@ -163,9 +151,6 @@ function SuiteBranchView({
               key={child.name}
               node={child}
               depth={depth + 1}
-              selectedIds={selectedIds}
-              canSelect={canSelect}
-              onToggleSelect={onToggleSelect}
             />
           ))}
         </div>
@@ -174,21 +159,11 @@ function SuiteBranchView({
   );
 }
 
-export function DiscoveredTestsTree({
-  tests,
-  suites = [],
-  canWriteQa = false,
-  onSuccess,
-  onError,
-}: DiscoveredTestsTreeProps) {
-  const router = useRouter();
+export function DiscoveredTestsTree({ tests }: DiscoveredTestsTreeProps) {
   const [search, setSearch] = useState("");
   const [branchFilter, setBranchFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [frameworkFilter, setFrameworkFilter] = useState("ALL");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [targetSuiteId, setTargetSuiteId] = useState("NONE");
-  const [promoting, setPromoting] = useState(false);
 
   const branches = useMemo(
     () => Array.from(new Set(tests.map((t) => t.branch))).sort(),
@@ -230,43 +205,12 @@ export function DiscoveredTestsTree({
     return Array.from(map.entries());
   }, [filtered]);
 
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-
-  function toggleId(id: string) {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-  }
-
-  async function handlePromote() {
-    if (selectedIds.length === 0) return;
-    setPromoting(true);
-    try {
-      const res = await promoteDiscoveredTestsAction({
-        discoveredTestIds: selectedIds,
-        suiteId: targetSuiteId === "NONE" ? null : targetSuiteId,
-      });
-      if (!res.ok) {
-        onError?.(res.error);
-        return;
-      }
-      setSelectedIds([]);
-      onSuccess?.(
-        `Promoted ${res.createdCount} new QA case(s)` +
-          (res.reusedCount > 0 ? ` (${res.reusedCount} linked to existing cases).` : "."),
-      );
-      router.refresh();
-    } finally {
-      setPromoting(false);
-    }
-  }
-
   if (tests.length === 0) {
     return (
       <EmptySection
         icon={FlaskConical}
-        title="No individual test cases discovered yet"
-        description="Click Sync inside a connected repository to parse unit, integration, API, and E2E test suites."
+        title="No automated tests discovered yet"
+        description="Sync a connected GitHub repository to automatically index unit, integration, API, and E2E test suites."
       />
     );
   }
@@ -329,46 +273,6 @@ export function DiscoveredTestsTree({
         </div>
       </div>
 
-      {canWriteQa && selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs">
-          <span className="font-medium text-foreground">
-            {selectedIds.length} test(s) selected
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {suites.length > 0 && (
-              <div className="w-44 min-w-0">
-                <Select value={targetSuiteId} onValueChange={setTargetSuiteId}>
-                  <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
-                    <SelectValue placeholder="No suite" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">No suite (Cases only)</SelectItem>
-                    {suites.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.code} · {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              disabled={promoting}
-              onClick={() => void handlePromote()}
-            >
-              {promoting ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Promote to QA Cases
-            </Button>
-          </div>
-        </div>
-      )}
-
       {groupedByFile.length === 0 ? (
         <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
           No discovered tests match your current filters.
@@ -413,13 +317,7 @@ export function DiscoveredTestsTree({
                   </div>
                 </div>
 
-                <SuiteBranchView
-                  node={tree}
-                  depth={0}
-                  selectedIds={selectedSet}
-                  canSelect={canWriteQa}
-                  onToggleSelect={toggleId}
-                />
+                <SuiteBranchView node={tree} depth={0} />
               </div>
             );
           })}

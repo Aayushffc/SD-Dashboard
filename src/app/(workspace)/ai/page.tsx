@@ -24,7 +24,7 @@ async function AiContent() {
     <div className="space-y-6 animate-enter">
       <PageHeader
         title="AI Workspace"
-        description="Turn raw meeting transcripts into structured Minutes of Meeting using your project context and docs."
+        description="Generate detailed Minutes of Meeting from transcripts or analyze client project briefs into a recommended tech stack and core requirements."
       />
 
       {!data ? (

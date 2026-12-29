@@ -269,7 +269,7 @@ export function MarkdownEditor({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             required={required}
-            className="min-h-[480px] w-full resize-y border-0 bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70"
+            className="min-h-[480px] w-full resize-y border-0 bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none placeholder:text-foreground/40 dark:placeholder:text-foreground/35"
           />
         )}
 

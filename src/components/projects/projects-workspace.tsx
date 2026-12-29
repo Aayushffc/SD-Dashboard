@@ -284,7 +284,6 @@ export function ProjectsWorkspace({
       }
 
       setWizardOpen(false);
-      router.refresh();
       router.push(`/projects/${proj.id}`);
     });
   }
@@ -327,7 +326,6 @@ export function ProjectsWorkspace({
         { fullName: res.fullName, runsCount: res.runsCount, prsCount: res.prsCount },
       ]);
       setRepoInput("");
-      router.refresh();
     });
   }
 
@@ -397,7 +395,6 @@ export function ProjectsWorkspace({
       setConnectedAzureSummary(
         `${azOrg.trim()}/${selectedAzProject.trim()} · ${res.syncedCount} work item(s) synced`,
       );
-      router.refresh();
     });
   }
 
@@ -458,7 +455,6 @@ export function ProjectsWorkspace({
       setChannelWebhookUrl("");
       setChannelEmails("");
       setChannelCcEmails("");
-      router.refresh();
     });
   }
 
@@ -505,7 +501,6 @@ export function ProjectsWorkspace({
       setPatInput("");
       setAuthDialogOpen(false);
       setBanner({ type: "success", message: `Saved GitHub PAT (@${res.githubUsername}).` });
-      router.refresh();
     });
   }
 
@@ -1265,7 +1260,6 @@ export function ProjectsWorkspace({
                       onClick={() =>
                         startTransition(async () => {
                           await removeGitHubAccountAction(acc.id);
-                          router.refresh();
                         })
                       }
                     >
@@ -1346,7 +1340,6 @@ export function ProjectsWorkspace({
                       onClick={() =>
                         startTransition(async () => {
                           await removeAzureAccountAction(acc.id);
-                          router.refresh();
                         })
                       }
                     >

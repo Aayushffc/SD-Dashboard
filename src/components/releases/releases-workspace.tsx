@@ -129,9 +129,14 @@ export function ReleasesWorkspace({
   // Live GitHub branches cache per repoId
   const [repoRefsMap, setRepoRefsMap] = useState<Record<string, RepositoryRefsResponse>>({});
 
-  // Fetch Latest Merged PR tab state
-  const [prRepoId, setPrRepoId] = useState(initialData.repositories[0]?.id ?? "");
-  const [prBranch, setPrBranch] = useState(initialData.repositories[0]?.defaultBranch ?? "");
+  // Fetch Latest Merged PR tab state (Project -> Repository -> Branch)
+  const [prProjectId, setPrProjectId] = useState(initialData.projects[0]?.id ?? "");
+  const [prRepoId, setPrRepoId] = useState(
+    initialData.projects[0]?.repositories?.[0]?.id ?? initialData.repositories[0]?.id ?? "",
+  );
+  const [prBranch, setPrBranch] = useState(
+    initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? initialData.repositories[0]?.defaultBranch ?? "",
+  );
   const [prNumberFilter, setPrNumberFilter] = useState<number | null>(null);
   const [fetchedPrData, setFetchedPrData] = useState<LatestMergedPrResponse | null>(null);
 
@@ -147,6 +152,10 @@ export function ReleasesWorkspace({
   const selectedProjectRepos = useMemo(() => {
     return initialData.repositories.filter((r) => r.projectId === relProjectId);
   }, [initialData.repositories, relProjectId]);
+
+  const prProjectRepos = useMemo(() => {
+    return initialData.repositories.filter((r) => !prProjectId || r.projectId === prProjectId);
+  }, [initialData.repositories, prProjectId]);
 
   const filteredReleases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -206,8 +215,6 @@ export function ReleasesWorkspace({
       setRelName("");
       if (res.data?.id) {
         router.push(`/releases/${res.data.id}`);
-      } else {
-        router.refresh();
       }
     });
   }
@@ -293,7 +300,6 @@ export function ReleasesWorkspace({
             ? `Webhook release notes enabled for ${repo.fullName}.`
             : `Webhook release notes disabled for ${repo.fullName}.`),
       });
-      router.refresh();
     });
   }
 
@@ -315,7 +321,6 @@ export function ReleasesWorkspace({
       } else {
         setFeedback({ type: "success", message: "Release deleted." });
       }
-      router.refresh();
     });
   }
 
@@ -510,13 +515,40 @@ export function ReleasesWorkspace({
           ) : (
             <>
               <div className="grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4">
-                <div className="space-y-1.5 md:col-span-2">
-                  <Label className="text-xs">Repository (Project)</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Project</Label>
+                  <Select
+                    value={prProjectId}
+                    onValueChange={(pid) => {
+                      setPrProjectId(pid);
+                      const first = initialData.repositories.find((r) => r.projectId === pid);
+                      setPrRepoId(first?.id ?? "");
+                      setPrBranch(first?.defaultBranch ?? "");
+                      setFetchedPrData(null);
+                      setPrNumberFilter(null);
+                      if (first?.id) void ensureRepoRefsLoaded(first.id);
+                    }}
+                  >
+                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                      <SelectValue placeholder="Choose project" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {initialData.projects.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Repository</Label>
                   <Select
                     value={prRepoId}
                     onValueChange={(id) => {
                       setPrRepoId(id);
-                      const r = initialData.repositories.find((x) => x.id === id);
+                      const r = prProjectRepos.find((x) => x.id === id);
                       const branch = r?.defaultBranch ?? "";
                       setPrBranch(branch);
                       setFetchedPrData(null);
@@ -528,9 +560,8 @@ export function ReleasesWorkspace({
                       <SelectValue placeholder="Choose repository" />
                     </SelectTrigger>
                     <SelectContent>
-                      {initialData.repositories.map((r) => (
+                      {prProjectRepos.map((r) => (
                         <SelectItem key={r.id} value={r.id}>
-                          {r.project ? `[${r.project.code}] ` : ""}
                           {r.fullName}
                         </SelectItem>
                       ))}
@@ -770,113 +801,125 @@ export function ReleasesWorkspace({
               description="Connect repositories inside a Project to configure webhook release automation."
             />
           ) : (
-            <HairlineList>
-              {initialData.repositories.map((repo) => {
-                const isEditing = editingRepoId === repo.id;
-                const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
-                const watched =
-                  repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
-                    ? repo.autoReleaseBranches
-                    : [repo.defaultBranch];
-
-                return (
-                  <div key={repo.id} className="space-y-3 px-4 py-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-                          <span className="font-mono text-xs font-semibold">{repo.fullName}</span>
-                          {repo.project && (
-                            <Badge variant="outline" className="text-[10px]">
-                              {repo.project.code}
-                            </Badge>
-                          )}
-                          <Badge
-                            variant={repo.autoReleaseOnPush ? "default" : "secondary"}
-                            className="text-[10px]"
-                          >
-                            {repo.autoReleaseOnPush ? "Webhook Active" : "Disabled"}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          Default branch: <span className="font-mono">{repo.defaultBranch}</span> ·
-                          Watched branches:{" "}
-                          <span className="font-mono text-foreground">{watched.join(", ")}</span>
-                        </p>
+            <div className="space-y-4">
+              {initialData.projects
+                .filter((p) => initialData.repositories.some((r) => r.projectId === p.id))
+                .map((proj) => {
+                  const projRepos = initialData.repositories.filter((r) => r.projectId === proj.id);
+                  return (
+                    <div key={proj.id} className="space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          {proj.code}
+                        </Badge>
+                        <span>{proj.name}</span>
                       </div>
+                      <HairlineList>
+                        {projRepos.map((repo) => {
+                          const isEditing = editingRepoId === repo.id;
+                          const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
+                          const watched =
+                            repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
+                              ? repo.autoReleaseBranches
+                              : [repo.defaultBranch];
 
-                      {canEdit && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
-                            }
-                          >
-                            {isEditing ? "Close Branches" : "Select Branches"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={repo.autoReleaseOnPush ? "outline" : "default"}
-                            disabled={isPending}
-                            onClick={() =>
-                              handleToggleWebhook(repo, !repo.autoReleaseOnPush)
-                            }
-                          >
-                            {repo.autoReleaseOnPush ? "Disable Webhook" : "Enable Webhook"}
-                          </Button>
-                        </div>
-                      )}
+                          return (
+                            <div key={repo.id} className="space-y-3 px-4 py-4">
+                              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+                                    <span className="font-mono text-xs font-semibold">{repo.fullName}</span>
+                                    <Badge
+                                      variant={repo.autoReleaseOnPush ? "default" : "secondary"}
+                                      className="text-[10px]"
+                                    >
+                                      {repo.autoReleaseOnPush ? "Webhook Active" : "Disabled"}
+                                    </Badge>
+                                  </div>
+                                  <p className="text-xs text-muted-foreground">
+                                    Default branch: <span className="font-mono">{repo.defaultBranch}</span> ·
+                                    Watched branches:{" "}
+                                    <span className="font-mono text-foreground">{watched.join(", ")}</span>
+                                  </p>
+                                </div>
+
+                                {canEdit && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() =>
+                                        isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
+                                      }
+                                    >
+                                      {isEditing ? "Close Branches" : "Select Branches"}
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant={repo.autoReleaseOnPush ? "outline" : "default"}
+                                      disabled={isPending}
+                                      onClick={() =>
+                                        handleToggleWebhook(repo, !repo.autoReleaseOnPush)
+                                      }
+                                    >
+                                      {repo.autoReleaseOnPush ? "Disable Webhook" : "Enable Webhook"}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {isEditing && (
+                                <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-xs">
+                                  <p className="font-medium">
+                                    Select actual GitHub branches in {repo.fullName} to watch:
+                                  </p>
+                                  <div className="flex flex-wrap gap-2">
+                                    {liveBranches.map((branch) => {
+                                      const checked = selectedBranches.includes(branch);
+                                      return (
+                                        <button
+                                          key={branch}
+                                          type="button"
+                                          onClick={() =>
+                                            setSelectedBranches((prev) =>
+                                              prev.includes(branch)
+                                                ? prev.filter((b) => b !== branch)
+                                                : [...prev, branch],
+                                            )
+                                          }
+                                          className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                                            checked
+                                              ? "border-primary bg-primary text-primary-foreground"
+                                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                          }`}
+                                        >
+                                          {branch}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="flex justify-end">
+                                    <Button
+                                      size="sm"
+                                      disabled={isPending || selectedBranches.length === 0}
+                                      onClick={() =>
+                                        handleToggleWebhook(repo, true, selectedBranches)
+                                      }
+                                    >
+                                      Save &amp; Enable Webhook
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </HairlineList>
                     </div>
-
-                    {isEditing && (
-                      <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-xs">
-                        <p className="font-medium">
-                          Select actual GitHub branches in {repo.fullName} to watch:
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {liveBranches.map((branch) => {
-                            const checked = selectedBranches.includes(branch);
-                            return (
-                              <button
-                                key={branch}
-                                type="button"
-                                onClick={() =>
-                                  setSelectedBranches((prev) =>
-                                    prev.includes(branch)
-                                      ? prev.filter((b) => b !== branch)
-                                      : [...prev, branch],
-                                  )
-                                }
-                                className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                                  checked
-                                    ? "border-primary bg-primary text-primary-foreground"
-                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
-                                }`}
-                              >
-                                {branch}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <div className="flex justify-end">
-                          <Button
-                            size="sm"
-                            disabled={isPending || selectedBranches.length === 0}
-                            onClick={() =>
-                              handleToggleWebhook(repo, true, selectedBranches)
-                            }
-                          >
-                            Save &amp; Enable Webhook
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </HairlineList>
+                  );
+                })}
+            </div>
           )}
         </TabsContent>
 

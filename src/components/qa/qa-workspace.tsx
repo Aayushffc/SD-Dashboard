@@ -4,20 +4,18 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  Bug,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   ExternalLink,
   FlaskConical,
-  Layers,
   Loader2,
   Play,
-  Plus,
   RefreshCw,
-  Search,
+  ScanSearch,
   ShieldCheck,
   Sparkles,
-  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,89 +39,46 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
-import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
+import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
+import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
+import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import {
-  createQaDefectAction,
-  createQaSuiteAction,
-  createQaTestCaseAction,
-  deleteQaSuiteAction,
-  deleteQaTestCaseAction,
+  createIssueFromCiResultAction,
+  detectRepositoryTestsAction,
   generateAiTestPlanAction,
-  pushQaDefectAction,
-  recordManualQaRunAction,
+  ingestGithubCiRunResultsAction,
   syncCiQaRunAction,
+  syncRepositoryCiRunsAction,
   triggerCiQaRunAction,
-  updateQaDefectAction,
   updateQaTestProfileAction,
   updateReleaseQaSignOffAction,
 } from "@/lib/actions/qa";
-import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
-import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import { formatRelativeTime } from "@/lib/constants";
 import type {
-  QaAutomationStatus,
-  QaDefectStatus,
-  QaExecutionStatus,
-  QaSeverity,
-  QaTestCaseItem,
+  AiTestGapSuggestion,
   QaTestProfileItem,
-  QaTestType,
   QaWorkspaceResponse,
 } from "@/lib/services/qa";
 
-interface QaWorkspaceProps {
-  data: QaWorkspaceResponse;
-  canWriteQa: boolean;
-  canApproveQa: boolean;
-  initialProjectId?: string;
-  initialTab?: string;
-}
-
-const TEST_TYPES: QaTestType[] = [
-  "UNIT",
-  "INTEGRATION",
-  "API",
-  "E2E",
-  "UI",
-  "MOBILE",
-  "PERFORMANCE",
-  "SECURITY",
-  "MANUAL",
-  "CODE_QUALITY",
-];
-
-const VALID_TABS = new Set([
-  "cases",
-  "discovered",
-  "suites",
-  "runs",
-  "ai-plan",
-  "defects",
-  "profiles",
-  "gates",
-]);
+const VALID_TABS = new Set(["runs", "discovered", "ai-plan", "profiles", "gates"]);
 
 function statusBadgeClass(status: string): string {
   switch (status) {
     case "PASSED":
     case "APPROVED":
-    case "VERIFIED":
-    case "RESOLVED":
       return "border-status-success/40 bg-status-success/10 text-status-success";
     case "FAILED":
-    case "REJECTED":
+    case "BLOCKED":
     case "CRITICAL":
     case "HIGH":
-    case "OPEN":
       return "border-destructive/40 bg-destructive/10 text-destructive";
-    case "BLOCKED":
     case "RUNNING":
-    case "IN_PROGRESS":
     case "PENDING":
+    case "MEDIUM":
       return "border-status-warning/40 bg-status-warning/10 text-status-warning";
     default:
-      return "text-muted-foreground";
+      return "border-border bg-muted/40 text-muted-foreground";
   }
 }
 
@@ -133,281 +88,192 @@ export function QaWorkspace({
   canApproveQa,
   initialProjectId,
   initialTab,
-}: QaWorkspaceProps) {
+}: {
+  data: QaWorkspaceResponse;
+  canWriteQa: boolean;
+  canApproveQa: boolean;
+  initialProjectId?: string;
+  initialTab?: string;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [activeTab, setActiveTab] = useState(
-    initialTab && VALID_TABS.has(initialTab) ? initialTab : "cases",
-  );
-  const [projectFilter, setProjectFilter] = useState(
-    initialProjectId || "ALL",
+  const [activeTab, setActiveTab] = useState(() =>
+    initialTab && VALID_TABS.has(initialTab) ? initialTab : "runs",
   );
 
-  // Filters
-  const [caseSearch, setCaseSearch] = useState("");
-  const [caseTypeFilter, setCaseTypeFilter] = useState("ALL");
-  const [caseStatusFilter, setCaseStatusFilter] = useState("ALL");
-  const [ticketFilter, setTicketFilter] = useState("ALL");
-  const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
+  // Project-first hierarchy: always anchor QA under the selected Project
+  const defaultProjectId =
+    (initialProjectId && data.projects.some((p) => p.id === initialProjectId)
+      ? initialProjectId
+      : data.projects[0]?.id) ?? "";
+  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
 
-  // Create Case Dialog
-  const [caseDialogOpen, setCaseDialogOpen] = useState(false);
-  const [tcProjectId, setTcProjectId] = useState(
-    data.projects[0]?.id ?? "",
+  const activeProject = useMemo(
+    () => data.projects.find((p) => p.id === selectedProjectId) ?? data.projects[0] ?? null,
+    [data.projects, selectedProjectId],
   );
-  const [tcTitle, setTcTitle] = useState("");
-  const [tcDescription, setTcDescription] = useState("");
-  const [tcPreconditions, setTcPreconditions] = useState("");
-  const [tcStepsText, setTcStepsText] = useState("");
-  const [tcExpectedResult, setTcExpectedResult] = useState("");
-  const [tcTestData, setTcTestData] = useState("");
-  const [tcType, setTcType] = useState<QaTestType>("API");
-  const [tcPriority, setTcPriority] = useState<QaSeverity>("HIGH");
-  const [tcAutomation, setTcAutomation] = useState<QaAutomationStatus>("MANUAL");
-  const [tcFramework, setTcFramework] = useState("");
-  const [tcFilePath, setTcFilePath] = useState("");
-  const [tcWorkItemId, setTcWorkItemId] = useState("NONE");
-  const [tcSuiteId, setTcSuiteId] = useState("NONE");
-
-  // Create Suite Dialog
-  const [suiteDialogOpen, setSuiteDialogOpen] = useState(false);
-  const [suiteProjectId, setSuiteProjectId] = useState(
-    data.projects[0]?.id ?? "",
+  const projectRepos = useMemo(
+    () => activeProject?.repositories ?? [],
+    [activeProject],
   );
-  const [suiteName, setSuiteName] = useState("");
-  const [suiteDescription, setSuiteDescription] = useState("");
-  const [suiteType, setSuiteType] = useState<QaTestType>("INTEGRATION");
 
-  // AI Test Planner
-  const [aiProjectId, setAiProjectId] = useState(data.projects[0]?.id ?? "");
-  const [aiRepoId, setAiRepoId] = useState("NONE");
-  const [aiWorkItemId, setAiWorkItemId] = useState("NONE");
-  const [aiSuiteName, setAiSuiteName] = useState("");
-  const [aiPrompt, setAiPrompt] = useState("");
+  const [selectedRepoId, setSelectedRepoId] = useState(
+    projectRepos[0]?.id ?? "",
+  );
+  const activeRepo = useMemo(
+    () => projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null,
+    [projectRepos, selectedRepoId],
+  );
 
-  // Manual QA Runner Dialog
-  const [runnerOpen, setRunnerOpen] = useState(false);
+  const [ciWorkflowId, setCiWorkflowId] = useState(
+    activeRepo?.testProfile?.ciWorkflows[0] ?? "",
+  );
+  const [ciBranch, setCiBranch] = useState(activeRepo?.defaultBranch ?? "main");
+
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
-  const [runnerName, setRunnerName] = useState("");
-  const [runnerScope, setRunnerScope] = useState<
-    "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION"
-  >("SUITE");
-  const [runnerSuiteId, setRunnerSuiteId] = useState<string | null>(null);
-  const [runnerProjectId, setRunnerProjectId] = useState(
-    data.projects[0]?.id ?? "",
-  );
-  const [runnerCases, setRunnerCases] = useState<QaTestCaseItem[]>([]);
-  const [runnerStates, setRunnerStates] = useState<
-    Record<string, { status: QaExecutionStatus; notes: string; errorMessage: string }>
-  >({});
+  const [creatingIssueForId, setCreatingIssueForId] = useState<string | null>(null);
+  const [ingestingGhRunId, setIngestingGhRunId] = useState<string | null>(null);
+  const [detectingTests, setDetectingTests] = useState(false);
 
-  // CI Trigger state
-  const [ciProjectId, setCiProjectId] = useState(data.projects[0]?.id ?? "");
-  const [ciRepoId, setCiRepoId] = useState(
-    data.projects[0]?.repositories[0]?.id ?? "",
-  );
-  const [ciWorkflowId, setCiWorkflowId] = useState("");
-  const [ciBranch, setCiBranch] = useState(
-    data.projects[0]?.repositories[0]?.defaultBranch ?? "main",
-  );
+  // AI Test Gap Analyzer state (scoped under activeProject)
+  const [aiWorkItemId, setAiWorkItemId] = useState("NONE");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiResult, setAiResult] = useState<{
+    framework: string;
+    discoveredCount: number;
+    contextFiles: string[];
+    suggestions: AiTestGapSuggestion[];
+  } | null>(null);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
-  // Create Defect Dialog
-  const [defectDialogOpen, setDefectDialogOpen] = useState(false);
-  const [defProjectId, setDefProjectId] = useState(data.projects[0]?.id ?? "");
-  const [defTitle, setDefTitle] = useState("");
-  const [defDescription, setDefDescription] = useState("");
-  const [defSeverity, setDefSeverity] = useState<QaSeverity>("HIGH");
-  const [defRepro, setDefRepro] = useState("");
-  const [defTrace, setDefTrace] = useState("");
-  const [defTestCaseId, setDefTestCaseId] = useState<string | null>(null);
-
-  // Edit Repo Test Profile Dialog
-  const [editingProfile, setEditingProfile] = useState<QaTestProfileItem | null>(
-    null,
-  );
+  // Profile verification modal state
+  const [editingProfile, setEditingProfile] = useState<QaTestProfileItem | null>(null);
   const [profSetup, setProfSetup] = useState("");
   const [profCleanup, setProfCleanup] = useState("");
   const [profLimitations, setProfLimitations] = useState("");
   const [profRuntime, setProfRuntime] = useState("");
   const [profUnitCmd, setProfUnitCmd] = useState("");
 
-  const scopedCases = useMemo(() => {
-    const q = caseSearch.trim().toLowerCase();
-    return data.testCases.filter((tc) => {
-      if (projectFilter !== "ALL" && tc.projectId !== projectFilter) return false;
-      if (caseTypeFilter !== "ALL" && tc.testType !== caseTypeFilter) return false;
-      if (caseStatusFilter !== "ALL" && tc.lastStatus !== caseStatusFilter) return false;
-      if (ticketFilter !== "ALL" && tc.azureWorkItemId !== ticketFilter) return false;
-      if (q) {
-        const hay = `${tc.code} ${tc.title} ${tc.description ?? ""} ${tc.automatedFilePath ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [data.testCases, projectFilter, caseTypeFilter, caseStatusFilter, ticketFilter, caseSearch]);
-
-  const scopedSuites = useMemo(
-    () =>
-      data.suites.filter((s) =>
-        projectFilter === "ALL" ? true : s.projectId === projectFilter,
-      ),
-    [data.suites, projectFilter],
-  );
+  const detectedWorkflows = activeRepo?.testProfile?.ciWorkflows ?? [];
+  const repoBranches = useMemo(() => {
+    const list = (activeRepo?.branches ?? []).map((b) => b.name);
+    if (list.length > 0) return list;
+    return [activeRepo?.defaultBranch ?? "main"];
+  }, [activeRepo]);
 
   const scopedRuns = useMemo(
     () =>
       data.runs.filter((r) =>
-        projectFilter === "ALL" ? true : r.project?.id === projectFilter,
+        activeProject ? r.project?.id === activeProject.id : true,
       ),
-    [data.runs, projectFilter],
+    [data.runs, activeProject],
   );
 
-  const scopedDefects = useMemo(
+  const ingestedGhRunIds = useMemo(
+    () => new Set(data.runs.map((r) => r.githubRunId).filter(Boolean)),
+    [data.runs],
+  );
+
+  const unIngestedWorkflowRuns = useMemo(
     () =>
-      data.defects.filter((d) =>
-        projectFilter === "ALL" ? true : d.project.id === projectFilter,
-      ),
-    [data.defects, projectFilter],
+      data.recentWorkflowRuns.filter((wf) => {
+        if (activeProject && wf.repository.projectId !== activeProject.id) return false;
+        return !ingestedGhRunIds.has(wf.githubRunId);
+      }),
+    [data.recentWorkflowRuns, activeProject, ingestedGhRunIds],
   );
 
   const scopedProfiles = useMemo(
     () =>
       data.testProfiles.filter((p) =>
-        projectFilter === "ALL" ? true : p.projectId === projectFilter,
+        activeProject ? p.projectId === activeProject.id : true,
       ),
-    [data.testProfiles, projectFilter],
+    [data.testProfiles, activeProject],
   );
 
   const scopedReleases = useMemo(
     () =>
       data.releases.filter((r) =>
-        projectFilter === "ALL" ? true : r.projectId === projectFilter,
+        activeProject ? r.projectId === activeProject.id : true,
       ),
-    [data.releases, projectFilter],
-  );
-
-  const scopedWorkItems = useMemo(
-    () =>
-      data.workItems.filter((w) =>
-        projectFilter === "ALL" ? true : w.projectId === projectFilter,
-      ),
-    [data.workItems, projectFilter],
+    [data.releases, activeProject],
   );
 
   const scopedDiscoveredTests = useMemo(
     () =>
-      (data.discoveredTests ?? []).filter((t) =>
-        projectFilter === "ALL" ? true : t.projectId === projectFilter,
-      ),
-    [data.discoveredTests, projectFilter],
+      data.discoveredTests.filter((t) => {
+        if (activeProject && t.projectId !== activeProject.id) return false;
+        return true;
+      }),
+    [data.discoveredTests, activeProject],
   );
 
-  function openManualRunner(params: {
-    title: string;
-    scopeType: "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION";
-    projectId: string;
-    suiteId?: string | null;
-    cases: QaTestCaseItem[];
-  }) {
-    if (params.cases.length === 0) {
-      setToast({ type: "error", message: "No test cases selected for execution." });
-      return;
+  const projectMetrics = useMemo(() => {
+    const totalDiscovered = scopedDiscoveredTests.length;
+    const skippedCount = scopedDiscoveredTests.filter(
+      (t) => t.modifier === "SKIPPED" || t.modifier === "DISABLED",
+    ).length;
+    const focusedCount = scopedDiscoveredTests.filter(
+      (t) => t.modifier === "FOCUSED",
+    ).length;
+    const totalRuns = scopedRuns.length;
+    const failingRuns = scopedRuns.filter((r) => r.status === "FAILED").length;
+    const passedAssertions = scopedRuns.reduce((s, r) => s + r.passedCount, 0);
+    const failedAssertions = scopedRuns.reduce((s, r) => s + r.failedCount, 0);
+    const executedAssertions = passedAssertions + failedAssertions;
+    const passRate =
+      executedAssertions > 0
+        ? Math.round((passedAssertions / executedAssertions) * 100)
+        : totalRuns > 0
+          ? Math.round((scopedRuns.filter((r) => r.status === "PASSED").length / totalRuns) * 100)
+          : 0;
+    const verifiedProfiles = scopedProfiles.filter((p) => p.isVerified).length;
+
+    return {
+      totalDiscovered,
+      skippedCount,
+      focusedCount,
+      totalRuns,
+      failingRuns,
+      passedAssertions,
+      executedAssertions,
+      passRate,
+      verifiedProfiles,
+    };
+  }, [scopedDiscoveredTests, scopedRuns, scopedProfiles]);
+
+  function handleSelectProject(projectId: string) {
+    setSelectedProjectId(projectId);
+    const proj = data.projects.find((p) => p.id === projectId);
+    const firstRepo = proj?.repositories[0];
+    setSelectedRepoId(firstRepo?.id ?? "");
+    setCiBranch(firstRepo?.defaultBranch ?? "main");
+    setCiWorkflowId(firstRepo?.testProfile?.ciWorkflows[0] ?? "");
+    setAiWorkItemId("NONE");
+    setAiResult(null);
+    setExpandedRunId(null);
+  }
+
+  function handleSelectRepo(repoId: string) {
+    setSelectedRepoId(repoId);
+    const nextRepo = projectRepos.find((r) => r.id === repoId);
+    if (nextRepo) {
+      setCiBranch(nextRepo.defaultBranch);
+      setCiWorkflowId(nextRepo.testProfile?.ciWorkflows[0] ?? "");
     }
-    const init: Record<
-      string,
-      { status: QaExecutionStatus; notes: string; errorMessage: string }
-    > = {};
-    for (const c of params.cases) {
-      init[c.id] = { status: "PASSED", notes: "", errorMessage: "" };
-    }
-    setRunnerName(params.title);
-    setRunnerScope(params.scopeType);
-    setRunnerProjectId(params.projectId);
-    setRunnerSuiteId(params.suiteId ?? null);
-    setRunnerCases(params.cases);
-    setRunnerStates(init);
-    setRunnerOpen(true);
   }
 
-  function handleCreateCase(e: React.FormEvent) {
+  function handleTriggerCiRun(e: React.FormEvent) {
     e.preventDefault();
+    if (!activeProject || !activeRepo || !ciWorkflowId.trim()) return;
     startTransition(async () => {
-      const preconditions = tcPreconditions
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const steps = tcStepsText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [step, expected] = line.split("=>").map((p) => p.trim());
-          return { step, expected: expected ?? "" };
-        });
-
-      const res = await createQaTestCaseAction({
-        projectId: tcProjectId,
-        title: tcTitle,
-        description: tcDescription || null,
-        preconditions,
-        steps,
-        expectedResult: tcExpectedResult,
-        testData: tcTestData || null,
-        testType: tcType,
-        priority: tcPriority,
-        severity: tcPriority,
-        automationStatus: tcAutomation,
-        framework: tcFramework || null,
-        automatedFilePath: tcFilePath || null,
-        azureWorkItemId: tcWorkItemId === "NONE" ? null : tcWorkItemId,
-        suiteIds: tcSuiteId === "NONE" ? [] : [tcSuiteId],
-      });
-      if (!res.ok) {
-        setToast({ type: "error", message: res.error });
-        return;
-      }
-      setCaseDialogOpen(false);
-      setTcTitle("");
-      setTcDescription("");
-      setTcStepsText("");
-      setTcExpectedResult("");
-      setTcTestData("");
-      setToast({ type: "success", message: `Created test case ${res.testCase.code}.` });
-      router.refresh();
-    });
-  }
-
-  function handleCreateSuite(e: React.FormEvent) {
-    e.preventDefault();
-    startTransition(async () => {
-      const res = await createQaSuiteAction({
-        projectId: suiteProjectId,
-        name: suiteName,
-        description: suiteDescription || null,
-        suiteType,
-      });
-      if (!res.ok) {
-        setToast({ type: "error", message: res.error });
-        return;
-      }
-      setSuiteDialogOpen(false);
-      setSuiteName("");
-      setSuiteDescription("");
-      setToast({ type: "success", message: `Created test suite ${res.suite.code}.` });
-      router.refresh();
-    });
-  }
-
-  function handleGenerateAiPlan(e: React.FormEvent) {
-    e.preventDefault();
-    startTransition(async () => {
-      const res = await generateAiTestPlanAction({
-        projectId: aiProjectId,
-        repositoryId: aiRepoId === "NONE" ? null : aiRepoId,
-        azureWorkItemId: aiWorkItemId === "NONE" ? null : aiWorkItemId,
-        suiteName: aiSuiteName.trim() || undefined,
-        prompt: aiPrompt.trim() || undefined,
+      const res = await triggerCiQaRunAction({
+        projectId: activeProject.id,
+        repositoryId: activeRepo.id,
+        workflowId: ciWorkflowId.trim(),
+        ref: ciBranch.trim() || "main",
+        scopeType: "REGRESSION",
       });
       if (!res.ok) {
         setToast({ type: "error", message: res.error });
@@ -415,84 +281,96 @@ export function QaWorkspace({
       }
       setToast({
         type: "success",
-        message: `Generated ${res.createdCount} AI test case(s).`,
+        message: "Dispatched CI workflow. Click Sync Results once GitHub finishes.",
       });
-      setActiveTab("cases");
       router.refresh();
     });
   }
 
-  function handleSaveManualRun(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSyncLatestRepoCiRuns() {
+    if (!activeRepo) return;
     startTransition(async () => {
-      const results = runnerCases.map((c) => ({
-        testCaseId: c.id,
-        status: runnerStates[c.id]?.status ?? "PASSED",
-        notes: runnerStates[c.id]?.notes || null,
-        errorMessage: runnerStates[c.id]?.errorMessage || null,
-      }));
-      const res = await recordManualQaRunAction({
-        projectId: runnerProjectId,
-        name: runnerName,
-        scopeType: runnerScope,
-        suiteId: runnerSuiteId,
-        results,
+      const res = await syncRepositoryCiRunsAction(activeRepo.id);
+      if (!res.ok) {
+        setToast({ type: "error", message: res.error });
+        return;
+      }
+      setToast({
+        type: "success",
+        message: `Synced ${res.syncedCount} recent CI run(s) for ${activeRepo.fullName}.`,
+      });
+      router.refresh();
+    });
+  }
+
+  async function handleDetectTests(repoId?: string) {
+    const targetId = repoId ?? activeRepo?.id;
+    if (!targetId) return;
+    setDetectingTests(true);
+    try {
+      const res = await detectRepositoryTestsAction(targetId);
+      if (!res.ok) {
+        setToast({ type: "error", message: res.error });
+        return;
+      }
+      setToast({
+        type: "success",
+        message: `Detected ${res.discoveredCount} test(s) across ${res.testFilesCount} test file(s) in ${res.fullName}.`,
+      });
+      setActiveTab("discovered");
+      router.refresh();
+    } finally {
+      setDetectingTests(false);
+    }
+  }
+
+  function handleGenerateAiPlan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProject) return;
+    startTransition(async () => {
+      const res = await generateAiTestPlanAction({
+        projectId: activeProject.id,
+        repositoryId: activeRepo?.id ?? null,
+        azureWorkItemId: aiWorkItemId === "NONE" ? null : aiWorkItemId,
+        prompt: aiPrompt.trim() || undefined,
       });
       if (!res.ok) {
         setToast({ type: "error", message: res.error });
         return;
       }
-      setRunnerOpen(false);
-      setToast({ type: "success", message: `Saved QA run (${res.run.status}).` });
-      setActiveTab("runs");
-      router.refresh();
+      setAiResult({
+        framework: res.framework,
+        discoveredCount: res.discoveredCount,
+        contextFiles: res.contextFiles,
+        suggestions: res.suggestions,
+      });
+      setToast({
+        type: "success",
+        message: `Generated ${res.suggestions.length} automated test recommendation(s).`,
+      });
     });
   }
 
-  function handleTriggerCiRun(e: React.FormEvent) {
-    e.preventDefault();
-    if (!ciRepoId || !ciWorkflowId.trim()) return;
+  function handleCreateIssueFromResult(
+    resultId: string,
+    target: "AZURE_DEVOPS" | "GITHUB",
+  ) {
+    setCreatingIssueForId(resultId);
     startTransition(async () => {
-      const res = await triggerCiQaRunAction({
-        projectId: ciProjectId,
-        repositoryId: ciRepoId,
-        workflowId: ciWorkflowId.trim(),
-        ref: ciBranch || "main",
-      });
-      if (!res.ok) {
-        setToast({ type: "error", message: res.error });
-        return;
+      try {
+        const res = await createIssueFromCiResultAction(resultId, target);
+        if (!res.ok) {
+          setToast({ type: "error", message: res.error });
+          return;
+        }
+        setToast({
+          type: "success",
+          message: `Created ${res.result.externalIssueLabel ?? "tracker issue"} cleanly.`,
+        });
+        router.refresh();
+      } finally {
+        setCreatingIssueForId(null);
       }
-      setToast({ type: "success", message: "CI test workflow triggered." });
-      router.refresh();
-    });
-  }
-
-  function handleCreateDefect(e: React.FormEvent) {
-    e.preventDefault();
-    startTransition(async () => {
-      const res = await createQaDefectAction({
-        projectId: defProjectId,
-        title: defTitle,
-        description: defDescription,
-        severity: defSeverity,
-        reproductionSteps: defRepro || null,
-        stackTrace: defTrace || null,
-        testCaseId: defTestCaseId,
-      });
-      if (!res.ok) {
-        setToast({ type: "error", message: res.error });
-        return;
-      }
-      setDefectDialogOpen(false);
-      setDefTitle("");
-      setDefDescription("");
-      setDefRepro("");
-      setDefTrace("");
-      setDefTestCaseId(null);
-      setToast({ type: "success", message: `Logged defect ${res.defect.code}.` });
-      setActiveTab("defects");
-      router.refresh();
     });
   }
 
@@ -500,15 +378,14 @@ export function QaWorkspace({
     e.preventDefault();
     if (!editingProfile) return;
     startTransition(async () => {
+      const nextCommands = { ...(editingProfile.testCommands ?? {}) };
+      if (profUnitCmd.trim()) nextCommands.unit = profUnitCmd.trim();
       const res = await updateQaTestProfileAction(editingProfile.repositoryId, {
-        setupInstructions: profSetup || null,
-        cleanupInstructions: profCleanup || null,
-        knownLimitations: profLimitations || null,
-        runtimeVersions: profRuntime || null,
-        testCommands: {
-          ...(editingProfile.testCommands ?? {}),
-          ...(profUnitCmd.trim() ? { unit: profUnitCmd.trim() } : {}),
-        },
+        runtimeVersions: profRuntime.trim() || null,
+        setupInstructions: profSetup.trim() || null,
+        cleanupInstructions: profCleanup.trim() || null,
+        knownLimitations: profLimitations.trim() || null,
+        testCommands: nextCommands,
         isVerified: true,
       });
       if (!res.ok) {
@@ -516,431 +393,198 @@ export function QaWorkspace({
         return;
       }
       setEditingProfile(null);
-      setToast({ type: "success", message: "Repository test profile verified and saved." });
+      setToast({ type: "success", message: "Repository test profile verified." });
       router.refresh();
     });
+  }
+
+  async function handleCopySnippet(idx: number, code: string) {
+    await navigator.clipboard.writeText(code);
+    setCopiedIdx(idx);
+    setTimeout(() => setCopiedIdx((prev) => (prev === idx ? null : prev)), 2000);
+  }
+
+  if (data.projects.length === 0) {
+    return (
+      <EmptySection
+        icon={FlaskConical}
+        title="No projects configured yet"
+        description="Create a Project first and connect its GitHub repositories and Azure DevOps board to enable automated Testing & QA."
+      />
+    );
   }
 
   return (
     <div className="space-y-6">
       <FloatingToast toast={toast} onDismiss={() => setToast(null)} />
 
-      {/* Top Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="w-60 min-w-0">
-          <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-              <SelectValue placeholder="Filter by project" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Projects</SelectItem>
-              {data.projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      {/* Project-First Hierarchy Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-[10px] border border-border bg-card p-3.5">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-60 min-w-0 space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Project</Label>
+            <Select value={activeProject?.id ?? ""} onValueChange={handleSelectProject}>
+              <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
+                <SelectValue placeholder="Select project" />
+              </SelectTrigger>
+              <SelectContent>
+                {data.projects.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="w-64 min-w-0 space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Repository under Project</Label>
+            <Select
+              value={activeRepo?.id ?? "NONE"}
+              onValueChange={(v) => v !== "NONE" && handleSelectRepo(v)}
+              disabled={projectRepos.length === 0}
+            >
+              <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
+                <SelectValue placeholder="No repositories connected" />
+              </SelectTrigger>
+              <SelectContent>
+                {projectRepos.length === 0 ? (
+                  <SelectItem value="NONE">No repositories linked</SelectItem>
+                ) : (
+                  projectRepos.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.fullName}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
-        {canWriteQa && (
+        {canWriteQa && activeRepo && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setActiveTab("ai-plan")}
+              disabled={detectingTests || isPending}
+              onClick={() => void handleDetectTests()}
             >
-              <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-              AI Test Plan
+              {detectingTests ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Detect Tests
             </Button>
             <Button
               size="sm"
-              variant="outline"
-              onClick={() => setSuiteDialogOpen(true)}
+              disabled={isPending || detectingTests}
+              onClick={handleSyncLatestRepoCiRuns}
             >
-              <Layers className="mr-1.5 h-3.5 w-3.5" />
-              New Suite
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setDefectDialogOpen(true)}
-            >
-              <Bug className="mr-1.5 h-3.5 w-3.5" />
-              Log Defect
-            </Button>
-            <Button size="sm" onClick={() => setCaseDialogOpen(true)}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              New Test Case
+              {isPending ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Sync CI Runs
             </Button>
           </div>
         )}
       </div>
 
-      {/* Metrics */}
+      {/* Project-Scoped Automated QA Metrics */}
       <MetricStrip
         items={[
           {
             label: "Discovered Tests",
-            value: data.metrics.totalDiscoveredTests ?? scopedDiscoveredTests.length,
-            hint: `${data.metrics.discoveredSkippedCount ?? 0} skipped`,
+            value: projectMetrics.totalDiscovered,
+            hint: `${projectMetrics.skippedCount} skipped · ${projectMetrics.focusedCount} focused`,
           },
           {
-            label: "QA Cases",
-            value: data.metrics.totalCases,
-            hint: `${data.metrics.automatedCases} automated`,
+            label: "CI Pass Rate",
+            value: `${projectMetrics.passRate}%`,
+            hint:
+              projectMetrics.executedAssertions > 0
+                ? `${projectMetrics.passedAssertions}/${projectMetrics.executedAssertions} assertions passed`
+                : `${projectMetrics.totalRuns} workflow run(s)`,
           },
           {
-            label: "Pass Rate",
-            value: `${data.metrics.passRate}%`,
-            hint: `${data.metrics.totalSuites} suites`,
+            label: "CI Runs",
+            value: projectMetrics.totalRuns,
+            hint: `${projectMetrics.failingRuns} failing`,
           },
           {
-            label: "Open Defects",
-            value: data.metrics.openDefects,
-            hint: `${data.metrics.verifiedProfiles} verified repos`,
+            label: "Verified Repos",
+            value: `${projectMetrics.verifiedProfiles}/${scopedProfiles.length}`,
+            hint: activeProject ? `${activeProject.code} test profiles` : "Test profiles",
           },
         ]}
       />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
         <TabsList className="flex-wrap">
-          <TabsTrigger value="cases">Test Cases</TabsTrigger>
+          <TabsTrigger value="runs">CI Runs &amp; Results</TabsTrigger>
           <TabsTrigger value="discovered">Discovered Tests</TabsTrigger>
-          <TabsTrigger value="suites">Test Suites</TabsTrigger>
-          <TabsTrigger value="runs">Runs &amp; CI Execution</TabsTrigger>
-          <TabsTrigger value="ai-plan">AI Test Planner</TabsTrigger>
-          <TabsTrigger value="defects">Defects &amp; Analysis</TabsTrigger>
-          <TabsTrigger value="profiles">Repo Discovery Profiles</TabsTrigger>
-          <TabsTrigger value="gates">Reporting &amp; Quality Gates</TabsTrigger>
+          <TabsTrigger value="ai-plan">AI Test Gap Analyzer</TabsTrigger>
+          <TabsTrigger value="profiles">Repo Test Profiles</TabsTrigger>
+          <TabsTrigger value="gates">Quality Gates &amp; Sign-off</TabsTrigger>
         </TabsList>
 
-        {/* 1. TEST CASES & TICKET QA */}
-        <TabsContent value="cases" className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-              <Input
-                value={caseSearch}
-                onChange={(e) => setCaseSearch(e.target.value)}
-                placeholder="Search test code, title, or file path..."
-                className="h-8.5 pl-8 text-xs"
-              />
-            </div>
-            <div className="w-40 min-w-0">
-              <Select value={caseTypeFilter} onValueChange={setCaseTypeFilter}>
-                <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                  <SelectValue placeholder="Type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All Types</SelectItem>
-                  {TEST_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-36 min-w-0">
-              <Select value={caseStatusFilter} onValueChange={setCaseStatusFilter}>
-                <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All Statuses</SelectItem>
-                  {(["PENDING", "PASSED", "FAILED", "BLOCKED", "SKIPPED"] as const).map((st) => (
-                    <SelectItem key={st} value={st}>{st}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {scopedWorkItems.length > 0 && (
-              <div className="w-48 min-w-0">
-                <Select value={ticketFilter} onValueChange={setTicketFilter}>
-                  <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                    <SelectValue placeholder="Filter by Ticket" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="ALL">All Azure Tickets</SelectItem>
-                    {scopedWorkItems.slice(0, 40).map((w) => (
-                      <SelectItem key={w.id} value={w.id}>
-                        #{w.externalId} · {w.title}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            {canWriteQa && scopedCases.length > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  openManualRunner({
-                    title:
-                      ticketFilter !== "ALL"
-                        ? "Ticket QA Verification Run"
-                        : "Filtered QA Run",
-                    scopeType: ticketFilter !== "ALL" ? "TICKET" : "REGRESSION",
-                    projectId: scopedCases[0].projectId,
-                    cases: scopedCases.slice(0, 20),
-                  })
-                }
-              >
-                <Play className="mr-1.5 h-3.5 w-3.5" />
-                Run Filtered ({Math.min(scopedCases.length, 20)})
-              </Button>
-            )}
-          </div>
-
-          {scopedCases.length === 0 ? (
-            <EmptySection
-              icon={FlaskConical}
-              title="No test cases yet"
-              description="Create structured test cases manually or generate them using the AI Test Planner."
-            />
-          ) : (
-            <HairlineList>
-              {scopedCases.map((tc) => {
-                const isExpanded = expandedCaseId === tc.id;
-                return (
-                  <div key={tc.id} className="px-4 py-3 text-xs">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div
-                        className="min-w-0 flex-1 cursor-pointer space-y-1"
-                        onClick={() => setExpandedCaseId(isExpanded ? null : tc.id)}
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-semibold text-foreground">{tc.code}</span>
-                          <span className="font-medium text-foreground">{tc.title}</span>
-                          <Badge variant="outline" className="text-[10px]">{tc.testType}</Badge>
-                          <Badge variant="secondary" className="text-[10px]">{tc.automationStatus}</Badge>
-                          <Badge variant="outline" className={`text-[10px] ${statusBadgeClass(tc.lastStatus)}`}>
-                            {tc.lastStatus}
-                          </Badge>
-                          {tc.isAiGenerated && (
-                            <Badge variant="outline" className="text-[10px] text-brand-text">AI</Badge>
-                          )}
-                          {tc.automationMappings && tc.automationMappings.length > 0 && (
-                            <Badge variant="outline" className="font-mono text-[10px]">
-                              {tc.automationMappings.length} linked automated
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-muted-foreground">
-                          {tc.project.code}
-                          {tc.azureWorkItem ? ` · AB#${tc.azureWorkItem.externalId}` : ""}
-                          {tc.automatedFilePath ? ` · ${tc.automatedFilePath}` : ""}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {canWriteQa && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              openManualRunner({
-                                title: `Run ${tc.code}`,
-                                scopeType: "CASE",
-                                projectId: tc.projectId,
-                                cases: [tc],
-                              })
-                            }
-                          >
-                            <Play className="mr-1 h-3 w-3" />
-                            Execute
-                          </Button>
-                        )}
-                        {canApproveQa && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 w-8 border-destructive/30 p-0 text-destructive hover:bg-destructive/10"
-                            disabled={isPending}
-                            onClick={() =>
-                              startTransition(async () => {
-                                const res = await deleteQaTestCaseAction(tc.id);
-                                if (!res.ok) setToast({ type: "error", message: res.error });
-                                else router.refresh();
-                              })
-                            }
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    {isExpanded && (
-                      <div className="mt-3 space-y-2 rounded-md border border-border/70 bg-muted/20 p-3">
-                        {tc.description && <p className="text-muted-foreground">{tc.description}</p>}
-                        {tc.preconditions.length > 0 && (
-                          <div>
-                            <p className="font-semibold text-foreground">Preconditions</p>
-                            <ul className="list-disc pl-4 text-muted-foreground">
-                              {tc.preconditions.map((pre, i) => <li key={i}>{pre}</li>)}
-                            </ul>
-                          </div>
-                        )}
-                        {tc.steps.length > 0 && (
-                          <div>
-                            <p className="font-semibold text-foreground">Steps</p>
-                            <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
-                              {tc.steps.map((st, i) => (
-                                <li key={i}>
-                                  <span className="text-foreground">{st.step}</span>
-                                  {st.expected ? ` → ${st.expected}` : ""}
-                                </li>
-                              ))}
-                            </ol>
-                          </div>
-                        )}
-                        <p>
-                          <strong className="text-foreground">Expected Result:</strong>{" "}
-                          <span className="text-muted-foreground">{tc.expectedResult}</span>
-                        </p>
-                        {tc.testData && (
-                          <p>
-                            <strong className="text-foreground">Test Data:</strong>{" "}
-                            <span className="font-mono text-muted-foreground">{tc.testData}</span>
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </HairlineList>
-          )}
-        </TabsContent>
-
-        {/* 2. TEST SUITES */}
-        <TabsContent value="suites" className="space-y-4">
-          {scopedSuites.length === 0 ? (
-            <EmptySection
-              icon={Layers}
-              title="No test suites created"
-              description="Group automated and manual test cases into regression, API smoke, or release acceptance suites."
-            />
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {scopedSuites.map((suite) => (
-                <div key={suite.id} className="space-y-3 rounded-[10px] border border-border bg-card p-4 text-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-semibold">{suite.code}</span>
-                        <Badge variant="outline" className="text-[10px]">{suite.suiteType}</Badge>
-                      </div>
-                      <h4 className="mt-1 text-sm font-semibold text-foreground">{suite.name}</h4>
-                      {suite.description && (
-                        <p className="mt-0.5 text-muted-foreground">{suite.description}</p>
-                      )}
-                    </div>
-                    {canApproveQa && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 w-7 border-destructive/30 p-0 text-destructive"
-                        onClick={() =>
-                          startTransition(async () => {
-                            const res = await deleteQaSuiteAction(suite.id);
-                            if (!res.ok) setToast({ type: "error", message: res.error });
-                            else router.refresh();
-                          })
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {suite._count.cases} test case(s) · {suite._count.runs} execution(s)
-                  </p>
-                  {canWriteQa && suite.cases.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        openManualRunner({
-                          title: `Suite Run · ${suite.name}`,
-                          scopeType: "SUITE",
-                          projectId: suite.projectId,
-                          suiteId: suite.id,
-                          cases: data.testCases.filter((tc) =>
-                            suite.cases.some((sc) => sc.testCase.id === tc.id),
-                          ),
-                        })
-                      }
-                    >
-                      <Play className="mr-1.5 h-3.5 w-3.5" />
-                      Execute Suite
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </TabsContent>
-
-        {/* 3. RUNS & CI EXECUTION */}
+        {/* 1. AUTOMATED CI RUNS & RESULTS */}
         <TabsContent value="runs" className="space-y-5 text-xs">
-          {canWriteQa && (
+          {canWriteQa && activeRepo && (
             <form
               onSubmit={handleTriggerCiRun}
               className="space-y-3 rounded-[10px] border border-border bg-card p-4"
             >
-              <h4 className="font-semibold text-foreground">
-                Trigger Automated CI Test Execution (GitHub Actions)
-              </h4>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-semibold text-foreground">
+                  Run Automated Tests via GitHub Actions ({activeRepo.fullName})
+                </h4>
+                <span className="text-[11px] text-muted-foreground">
+                  Dispatches workflow &amp; ingests JUnit / Vitest / Jest / Playwright reports
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <Label className="text-xs">Project</Label>
-                  <Select
-                    value={ciProjectId}
-                    onValueChange={(v) => {
-                      setCiProjectId(v);
-                      const proj = data.projects.find((p) => p.id === v);
-                      setCiRepoId(proj?.repositories[0]?.id ?? "");
-                      setCiBranch(proj?.repositories[0]?.defaultBranch ?? "main");
-                    }}
-                  >
-                    <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {data.projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label className="text-xs">Workflow</Label>
+                  {detectedWorkflows.length > 0 ? (
+                    <Select value={ciWorkflowId} onValueChange={setCiWorkflowId}>
+                      <SelectTrigger className="h-8.5 w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                        <SelectValue placeholder="Select workflow" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {detectedWorkflows.map((wf) => (
+                          <SelectItem key={wf} value={wf}>{wf}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      value={ciWorkflowId}
+                      onChange={(e) => setCiWorkflowId(e.target.value)}
+                      placeholder="e.g. .github/workflows/ci.yml"
+                      className="h-8.5 font-mono text-xs"
+                    />
+                  )}
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Repository</Label>
-                  <Select value={ciRepoId} onValueChange={setCiRepoId}>
-                    <SelectTrigger className="h-8.5 w-full min-w-0 text-xs [&>span]:truncate">
-                      <SelectValue placeholder="Select repo" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(data.projects.find((p) => p.id === ciProjectId)?.repositories ?? []).map((r) => (
-                        <SelectItem key={r.id} value={r.id}>{r.fullName}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Workflow File / ID</Label>
-                  <Input
-                    value={ciWorkflowId}
-                    onChange={(e) => setCiWorkflowId(e.target.value)}
-                    placeholder="e.g. ci.yml or workflow ID"
-                    className="h-8.5 font-mono text-xs"
-                  />
-                </div>
+
                 <div className="space-y-1">
                   <Label className="text-xs">Branch</Label>
                   <div className="flex gap-2">
-                    <Input value={ciBranch} onChange={(e) => setCiBranch(e.target.value)} className="h-8.5 font-mono text-xs" />
-                    <Button type="submit" size="sm" disabled={isPending || !ciRepoId || !ciWorkflowId.trim()}>
+                    <Select value={ciBranch} onValueChange={setCiBranch}>
+                      <SelectTrigger className="h-8.5 w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {repoBranches.map((b) => (
+                          <SelectItem key={b} value={b}>{b}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button type="submit" size="sm" disabled={isPending || !ciWorkflowId.trim()}>
                       <Play className="mr-1 h-3.5 w-3.5" />
                       Run
                     </Button>
@@ -950,11 +594,85 @@ export function QaWorkspace({
             </form>
           )}
 
+          {unIngestedWorkflowRuns.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="font-semibold text-foreground">
+                Recent Repository Actions Runs Ready to Inspect ({unIngestedWorkflowRuns.length})
+              </h4>
+              <HairlineList>
+                {unIngestedWorkflowRuns.slice(0, 8).map((wf) => (
+                  <div key={wf.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-foreground">
+                          {wf.name} {wf.runNumber ? `#${wf.runNumber}` : ""}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${statusBadgeClass(
+                            wf.conclusion === "success"
+                              ? "PASSED"
+                              : wf.conclusion === "failure"
+                                ? "FAILED"
+                                : "RUNNING",
+                          )}`}
+                        >
+                          {wf.conclusion ?? wf.status}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {wf.repository.fullName} · {wf.branch ?? "branch"}
+                        {wf.startedAt ? ` · ${formatRelativeTime(wf.startedAt)}` : ""}
+                      </p>
+                    </div>
+                    {canWriteQa && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={ingestingGhRunId === wf.githubRunId}
+                        onClick={() => {
+                          setIngestingGhRunId(wf.githubRunId);
+                          startTransition(async () => {
+                            try {
+                              const res = await ingestGithubCiRunResultsAction(
+                                wf.repositoryId,
+                                wf.githubRunId,
+                              );
+                              if (!res.ok) {
+                                setToast({ type: "error", message: res.error });
+                              } else {
+                                setExpandedRunId(res.run.id);
+                                setToast({
+                                  type: "success",
+                                  message: "Ingested workflow jobs, artifacts, and test results.",
+                                });
+                                router.refresh();
+                              }
+                            } finally {
+                              setIngestingGhRunId(null);
+                            }
+                          });
+                        }}
+                      >
+                        {ingestingGhRunId === wf.githubRunId ? (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                          <FlaskConical className="mr-1 h-3 w-3" />
+                        )}
+                        Inspect &amp; Ingest Results
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </HairlineList>
+            </div>
+          )}
+
           {scopedRuns.length === 0 ? (
             <EmptySection
               icon={Play}
-              title="No QA runs recorded"
-              description="Execute a manual QA suite or trigger an automated GitHub Actions test run."
+              title="No CI test runs ingested for this project"
+              description="Click Sync CI Runs above or trigger a GitHub Actions workflow to inspect jobs, test counts, and AI failure diagnosis."
             />
           ) : (
             <div className="space-y-3">
@@ -964,32 +682,32 @@ export function QaWorkspace({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-foreground">{run.name}</span>
-                        <Badge variant="outline" className="text-[10px]">{run.executionMode}</Badge>
                         <Badge variant="outline" className={`text-[10px] ${statusBadgeClass(run.status)}`}>
                           {run.status}
                         </Badge>
+                        {run.totalCount > 0 && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {run.passedCount} passed · {run.failedCount} failed
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {run.project?.code ?? "CI"}
-                        {run.environment ? ` · ${run.environment}` : ""}
+                        {run.repository?.fullName ?? run.project?.code ?? "CI"}
                         {run.branch ? ` · ${run.branch}` : ""}
                         {` · ${formatRelativeTime(run.startedAt)}`}
-                        {run.totalCount > 0 ? ` · ${run.passedCount}/${run.totalCount} passed` : ""}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {run.executionMode === "AUTOMATED_CI" && (
-                        <Button
-                          size="sm"
-                          variant={expandedRunId === run.id ? "default" : "outline"}
-                          onClick={() =>
-                            setExpandedRunId((prev) => (prev === run.id ? null : run.id))
-                          }
-                        >
-                          <FlaskConical className="mr-1 h-3 w-3" />
-                          {expandedRunId === run.id ? "Hide Details" : "Inspect Results"}
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant={expandedRunId === run.id ? "default" : "outline"}
+                        onClick={() =>
+                          setExpandedRunId((prev) => (prev === run.id ? null : run.id))
+                        }
+                      >
+                        <FlaskConical className="mr-1 h-3 w-3" />
+                        {expandedRunId === run.id ? "Hide Details" : "Inspect Results"}
+                      </Button>
                       {run.githubRunUrl && (
                         <Button size="sm" variant="outline" asChild>
                           <a href={run.githubRunUrl} target="_blank" rel="noreferrer">
@@ -998,7 +716,7 @@ export function QaWorkspace({
                           </a>
                         </Button>
                       )}
-                      {canWriteQa && run.executionMode === "AUTOMATED_CI" && (
+                      {canWriteQa && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -1021,58 +739,22 @@ export function QaWorkspace({
                       )}
                     </div>
                   </div>
+
                   {expandedRunId === run.id ? (
                     <CiRunResultsPanel
                       run={run}
+                      canCreateIssue={canWriteQa}
+                      creatingIssueForId={creatingIssueForId}
+                      onCreateIssue={handleCreateIssueFromResult}
                       onClose={() => setExpandedRunId(null)}
-                      onLogDefect={(failure) => {
-                        if (run.project?.id) setDefProjectId(run.project.id);
-                        setDefTitle(failure.title);
-                        setDefDescription(failure.description);
-                        setDefTrace(failure.stackTrace);
-                        setDefTestCaseId(failure.testCaseId);
-                        setDefectDialogOpen(true);
-                      }}
                     />
                   ) : (
-                    <>
-                      {run.logsSummary && (
-                        <p className="rounded bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-                          {run.logsSummary}
-                        </p>
-                      )}
-                      {run.results.filter((r) => r.status === "FAILED").map((r) => (
-                        <div key={r.id} className="space-y-1 rounded border border-destructive/30 bg-destructive/5 p-2.5 text-[11px]">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-destructive">
-                              Failed: {r.testTitle || (r.testCase ? `${r.testCase.code} — ${r.testCase.title}` : "Test case")}
-                            </span>
-                            {canWriteQa && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-6 px-2 text-[10px]"
-                                onClick={() => {
-                                  if (run.project?.id) setDefProjectId(run.project.id);
-                                  setDefTitle(
-                                    `Failure in ${r.testTitle || r.testCase?.code || run.name}`,
-                                  );
-                                  setDefDescription(r.errorMessage || r.notes || "Test failed during QA run.");
-                                  setDefTrace(r.stackTrace || "");
-                                  setDefTestCaseId(r.testCase?.id ?? null);
-                                  setDefectDialogOpen(true);
-                                }}
-                              >
-                                Log Defect
-                              </Button>
-                            )}
-                          </div>
-                          {r.aiFailureAnalysis && (
-                            <p className="text-foreground"><strong>AI Diagnosis:</strong> {r.aiFailureAnalysis}</p>
-                          )}
-                        </div>
-                      ))}
-                    </>
+                    run.logsSummary && (
+                      <p className="rounded bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                        {run.logsSummary.slice(0, 320)}
+                        {run.logsSummary.length > 320 ? "..." : ""}
+                      </p>
+                    )
                   )}
                 </div>
               ))}
@@ -1080,54 +762,62 @@ export function QaWorkspace({
           )}
         </TabsContent>
 
-        {/* 4. AI TEST PLANNER */}
-        <TabsContent value="ai-plan">
+        {/* 2. DISCOVERED TESTS */}
+        <TabsContent value="discovered" className="space-y-4 text-xs">
+          {scopedDiscoveredTests.length === 0 && canWriteQa && activeRepo && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-border bg-card px-4 py-3.5">
+              <div>
+                <p className="font-semibold text-foreground">
+                  No tests discovered yet for {activeRepo.fullName}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Click Detect Tests to scan the repository tree and extract unit, integration, API, and E2E tests.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                disabled={detectingTests}
+                onClick={() => void handleDetectTests(activeRepo.id)}
+              >
+                {detectingTests ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Detect Tests Now
+              </Button>
+            </div>
+          )}
+          <DiscoveredTestsTree tests={scopedDiscoveredTests} />
+        </TabsContent>
+
+        {/* 3. AI TEST GAP ANALYZER */}
+        <TabsContent value="ai-plan" className="space-y-5 text-xs">
           <form
             onSubmit={handleGenerateAiPlan}
-            className="space-y-4 rounded-[10px] border border-border bg-card p-5 text-xs"
+            className="space-y-4 rounded-[10px] border border-border bg-card p-5"
           >
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-brand-text" />
               <div>
-                <h3 className="text-sm font-semibold text-foreground">AI-Assisted Test Planning</h3>
+                <h3 className="text-sm font-semibold text-foreground">
+                  AI Automated Test Gap Analyzer ({activeProject?.code})
+                </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Generates structured test cases from your connected codebase, project documentation, and Azure DevOps tickets.
+                  Inspects {activeRepo ? activeRepo.fullName : "project repositories"}, discovered tests, and Azure DevOps tickets to generate framework-native automated test code.
                 </p>
               </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label className="text-xs">Project</Label>
-                <Select value={aiProjectId} onValueChange={setAiProjectId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {data.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Repository Context (Optional)</Label>
-                <Select value={aiRepoId} onValueChange={setAiRepoId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">All Project Repos</SelectItem>
-                    {(data.projects.find((p) => p.id === aiProjectId)?.repositories ?? []).map((r) => (
-                      <SelectItem key={r.id} value={r.id}>{r.fullName}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Azure Work Item / Ticket (Optional)</Label>
+                <Label className="text-xs">Azure Work Item under {activeProject?.code} (Optional)</Label>
                 <Select value={aiWorkItemId} onValueChange={setAiWorkItemId}>
                   <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
                     {data.workItems
-                      .filter((w) => w.projectId === aiProjectId)
+                      .filter((w) => w.projectId === activeProject?.id)
                       .slice(0, 50)
                       .map((w) => (
                         <SelectItem key={w.id} value={w.id}>#{w.externalId} · {w.title}</SelectItem>
@@ -1135,24 +825,12 @@ export function QaWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label className="text-xs">New Suite Name (Optional)</Label>
-                <Input
-                  value={aiSuiteName}
-                  onChange={(e) => setAiSuiteName(e.target.value)}
-                  placeholder="e.g. Auth & RBAC Regression"
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Focus / Acceptance Criteria</Label>
+                <Label className="text-xs">Focus / Module / Edge Cases</Label>
                 <Input
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="e.g. Login, OAuth sync, invalid token handling, Viewer permission checks"
+                  placeholder="e.g. Auth OAuth refresh, RBAC viewer rejection, webhook signature verification"
                   className="text-xs"
                 />
               </div>
@@ -1161,145 +839,72 @@ export function QaWorkspace({
             {canWriteQa && (
               <Button type="submit" size="sm" disabled={isPending}>
                 {isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-                Generate Test Cases
+                Analyze Gaps &amp; Generate Automated Tests
               </Button>
             )}
           </form>
-        </TabsContent>
 
-        {/* 5. DEFECTS & FAILURE ANALYSIS */}
-        <TabsContent value="defects" className="space-y-4 text-xs">
-          {scopedDefects.length === 0 ? (
-            <EmptySection
-              icon={Bug}
-              title="No QA defects logged"
-              description="Log defects directly or create them from failed QA test results."
-            />
-          ) : (
-            <HairlineList>
-              {scopedDefects.map((def) => (
-                <div key={def.id} className="space-y-2 px-4 py-3.5">
+          {aiResult && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-foreground">
+                  Suggested Automated Tests ({aiResult.suggestions.length}) · {aiResult.framework}
+                </p>
+                <span className="text-[11px] text-muted-foreground">
+                  Evaluated against {aiResult.discoveredCount} existing discovered test(s)
+                </span>
+              </div>
+              {aiResult.suggestions.map((sug, idx) => (
+                <div key={idx} className="space-y-2 rounded-[10px] border border-border bg-card p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-semibold">{def.code}</span>
-                        <span className="font-medium text-foreground">{def.title}</span>
-                        <Badge variant="outline" className={`text-[10px] ${statusBadgeClass(def.severity)}`}>
-                          {def.severity}
-                        </Badge>
-                        <Badge variant="outline" className={`text-[10px] ${statusBadgeClass(def.status)}`}>
-                          {def.status}
-                        </Badge>
+                        <span className="font-semibold text-foreground">{sug.title}</span>
+                        <Badge variant="outline" className="text-[10px]">{sug.testCategory}</Badge>
+                        <Badge variant="secondary" className="text-[10px]">{sug.framework}</Badge>
                       </div>
-                      <p className="text-muted-foreground">{def.description}</p>
+                      <p className="font-mono text-[11px] text-muted-foreground">{sug.targetFilePath}</p>
+                      <p className="text-muted-foreground">{sug.rationale}</p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {canWriteQa && (
-                        <div className="w-32 min-w-0">
-                          <Select
-                            value={def.status}
-                            onValueChange={(v) =>
-                              startTransition(async () => {
-                                const res = await updateQaDefectAction(def.id, {
-                                  status: v as QaDefectStatus,
-                                });
-                                if (!res.ok) setToast({ type: "error", message: res.error });
-                                else router.refresh();
-                              })
-                            }
-                          >
-                            <SelectTrigger className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {(["OPEN", "IN_PROGRESS", "RESOLVED", "VERIFIED", "WONT_FIX"] as const).map((s) => (
-                                <SelectItem key={s} value={s}>{s}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[11px]"
+                      onClick={() => void handleCopySnippet(idx, sug.codeSnippet)}
+                    >
+                      {copiedIdx === idx ? (
+                        <Check className="mr-1 h-3 w-3 text-status-success" />
+                      ) : (
+                        <Copy className="mr-1 h-3 w-3" />
                       )}
-                      {canWriteQa && !def.azureWorkItemId && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-[11px]"
-                          disabled={isPending}
-                          onClick={() =>
-                            startTransition(async () => {
-                              const res = await pushQaDefectAction(def.id, "AZURE_DEVOPS");
-                              if (!res.ok) setToast({ type: "error", message: res.error });
-                              else {
-                                setToast({ type: "success", message: `Created Azure Bug #${res.defect.azureWorkItemId}.` });
-                                router.refresh();
-                              }
-                            })
-                          }
-                        >
-                          Push to Azure Bug
-                        </Button>
-                      )}
-                      {canWriteQa && !def.githubIssueNumber && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-[11px]"
-                          disabled={isPending}
-                          onClick={() =>
-                            startTransition(async () => {
-                              const res = await pushQaDefectAction(def.id, "GITHUB");
-                              if (!res.ok) setToast({ type: "error", message: res.error });
-                              else {
-                                setToast({ type: "success", message: `Created GitHub Issue #${res.defect.githubIssueNumber}.` });
-                                router.refresh();
-                              }
-                            })
-                          }
-                        >
-                          Push to GitHub Issue
-                        </Button>
-                      )}
-                      {def.azureWorkItemUrl && (
-                        <a href={def.azureWorkItemUrl} target="_blank" rel="noreferrer" className="text-[11px] text-brand-text hover:underline">
-                          AB#{def.azureWorkItemId}
-                        </a>
-                      )}
-                      {def.githubIssueUrl && (
-                        <a href={def.githubIssueUrl} target="_blank" rel="noreferrer" className="text-[11px] text-brand-text hover:underline">
-                          GH#{def.githubIssueNumber}
-                        </a>
-                      )}
-                    </div>
+                      {copiedIdx === idx ? "Copied" : "Copy Snippet"}
+                    </Button>
                   </div>
-                  {def.aiRootCause && (
-                    <p className="rounded bg-muted/30 px-2.5 py-1.5 text-[11px] text-foreground">
-                      <strong>Root Cause Analysis:</strong> {def.aiRootCause}
-                    </p>
-                  )}
+                  <pre className="overflow-x-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-[11px] text-foreground">
+                    {sug.codeSnippet}
+                  </pre>
                 </div>
               ))}
-            </HairlineList>
+            </div>
           )}
         </TabsContent>
 
-        {/* 6. REPOSITORY TEST PROFILES */}
-        <TabsContent value="discovered" className="space-y-4 text-xs">
-          <DiscoveredTestsTree
-            tests={scopedDiscoveredTests}
-            suites={scopedSuites}
-            canWriteQa={canWriteQa}
-            onSuccess={(msg) => setToast({ type: "success", message: msg })}
-            onError={(msg) => setToast({ type: "error", message: msg })}
-          />
-        </TabsContent>
-
-        {/* 6. REPOSITORY TEST PROFILES */}
+        {/* 4. REPO TEST PROFILES */}
         <TabsContent value="profiles" className="space-y-4 text-xs">
           {scopedProfiles.length === 0 ? (
             <EmptySection
               icon={ShieldCheck}
-              title="No repository test profiles discovered"
-              description="Connect and index a GitHub repository inside a Project to detect its frameworks, commands, services, and test setup."
+              title="No repository test profiles discovered yet"
+              description="Click Detect Tests above to inspect this project's GitHub repositories, frameworks, scripts, and CI workflows."
+              action={
+                canWriteQa && activeRepo ? (
+                  <Button size="sm" disabled={detectingTests} onClick={() => void handleDetectTests(activeRepo.id)}>
+                    <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+                    Detect Tests Now
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -1310,7 +915,6 @@ export function QaWorkspace({
                       <span className="font-mono text-sm font-semibold text-foreground">
                         {prof.repository.fullName}
                       </span>
-                      <Badge variant="outline" className="text-[10px]">{prof.project.code}</Badge>
                       <Badge
                         variant="outline"
                         className={`text-[10px] ${
@@ -1322,22 +926,35 @@ export function QaWorkspace({
                         {prof.isVerified ? "Verified Safe" : "Needs Review"}
                       </Badge>
                     </div>
-                    {canWriteQa && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditingProfile(prof);
-                          setProfSetup(prof.setupInstructions ?? "");
-                          setProfCleanup(prof.cleanupInstructions ?? "");
-                          setProfLimitations(prof.knownLimitations ?? "");
-                          setProfRuntime(prof.runtimeVersions ?? "");
-                          setProfUnitCmd(prof.testCommands?.unit ?? prof.testCommands?.test ?? "");
-                        }}
-                      >
-                        Review &amp; Verify
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {canWriteQa && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={detectingTests}
+                            onClick={() => void handleDetectTests(prof.repositoryId)}
+                          >
+                            <ScanSearch className="mr-1 h-3 w-3" />
+                            Re-scan Tests
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setEditingProfile(prof);
+                              setProfSetup(prof.setupInstructions ?? "");
+                              setProfCleanup(prof.cleanupInstructions ?? "");
+                              setProfLimitations(prof.knownLimitations ?? "");
+                              setProfRuntime(prof.runtimeVersions ?? "");
+                              setProfUnitCmd(prof.testCommands?.unit ?? prof.testCommands?.test ?? "");
+                            }}
+                          >
+                            Review &amp; Verify
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1373,13 +990,23 @@ export function QaWorkspace({
           )}
         </TabsContent>
 
-        {/* 7. REPORTING & QUALITY GATES */}
+        {/* 5. AUTOMATED QUALITY GATES & SIGN-OFF */}
         <TabsContent value="gates" className="space-y-4 text-xs">
-          {data.metrics.criticalDefects > 0 && (
+          {(projectMetrics.failingRuns > 0 || projectMetrics.focusedCount > 0) && (
             <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                Quality Gate Warning: {data.metrics.criticalDefects} open Critical/High defect(s) require resolution before release approval.
+                Quality Gate Signal:{" "}
+                {projectMetrics.failingRuns > 0
+                  ? `${projectMetrics.failingRuns} failing CI run(s)`
+                  : ""}
+                {projectMetrics.failingRuns > 0 && projectMetrics.focusedCount > 0
+                  ? " and "
+                  : ""}
+                {projectMetrics.focusedCount > 0
+                  ? `${projectMetrics.focusedCount} focused (.only) test(s) committed`
+                  : ""}
+                {" "}detected in {activeProject?.name}.
               </span>
             </div>
           )}
@@ -1388,7 +1015,7 @@ export function QaWorkspace({
             <EmptySection
               icon={ClipboardCheck}
               title="No releases awaiting QA sign-off"
-              description="Create a release inside Release Management to manage QA quality gates."
+              description="Create a release inside Release Management for this project to manage automated QA quality gates."
             />
           ) : (
             <HairlineList>
@@ -1417,7 +1044,7 @@ export function QaWorkspace({
                           startTransition(async () => {
                             const res = await updateReleaseQaSignOffAction(rel.id, {
                               qaSignOffStatus: "PASSED",
-                              qaSummary: `${data.metrics.passRate}% pass rate · ${data.metrics.openDefects} open defects`,
+                              qaSummary: `${projectMetrics.passRate}% CI pass rate · ${projectMetrics.totalDiscovered} automated tests indexed`,
                             });
                             if (!res.ok) setToast({ type: "error", message: res.error });
                             else {
@@ -1438,7 +1065,7 @@ export function QaWorkspace({
                           startTransition(async () => {
                             const res = await updateReleaseQaSignOffAction(rel.id, {
                               qaSignOffStatus: "FAILED",
-                              qaSummary: `Blocked by ${data.metrics.openDefects} open defect(s).`,
+                              qaSummary: `Blocked by ${projectMetrics.failingRuns} failing CI run(s).`,
                             });
                             if (!res.ok) setToast({ type: "error", message: res.error });
                             else router.refresh();
@@ -1455,288 +1082,6 @@ export function QaWorkspace({
           )}
         </TabsContent>
       </Tabs>
-
-      {/* Create Test Case Dialog */}
-      <Dialog open={caseDialogOpen} onOpenChange={setCaseDialogOpen}>
-        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>New QA Test Case</DialogTitle>
-            <DialogDescription>Define expected behavior, steps, and optional automated file mapping.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateCase} className="space-y-3 text-xs">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Project</Label>
-                <Select value={tcProjectId} onValueChange={setTcProjectId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {data.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Type</Label>
-                <Select value={tcType} onValueChange={(v) => setTcType(v as QaTestType)}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {TEST_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Title</Label>
-              <Input value={tcTitle} onChange={(e) => setTcTitle(e.target.value)} required placeholder="Verify user login with valid credentials" />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Priority</Label>
-                <Select value={tcPriority} onValueChange={(v) => setTcPriority(v as QaSeverity)}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((p) => (
-                      <SelectItem key={p} value={p}>{p}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Automation</Label>
-                <Select value={tcAutomation} onValueChange={(v) => setTcAutomation(v as QaAutomationStatus)}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(["MANUAL", "AUTOMATED", "PLANNED"] as const).map((a) => (
-                      <SelectItem key={a} value={a}>{a}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Suite (Optional)</Label>
-                <Select value={tcSuiteId} onValueChange={setTcSuiteId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {data.suites.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Linked Azure Ticket</Label>
-                <Select value={tcWorkItemId} onValueChange={setTcWorkItemId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">None</SelectItem>
-                    {data.workItems.filter((w) => w.projectId === tcProjectId).slice(0, 40).map((w) => (
-                      <SelectItem key={w.id} value={w.id}>#{w.externalId} · {w.title}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Preconditions (one per line)</Label>
-              <Textarea rows={2} value={tcPreconditions} onChange={(e) => setTcPreconditions(e.target.value)} placeholder="User account exists" />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Steps (one per line, optional expected after =&gt;)</Label>
-              <Textarea rows={3} value={tcStepsText} onChange={(e) => setTcStepsText(e.target.value)} placeholder="Send login request => HTTP 200 returned" />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Expected Result</Label>
-              <Textarea rows={2} value={tcExpectedResult} onChange={(e) => setTcExpectedResult(e.target.value)} required placeholder="Login succeeds and JWT access token is returned." />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Framework (Optional)</Label>
-                <Input value={tcFramework} onChange={(e) => setTcFramework(e.target.value)} placeholder="Vitest / Jest / Playwright" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Automated Test File (Optional)</Label>
-                <Input value={tcFilePath} onChange={(e) => setTcFilePath(e.target.value)} placeholder="tests/auth/login.spec.ts" className="font-mono" />
-              </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Test Data Requirements (Optional)</Label>
-              <Input value={tcTestData} onChange={(e) => setTcTestData(e.target.value)} placeholder="Valid email/password fixture or mock JWT" />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCaseDialogOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={isPending}>Create Test Case</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Create Suite Dialog */}
-      <Dialog open={suiteDialogOpen} onOpenChange={setSuiteDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>New QA Test Suite</DialogTitle>
-            <DialogDescription>Group manual and automated test cases into a reusable execution suite.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateSuite} className="space-y-3 text-xs">
-            <div className="space-y-1">
-              <Label className="text-xs">Project</Label>
-              <Select value={suiteProjectId} onValueChange={setSuiteProjectId}>
-                <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {data.projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Suite Name</Label>
-              <Input value={suiteName} onChange={(e) => setSuiteName(e.target.value)} required placeholder="Authentication Regression Suite" />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Suite Type</Label>
-              <Select value={suiteType} onValueChange={(v) => setSuiteType(v as QaTestType)}>
-                <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {TEST_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Description</Label>
-              <Textarea rows={2} value={suiteDescription} onChange={(e) => setSuiteDescription(e.target.value)} />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setSuiteDialogOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={isPending}>Create Suite</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Interactive Manual QA Runner Dialog */}
-      <Dialog open={runnerOpen} onOpenChange={setRunnerOpen}>
-        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{runnerName}</DialogTitle>
-            <DialogDescription>Record pass/fail/blocked status and failure notes per test case.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleSaveManualRun} className="space-y-3 text-xs">
-            {runnerCases.map((tc) => {
-              const st = runnerStates[tc.id] ?? { status: "PASSED", notes: "", errorMessage: "" };
-              return (
-                <div key={tc.id} className="space-y-2 rounded-md border border-border p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">
-                      <span className="font-mono">{tc.code}</span> — {tc.title}
-                    </span>
-                    <div className="w-32 min-w-0">
-                      <Select
-                        value={st.status}
-                        onValueChange={(v) =>
-                          setRunnerStates((prev) => ({
-                            ...prev,
-                            [tc.id]: { ...st, status: v as QaExecutionStatus },
-                          }))
-                        }
-                      >
-                        <SelectTrigger className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {(["PASSED", "FAILED", "BLOCKED", "SKIPPED"] as const).map((opt) => (
-                            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <Input
-                    value={st.notes}
-                    onChange={(e) =>
-                      setRunnerStates((prev) => ({
-                        ...prev,
-                        [tc.id]: { ...st, notes: e.target.value },
-                      }))
-                    }
-                    placeholder="Execution notes..."
-                    className="h-7 text-xs"
-                  />
-                  {st.status === "FAILED" && (
-                    <Input
-                      value={st.errorMessage}
-                      onChange={(e) =>
-                        setRunnerStates((prev) => ({
-                          ...prev,
-                          [tc.id]: { ...st, errorMessage: e.target.value },
-                        }))
-                      }
-                      placeholder="Error message or stack snippet for AI diagnosis..."
-                      className="h-7 border-destructive/40 font-mono text-xs"
-                    />
-                  )}
-                </div>
-              );
-            })}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setRunnerOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={isPending}>Save QA Execution</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Log Defect Dialog */}
-      <Dialog open={defectDialogOpen} onOpenChange={setDefectDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Log QA Defect</DialogTitle>
-            <DialogDescription>Record defect details; EngOps correlates recent commits and AI root cause hints.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateDefect} className="space-y-3 text-xs">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Project</Label>
-                <Select value={defProjectId} onValueChange={setDefProjectId}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {data.projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.code} · {p.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Severity</Label>
-                <Select value={defSeverity} onValueChange={(v) => setDefSeverity(v as QaSeverity)}>
-                  <SelectTrigger className="w-full min-w-0 text-xs [&>span]:truncate"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((s) => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Title</Label>
-              <Input value={defTitle} onChange={(e) => setDefTitle(e.target.value)} required />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Description</Label>
-              <Textarea rows={3} value={defDescription} onChange={(e) => setDefDescription(e.target.value)} required />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Reproduction Steps (Optional)</Label>
-              <Textarea rows={2} value={defRepro} onChange={(e) => setDefRepro(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Error / Stack Trace (Optional)</Label>
-              <Textarea rows={2} value={defTrace} onChange={(e) => setDefTrace(e.target.value)} className="font-mono" />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDefectDialogOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={isPending}>Create Defect</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       {/* Edit & Verify Repo Test Profile Dialog */}
       <Dialog open={Boolean(editingProfile)} onOpenChange={(o) => !o && setEditingProfile(null)}>
