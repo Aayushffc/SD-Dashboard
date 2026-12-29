@@ -43,6 +43,8 @@ import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MarkdownEditor } from "@/components/documentation/markdown-editor";
 import { DocVersionHistoryPanel } from "@/components/documentation/doc-version-history";
+import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
+import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import { PageHeader } from "@/components/shared/page-header";
 import {
@@ -61,12 +63,17 @@ import {
   rerunGitHubWorkflowRunAction,
   syncGitHubRepoAction,
 } from "@/lib/actions/operations";
+import {
+  fetchGithubCiRunResultsAction,
+  ingestGithubCiRunResultsAction,
+} from "@/lib/actions/qa";
 import { formatRelativeTime } from "@/lib/constants";
 import type {
   AskCodebaseResponse,
   GitHubRepoWorkspaceData,
   GitHubWorkflowDef,
 } from "@/lib/services/operations";
+import type { QaTestRunItem } from "@/lib/services/qa";
 
 interface RepositoryWorkspaceProps {
   projectId: string;
@@ -133,10 +140,13 @@ export function RepositoryWorkspace({
   const [prFilter, setPrFilter] = useState<"ALL" | "open" | "merged" | "closed">("ALL");
   const [analyzingPrNum, setAnalyzingPrNum] = useState<number | null>(null);
 
-  // Workflows & Testing dispatch
+  // Workflows & Testing dispatch + CI results
   const [dispatchWf, setDispatchWf] = useState<GitHubWorkflowDef | null>(null);
   const [dispatchBranch, setDispatchBranch] = useState(data.repository.defaultBranch);
   const [dispatchInputs, setDispatchInputs] = useState<Record<string, string>>({});
+  const [selectedRunResults, setSelectedRunResults] = useState<QaTestRunItem | null>(null);
+  const [loadingRunId, setLoadingRunId] = useState<string | null>(null);
+  const [syncingRunResults, setSyncingRunResults] = useState(false);
 
   // Dependencies filter
   const [depQuery, setDepQuery] = useState("");
@@ -365,6 +375,51 @@ export function RepositoryWorkspace({
       setFeedback({ type: "success", message: `Re-run requested for workflow #${runId}.` });
       router.refresh();
     });
+  }
+
+  async function handleViewRunResults(githubRunId: string) {
+    setLoadingRunId(githubRunId);
+    setFeedback(null);
+    try {
+      const res = await fetchGithubCiRunResultsAction(data.repository.id, githubRunId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      if (!res.ingested && canManageIntegrations) {
+        const ingested = await ingestGithubCiRunResultsAction(data.repository.id, githubRunId);
+        if (ingested.ok) {
+          setSelectedRunResults(ingested.run);
+          return;
+        }
+      }
+      setSelectedRunResults(res.run);
+    } finally {
+      setLoadingRunId(null);
+    }
+  }
+
+  async function handleSyncRunResults(githubRunId: string) {
+    setSyncingRunResults(true);
+    setFeedback(null);
+    try {
+      const res = await ingestGithubCiRunResultsAction(data.repository.id, githubRunId);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setSelectedRunResults(res.run);
+      setFeedback({
+        type: "success",
+        message:
+          res.run.totalCount > 0
+            ? `Synced ${res.run.passedCount}/${res.run.totalCount} test result(s).`
+            : "Synced workflow jobs and logs.",
+      });
+      router.refresh();
+    } finally {
+      setSyncingRunResults(false);
+    }
   }
 
   const diffLines = useMemo(() => {
@@ -1297,12 +1352,12 @@ export function RepositoryWorkspace({
               <div className="space-y-5">
                 <div className="grid gap-3 rounded-[10px] border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground">Discovered Test Files</p>
+                    <p className="text-[11px] text-muted-foreground">Discovered Tests</p>
                     <p className="font-mono text-base font-semibold text-foreground">
-                      {data.testFiles.length}
+                      {data.discoveredTests?.length ?? 0}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {data.testMappings.length} mapped · {qa?.suites.length ?? 0} QA suite(s)
+                      {data.testFiles.length} test files · {qa?.suites.length ?? 0} QA suite(s)
                     </p>
                   </div>
 
@@ -1367,6 +1422,16 @@ export function RepositoryWorkspace({
                           {latestRun.branch ?? data.repository.defaultBranch}
                           {latestRun.startedAt ? ` · ${formatRelativeTime(latestRun.startedAt)}` : ""}
                         </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab("workflows");
+                            void handleViewRunResults(latestRun.githubRunId);
+                          }}
+                          className="cursor-pointer text-[11px] font-medium text-brand-text hover:underline"
+                        >
+                          View test results →
+                        </button>
                       </>
                     ) : (
                       <p className="text-muted-foreground">No workflow runs synced yet</p>
@@ -1423,6 +1488,29 @@ export function RepositoryWorkspace({
                         </div>
                       ))}
                     </HairlineList>
+                  </div>
+                )}
+
+                {data.discoveredTests && data.discoveredTests.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-semibold text-foreground">
+                        Discovered Individual Test Cases ({data.discoveredTests.length})
+                      </h4>
+                      <Link
+                        href={`/qa?projectId=${projectId}&tab=discovered`}
+                        className="text-[11px] font-medium text-brand-text hover:underline"
+                      >
+                        Open in QA Workspace →
+                      </Link>
+                    </div>
+                    <DiscoveredTestsTree
+                      tests={data.discoveredTests}
+                      suites={qa?.suites ?? []}
+                      canWriteQa={canManageIntegrations}
+                      onSuccess={(msg) => setFeedback({ type: "success", message: msg })}
+                      onError={(msg) => setFeedback({ type: "error", message: msg })}
+                    />
                   </div>
                 )}
 
@@ -1592,15 +1680,43 @@ export function RepositoryWorkspace({
                         {run.branch ?? "branch"} · {run.conclusion ?? run.status}
                       </p>
                     </div>
-                    {canManageIntegrations && (
-                      <Button size="sm" variant="ghost" disabled={isPending} onClick={() => handleRerun(run.githubRunId, false)}>
-                        <RotateCcw className="mr-1 h-3 w-3" />
-                        Re-run
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant={selectedRunResults?.githubRunId === run.githubRunId ? "default" : "outline"}
+                        disabled={loadingRunId === run.githubRunId}
+                        onClick={() => void handleViewRunResults(run.githubRunId)}
+                      >
+                        {loadingRunId === run.githubRunId ? (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                          <FlaskConical className="mr-1 h-3 w-3" />
+                        )}
+                        Results
                       </Button>
-                    )}
+                      {canManageIntegrations && (
+                        <Button size="sm" variant="ghost" disabled={isPending} onClick={() => handleRerun(run.githubRunId, false)}>
+                          <RotateCcw className="mr-1 h-3 w-3" />
+                          Re-run
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </HairlineList>
+
+              {selectedRunResults && (
+                <CiRunResultsPanel
+                  run={selectedRunResults}
+                  canSync={canManageIntegrations}
+                  syncing={syncingRunResults}
+                  onSync={() =>
+                    selectedRunResults.githubRunId &&
+                    void handleSyncRunResults(selectedRunResults.githubRunId)
+                  }
+                  onClose={() => setSelectedRunResults(null)}
+                />
+              )}
             </div>
           )}
         </TabsContent>

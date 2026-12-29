@@ -610,9 +610,12 @@ export async function deleteGitHubRepoAction(repositoryId: string) {
   }
 }
 
+export type AzureAuthSource = "auto" | "oauth" | "env-pat";
+
 export async function discoverAzureProjectsAction(input: {
   organization: string;
   pat?: string | null;
+  authSource?: AzureAuthSource;
 }) {
   try {
     const session = await requirePermission("module:write");
@@ -634,6 +637,7 @@ export async function connectAndSyncAzureDevOpsAction(input: {
   organization: string;
   azureProject: string;
   pat?: string | null;
+  authSource?: AzureAuthSource;
 }) {
   try {
     const session = await requirePermission("module:write");

@@ -58,6 +58,8 @@ import {
   updateQaTestProfileAction,
   updateReleaseQaSignOffAction,
 } from "@/lib/actions/qa";
+import { DiscoveredTestsTree } from "@/components/qa/discovered-tests-tree";
+import { CiRunResultsPanel } from "@/components/qa/ci-run-results-panel";
 import { formatRelativeTime } from "@/lib/constants";
 import type {
   QaAutomationStatus,
@@ -93,6 +95,7 @@ const TEST_TYPES: QaTestType[] = [
 
 const VALID_TABS = new Set([
   "cases",
+  "discovered",
   "suites",
   "runs",
   "ai-plan",
@@ -185,6 +188,7 @@ export function QaWorkspace({
 
   // Manual QA Runner Dialog
   const [runnerOpen, setRunnerOpen] = useState(false);
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [runnerName, setRunnerName] = useState("");
   const [runnerScope, setRunnerScope] = useState<
     "CASE" | "SUITE" | "TICKET" | "PR" | "REGRESSION"
@@ -254,7 +258,7 @@ export function QaWorkspace({
   const scopedRuns = useMemo(
     () =>
       data.runs.filter((r) =>
-        projectFilter === "ALL" ? true : r.project.id === projectFilter,
+        projectFilter === "ALL" ? true : r.project?.id === projectFilter,
       ),
     [data.runs, projectFilter],
   );
@@ -289,6 +293,14 @@ export function QaWorkspace({
         projectFilter === "ALL" ? true : w.projectId === projectFilter,
       ),
     [data.workItems, projectFilter],
+  );
+
+  const scopedDiscoveredTests = useMemo(
+    () =>
+      (data.discoveredTests ?? []).filter((t) =>
+        projectFilter === "ALL" ? true : t.projectId === projectFilter,
+      ),
+    [data.discoveredTests, projectFilter],
   );
 
   function openManualRunner(params: {
@@ -568,18 +580,33 @@ export function QaWorkspace({
       {/* Metrics */}
       <MetricStrip
         items={[
-          { label: "Test Cases", value: data.metrics.totalCases },
-          { label: "Pass Rate", value: `${data.metrics.passRate}%` },
-          { label: "Automated Cases", value: data.metrics.automatedCases },
-          { label: "Test Suites", value: data.metrics.totalSuites },
-          { label: "Open Defects", value: data.metrics.openDefects },
-          { label: "Verified Repos", value: data.metrics.verifiedProfiles },
+          {
+            label: "Discovered Tests",
+            value: data.metrics.totalDiscoveredTests ?? scopedDiscoveredTests.length,
+            hint: `${data.metrics.discoveredSkippedCount ?? 0} skipped`,
+          },
+          {
+            label: "QA Cases",
+            value: data.metrics.totalCases,
+            hint: `${data.metrics.automatedCases} automated`,
+          },
+          {
+            label: "Pass Rate",
+            value: `${data.metrics.passRate}%`,
+            hint: `${data.metrics.totalSuites} suites`,
+          },
+          {
+            label: "Open Defects",
+            value: data.metrics.openDefects,
+            hint: `${data.metrics.verifiedProfiles} verified repos`,
+          },
         ]}
       />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
         <TabsList className="flex-wrap">
           <TabsTrigger value="cases">Test Cases</TabsTrigger>
+          <TabsTrigger value="discovered">Discovered Tests</TabsTrigger>
           <TabsTrigger value="suites">Test Suites</TabsTrigger>
           <TabsTrigger value="runs">Runs &amp; CI Execution</TabsTrigger>
           <TabsTrigger value="ai-plan">AI Test Planner</TabsTrigger>
@@ -692,6 +719,11 @@ export function QaWorkspace({
                           </Badge>
                           {tc.isAiGenerated && (
                             <Badge variant="outline" className="text-[10px] text-brand-text">AI</Badge>
+                          )}
+                          {tc.automationMappings && tc.automationMappings.length > 0 && (
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              {tc.automationMappings.length} linked automated
+                            </Badge>
                           )}
                         </div>
                         <p className="text-[11px] text-muted-foreground">
@@ -938,7 +970,7 @@ export function QaWorkspace({
                         </Badge>
                       </div>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {run.project.code}
+                        {run.project?.code ?? "CI"}
                         {run.environment ? ` · ${run.environment}` : ""}
                         {run.branch ? ` · ${run.branch}` : ""}
                         {` · ${formatRelativeTime(run.startedAt)}`}
@@ -946,6 +978,18 @@ export function QaWorkspace({
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      {run.executionMode === "AUTOMATED_CI" && (
+                        <Button
+                          size="sm"
+                          variant={expandedRunId === run.id ? "default" : "outline"}
+                          onClick={() =>
+                            setExpandedRunId((prev) => (prev === run.id ? null : run.id))
+                          }
+                        >
+                          <FlaskConical className="mr-1 h-3 w-3" />
+                          {expandedRunId === run.id ? "Hide Details" : "Inspect Results"}
+                        </Button>
+                      )}
                       {run.githubRunUrl && (
                         <Button size="sm" variant="outline" asChild>
                           <a href={run.githubRunUrl} target="_blank" rel="noreferrer">
@@ -963,52 +1007,73 @@ export function QaWorkspace({
                             startTransition(async () => {
                               const res = await syncCiQaRunAction(run.id);
                               if (!res.ok) setToast({ type: "error", message: res.error });
-                              else router.refresh();
+                              else {
+                                setToast({ type: "success", message: "Synced CI jobs, artifacts, and test results." });
+                                setExpandedRunId(run.id);
+                                router.refresh();
+                              }
                             })
                           }
                         >
                           <RefreshCw className="mr-1 h-3 w-3" />
-                          Sync Status
+                          Sync Results
                         </Button>
                       )}
                     </div>
                   </div>
-                  {run.logsSummary && (
-                    <p className="rounded bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-                      {run.logsSummary}
-                    </p>
-                  )}
-                  {run.results.filter((r) => r.status === "FAILED").map((r) => (
-                    <div key={r.id} className="space-y-1 rounded border border-destructive/30 bg-destructive/5 p-2.5 text-[11px]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-destructive">
-                          Failed: {r.testCase ? `${r.testCase.code} — ${r.testCase.title}` : "Test case"}
-                        </span>
-                        {canWriteQa && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-[10px]"
-                            onClick={() => {
-                              setDefProjectId(run.project.id);
-                              setDefTitle(
-                                `Failure in ${r.testCase?.code ?? run.name}`,
-                              );
-                              setDefDescription(r.errorMessage || r.notes || "Test failed during QA run.");
-                              setDefTrace(r.stackTrace || "");
-                              setDefTestCaseId(r.testCase?.id ?? null);
-                              setDefectDialogOpen(true);
-                            }}
-                          >
-                            Log Defect
-                          </Button>
-                        )}
-                      </div>
-                      {r.aiFailureAnalysis && (
-                        <p className="text-foreground"><strong>AI Diagnosis:</strong> {r.aiFailureAnalysis}</p>
+                  {expandedRunId === run.id ? (
+                    <CiRunResultsPanel
+                      run={run}
+                      onClose={() => setExpandedRunId(null)}
+                      onLogDefect={(failure) => {
+                        if (run.project?.id) setDefProjectId(run.project.id);
+                        setDefTitle(failure.title);
+                        setDefDescription(failure.description);
+                        setDefTrace(failure.stackTrace);
+                        setDefTestCaseId(failure.testCaseId);
+                        setDefectDialogOpen(true);
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {run.logsSummary && (
+                        <p className="rounded bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                          {run.logsSummary}
+                        </p>
                       )}
-                    </div>
-                  ))}
+                      {run.results.filter((r) => r.status === "FAILED").map((r) => (
+                        <div key={r.id} className="space-y-1 rounded border border-destructive/30 bg-destructive/5 p-2.5 text-[11px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-destructive">
+                              Failed: {r.testTitle || (r.testCase ? `${r.testCase.code} — ${r.testCase.title}` : "Test case")}
+                            </span>
+                            {canWriteQa && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[10px]"
+                                onClick={() => {
+                                  if (run.project?.id) setDefProjectId(run.project.id);
+                                  setDefTitle(
+                                    `Failure in ${r.testTitle || r.testCase?.code || run.name}`,
+                                  );
+                                  setDefDescription(r.errorMessage || r.notes || "Test failed during QA run.");
+                                  setDefTrace(r.stackTrace || "");
+                                  setDefTestCaseId(r.testCase?.id ?? null);
+                                  setDefectDialogOpen(true);
+                                }}
+                              >
+                                Log Defect
+                              </Button>
+                            )}
+                          </div>
+                          {r.aiFailureAnalysis && (
+                            <p className="text-foreground"><strong>AI Diagnosis:</strong> {r.aiFailureAnalysis}</p>
+                          )}
+                        </div>
+                      ))}
+                    </>
+                  )}
                 </div>
               ))}
             </div>
@@ -1215,6 +1280,17 @@ export function QaWorkspace({
               ))}
             </HairlineList>
           )}
+        </TabsContent>
+
+        {/* 6. REPOSITORY TEST PROFILES */}
+        <TabsContent value="discovered" className="space-y-4 text-xs">
+          <DiscoveredTestsTree
+            tests={scopedDiscoveredTests}
+            suites={scopedSuites}
+            canWriteQa={canWriteQa}
+            onSuccess={(msg) => setToast({ type: "success", message: msg })}
+            onError={(msg) => setToast({ type: "error", message: msg })}
+          />
         </TabsContent>
 
         {/* 6. REPOSITORY TEST PROFILES */}

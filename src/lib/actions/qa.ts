@@ -1,13 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiDelete, apiPatch, apiPost } from "@/lib/api-client";
-import { requirePermission } from "@/lib/session";
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
+import { requireAuthSession, requirePermission } from "@/lib/session";
 import type {
   QaAutomationStatus,
   QaDefectStatus,
   QaExecutionStatus,
   QaSeverity,
+  QaTestRunItem,
   QaTestType,
 } from "@/lib/services/qa";
 
@@ -336,6 +337,106 @@ export async function updateReleaseQaSignOffAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to update release QA sign-off",
+    };
+  }
+}
+
+export async function promoteDiscoveredTestsAction(input: {
+  discoveredTestIds: string[];
+  suiteId?: string | null;
+  mappingType?: "PRIMARY" | "UNIT" | "INTEGRATION" | "API" | "E2E" | "REGRESSION";
+}) {
+  try {
+    const session = await requirePermission("qa:write");
+    const res = await apiPost<{
+      createdCount: number;
+      reusedCount: number;
+      createdCases: Array<{ id: string; code: string; title: string }>;
+    }>("/qa/discovered-tests/promote", input, session.accessToken);
+    revalidatePath("/qa");
+    revalidatePath("/projects");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to promote discovered tests",
+    };
+  }
+}
+
+export async function linkDiscoveredTestAction(input: {
+  qaTestCaseId: string;
+  discoveredTestCaseId: string;
+  mappingType?: "PRIMARY" | "UNIT" | "INTEGRATION" | "API" | "E2E" | "REGRESSION";
+}) {
+  try {
+    const session = await requirePermission("qa:write");
+    const mapping = await apiPost<{ id: string }>(
+      "/qa/automation-mappings",
+      input,
+      session.accessToken,
+    );
+    revalidatePath("/qa");
+    return { ok: true as const, mapping };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to link discovered test",
+    };
+  }
+}
+
+export async function unlinkDiscoveredTestAction(mappingId: string) {
+  try {
+    const session = await requirePermission("qa:write");
+    await apiDelete(`/qa/automation-mappings/${mappingId}`, session.accessToken);
+    revalidatePath("/qa");
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to unlink discovered test",
+    };
+  }
+}
+
+export async function fetchGithubCiRunResultsAction(
+  repositoryId: string,
+  githubRunId: string,
+) {
+  try {
+    const session = await requireAuthSession();
+    const res = await apiGet<{ ingested: boolean; run: QaTestRunItem }>(
+      `/qa/repositories/${repositoryId}/ci-runs/${encodeURIComponent(githubRunId)}/results`,
+      session.accessToken,
+    );
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load CI run results",
+    };
+  }
+}
+
+export async function ingestGithubCiRunResultsAction(
+  repositoryId: string,
+  githubRunId: string,
+) {
+  try {
+    const session = await requirePermission("qa:write");
+    const run = await apiPost<QaTestRunItem>(
+      `/qa/repositories/${repositoryId}/ci-runs/${encodeURIComponent(githubRunId)}/ingest`,
+      {},
+      session.accessToken,
+    );
+    revalidatePath("/qa");
+    revalidatePath("/projects");
+    return { ok: true as const, run };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to sync CI test results",
     };
   }
 }

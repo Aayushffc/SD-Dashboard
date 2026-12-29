@@ -10,6 +10,7 @@ import type {
   ReleasePublicationStatus,
   ReleasePublishTarget,
 } from '@/lib/services/releases';
+import type { DiscoveredTestItem } from '@/lib/services/qa';
 
 export interface GitHubRepoItem {
   id: string;
@@ -641,6 +642,7 @@ export interface GitHubRepoWorkspaceData extends Omit<GitHubRepoIntelligence, 's
   docFiles: { path: string; size: number }[];
   testProfile: RepoTestProfileData | null;
   testFiles: GitHubRepoIntelligence['files'];
+  discoveredTests?: DiscoveredTestItem[];
   dependencies: {
     edges: Array<{
       id: string;
