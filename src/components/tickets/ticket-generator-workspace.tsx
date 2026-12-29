@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AiTicketMode } from "@/components/tickets/ai-ticket-mode";
 import { TemplateTicketMode } from "@/components/tickets/template-ticket-mode";
@@ -28,17 +29,21 @@ export function TicketGeneratorWorkspace({
   azureConnections,
   canEdit,
 }: TicketGeneratorWorkspaceProps) {
+  const [activeTab, setActiveTab] = useState("ai");
+
   return (
-    <Tabs defaultValue="ai" className="space-y-6">
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
         <TabsList className="w-auto border-b-0">
           <TabsTrigger value="ai">AI Generator</TabsTrigger>
           <TabsTrigger value="template">Template Generator</TabsTrigger>
         </TabsList>
 
-        <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-          {aiConfigured ? `AI: ${provider} · ${model}` : "AI Not Configured"} · Templates: always on
-        </span>
+        {activeTab === "ai" && (
+          <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+            {aiConfigured ? `AI: ${provider} · ${model}` : "AI Not Configured"}
+          </span>
+        )}
       </div>
 
       <TabsContent value="ai" className="space-y-8">

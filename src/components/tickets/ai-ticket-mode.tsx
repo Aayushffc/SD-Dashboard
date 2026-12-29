@@ -1,8 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { Check, GitBranch, Link2, Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,18 +17,15 @@ import {
   AiFileAttachments,
   type UploadedAiFile,
 } from "@/components/ai/ai-file-attachments";
-import {
-  generateAiTicketsAction,
-  linkAiContextAction,
-} from "@/lib/actions/operations";
+import { generateAiTicketsAction } from "@/lib/actions/operations";
 import type {
   AiWorkspaceAzureOption,
   AiWorkspaceProject,
   AiWorkspaceRepoOption,
   GenerateTicketsResponse,
 } from "@/lib/services/operations";
-import { cn } from "@/lib/utils";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
+import { TicketWorkspaceContext } from "@/components/tickets/ticket-workspace-context";
 
 export function AiTicketMode({
   aiConfigured,
@@ -44,18 +40,20 @@ export function AiTicketMode({
   azureConnections: AiWorkspaceAzureOption[];
   canEdit: boolean;
 }) {
-  const router = useRouter();
   const toast = useToast();
   const [isPending, startTransition] = useTransition();
 
-  const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
-  const initialProj = projects[0];
-  const [selectedRepoIds, setSelectedRepoIds] = useState<string[]>(
-    initialProj?.repositories.map((r) => r.id) ??
-      (repositories[0] ? [repositories[0].id] : [])
+  const initialProj = projects[0] ?? null;
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProj?.id ?? "");
+  const [selectedRepoIds, setSelectedRepoIds] = useState<string[]>(() =>
+    initialProj
+      ? repositories.filter((r) => r.projectId === initialProj.id).map((r) => r.id)
+      : [],
   );
-  const [selectedAzureId, setSelectedAzureId] = useState(
-    initialProj?.azureConnection?.id ?? azureConnections[0]?.id ?? "NONE"
+  const [selectedAzureId, setSelectedAzureId] = useState(() =>
+    initialProj
+      ? (azureConnections.find((a) => a.projectId === initialProj.id)?.id ?? "NONE")
+      : "NONE",
   );
 
   const [includeCodeContext, setIncludeCodeContext] = useState(true);
@@ -76,15 +74,12 @@ export function AiTicketMode({
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
-    const proj = projects.find((p) => p.id === nextId);
-    if (proj) {
-      if (proj.repositories.length > 0) {
-        setSelectedRepoIds(proj.repositories.map((r) => r.id));
-      }
-      if (proj.azureConnection?.id) {
-        setSelectedAzureId(proj.azureConnection.id);
-      }
-    }
+    const nextRepos = repositories
+      .filter((r) => r.projectId === nextId)
+      .map((r) => r.id);
+    setSelectedRepoIds(nextRepos);
+    const nextBoard = azureConnections.find((a) => a.projectId === nextId);
+    setSelectedAzureId(nextBoard?.id ?? "NONE");
   }
 
   function toggleRepo(repoId: string) {
@@ -93,30 +88,12 @@ export function AiTicketMode({
     );
   }
 
-  function handleLinkPair() {
-    if (selectedProjectId === "NONE") {
-      toast.error("Pick a Project first to link repositories and an Azure Board.");
-      return;
-    }
-    startTransition(async () => {
-      const res = await linkAiContextAction({
-        projectId: selectedProjectId,
-        repositoryIds: selectedRepoIds,
-        azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
-      });
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(
-        `Saved link: ${selectedRepoIds.length} repo(s) and Azure Board connected to ${res.projectCode}.`
-      );
-      router.refresh();
-    });
-  }
-
   function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    if (!selectedProjectId) {
+      toast.error("Select a Hub Project first.");
+      return;
+    }
     if (requirement.trim().length < 5 && ticketFiles.length === 0) {
       toast.error("Describe the requirement or upload at least one reference file.");
       return;
@@ -124,12 +101,12 @@ export function AiTicketMode({
     startTransition(async () => {
       const res = await generateAiTicketsAction({
         requirement,
-        projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
+        projectId: selectedProjectId,
         repositoryIds: selectedRepoIds,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
-        includeCodeContext,
+        includeCodeContext: includeCodeContext && selectedRepoIds.length > 0,
         includeDocsContext,
-        includeAzureContext,
+        includeAzureContext: includeAzureContext && selectedAzureId !== "NONE",
         ticketGranularity: granularity,
         attachedFiles: ticketFiles.map((f) => ({
           name: f.name,
@@ -193,6 +170,7 @@ export function AiTicketMode({
                   isPending ||
                   !aiConfigured ||
                   !canEdit ||
+                  !selectedProjectId ||
                   (requirement.trim().length < 5 && ticketFiles.length === 0)
                 }
               >
@@ -209,107 +187,19 @@ export function AiTicketMode({
 
         {/* Right: Context & Generation Configuration Rail */}
         <div className="space-y-5 lg:col-span-4">
-          <div className="space-y-3 border-b border-border/70 pb-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Workspace Context
-              </h3>
-              {canEdit && (
-                <button
-                  type="button"
-                  disabled={isPending || selectedProjectId === "NONE"}
-                  onClick={handleLinkPair}
-                  className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-brand-text hover:underline disabled:opacity-40"
-                >
-                  <Link2 className="h-3 w-3" />
-                  Save Link
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Project</Label>
-                <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-                  <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                    <SelectValue placeholder="Choose project" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Custom selection (no Hub Project)</SelectItem>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name} ({p.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Azure DevOps Board</Label>
-                <Select value={selectedAzureId} onValueChange={setSelectedAzureId}>
-                  <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                    <SelectValue placeholder="Choose Azure project" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">No Azure Board</SelectItem>
-                    {azureConnections.map((a) => (
-                      <SelectItem key={a.id} value={a.id}>
-                        {a.azureProject} ({a.organization})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 border-b border-border/70 pb-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Repositories
-              </h3>
-              {selectedRepoIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedRepoIds([])}
-                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {repositories.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No repositories connected yet.</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {repositories.map((repo) => {
-                  const selected = selectedRepoIds.includes(repo.id);
-                  return (
-                    <button
-                      key={repo.id}
-                      type="button"
-                      onClick={() => toggleRepo(repo.id)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
-                        selected
-                          ? "border-brand/40 bg-brand-subtle font-medium text-brand-text"
-                          : "border-border bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground"
-                      )}
-                    >
-                      {selected ? (
-                        <Check className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <GitBranch className="h-3 w-3 shrink-0" />
-                      )}
-                      <span className="font-mono text-[11px]">{repo.fullName}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <TicketWorkspaceContext
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            onProjectChange={handleProjectChange}
+            azureConnections={azureConnections}
+            selectedAzureId={selectedAzureId}
+            onAzureChange={setSelectedAzureId}
+            showRepositories
+            repositories={repositories}
+            selectedRepoIds={selectedRepoIds}
+            onToggleRepo={toggleRepo}
+            onClearRepos={() => setSelectedRepoIds([])}
+          />
 
           <div className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

@@ -165,6 +165,7 @@ export function ProjectsWorkspace({
   const [discoveredAzProjects, setDiscoveredAzProjects] = useState<DiscoveredAzureProject[]>([]);
   const [selectedAzProject, setSelectedAzProject] = useState("");
   const [discoveringAz, setDiscoveringAz] = useState(false);
+  const [connectingAzOAuth, setConnectingAzOAuth] = useState(false);
   const [azDiscoverError, setAzDiscoverError] = useState<string | null>(null);
   const [connectedAzureSummary, setConnectedAzureSummary] = useState<string | null>(null);
 
@@ -472,15 +473,25 @@ export function ProjectsWorkspace({
     });
   }
 
-  function handleAzureOAuthConnect() {
-    startTransition(async () => {
+  async function handleAzureOAuthConnect() {
+    setConnectingAzOAuth(true);
+    setAzDiscoverError(null);
+    try {
       const res = await getAzureOAuthUrlAction("/projects");
       if (!res.ok) {
+        setAzDiscoverError(res.error);
         setBanner({ type: "error", message: res.error });
         return;
       }
-      window.location.href = res.url;
-    });
+      window.location.assign(res.url);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to start Azure OAuth";
+      setAzDiscoverError(message);
+      setBanner({ type: "error", message });
+    } finally {
+      setConnectingAzOAuth(false);
+    }
   }
 
   function handleSavePat() {
@@ -996,8 +1007,8 @@ export function ProjectsWorkspace({
                       hasEnvPat={azureDefaults.hasEnvPat}
                       authSource={azAuthSource}
                       onAuthSourceChange={handleAzAuthSourceChange}
-                      onConnectOAuth={handleAzureOAuthConnect}
-                      isOAuthPending={isPending}
+                      onConnectOAuth={() => void handleAzureOAuthConnect()}
+                      isOAuthPending={connectingAzOAuth}
                       availableOrgs={availableAzOrgs}
                       organization={azOrg}
                       onOrganizationChange={(val) => {
@@ -1307,8 +1318,8 @@ export function ProjectsWorkspace({
               </div>
               <Button
                 size="sm"
-                disabled={!azureOAuth?.oauthConfigured || isPending}
-                onClick={handleAzureOAuthConnect}
+                disabled={!azureOAuth?.oauthConfigured || connectingAzOAuth}
+                onClick={() => void handleAzureOAuthConnect()}
               >
                 Add Azure Account
                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" />

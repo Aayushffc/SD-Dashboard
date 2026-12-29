@@ -197,6 +197,7 @@ export function ProjectDetailWorkspace({
     project.azureConnection?.azureProject ?? "",
   );
   const [discoveringAz, setDiscoveringAz] = useState(false);
+  const [connectingAzOAuth, setConnectingAzOAuth] = useState(false);
   const [azDiscoverError, setAzDiscoverError] = useState<string | null>(null);
   const [deletingAzureOpen, setDeletingAzureOpen] = useState(false);
 
@@ -435,6 +436,27 @@ export function ProjectDetailWorkspace({
     setAzureConnectOpen(true);
     if (azOrg.trim()) {
       void handleDiscoverAzure(azOrg, azAuthSource);
+    }
+  }
+
+  async function handleConnectAzureOAuth() {
+    setConnectingAzOAuth(true);
+    setAzDiscoverError(null);
+    try {
+      const res = await getAzureOAuthUrlAction(`/projects/${project.id}?tab=board`);
+      if (!res.ok) {
+        setAzDiscoverError(res.error);
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      window.location.assign(res.url);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to start Azure OAuth";
+      setAzDiscoverError(message);
+      setFeedback({ type: "error", message });
+    } finally {
+      setConnectingAzOAuth(false);
     }
   }
 
@@ -1346,17 +1368,8 @@ export function ProjectDetailWorkspace({
               hasEnvPat={azureDefaults.hasEnvPat}
               authSource={azAuthSource}
               onAuthSourceChange={handleAuthSourceChange}
-              onConnectOAuth={() =>
-                startTransition(async () => {
-                  const res = await getAzureOAuthUrlAction(`/projects/${project.id}?tab=board`);
-                  if (!res.ok) {
-                    setFeedback({ type: "error", message: res.error });
-                    return;
-                  }
-                  window.location.href = res.url;
-                })
-              }
-              isOAuthPending={isPending}
+              onConnectOAuth={() => void handleConnectAzureOAuth()}
+              isOAuthPending={connectingAzOAuth}
               availableOrgs={availableAzOrgs}
               organization={azOrg}
               onOrganizationChange={(val) => {

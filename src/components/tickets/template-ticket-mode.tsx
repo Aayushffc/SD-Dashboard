@@ -22,6 +22,7 @@ import type {
   RequirementTypeKey,
 } from "@/lib/services/operations";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
+import { TicketWorkspaceContext } from "@/components/tickets/ticket-workspace-context";
 
 const REQUIREMENT_TYPES: { value: RequirementTypeKey; label: string }[] = [
   { value: "FUNCTIONAL", label: "Functional" },
@@ -58,9 +59,12 @@ export function TemplateTicketMode({
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
   const [priority, setPriority] = useState(2);
 
-  const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
-  const [selectedAzureId, setSelectedAzureId] = useState(
-    projects[0]?.azureConnection?.id ?? azureConnections[0]?.id ?? "NONE"
+  const initialProj = projects[0] ?? null;
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProj?.id ?? "");
+  const [selectedAzureId, setSelectedAzureId] = useState(() =>
+    initialProj
+      ? (azureConnections.find((a) => a.projectId === initialProj.id)?.id ?? "NONE")
+      : "NONE",
   );
 
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
@@ -68,14 +72,16 @@ export function TemplateTicketMode({
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
-    const proj = projects.find((p) => p.id === nextId);
-    if (proj?.azureConnection?.id) {
-      setSelectedAzureId(proj.azureConnection.id);
-    }
+    const nextBoard = azureConnections.find((a) => a.projectId === nextId);
+    setSelectedAzureId(nextBoard?.id ?? "NONE");
   }
 
   function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    if (!selectedProjectId) {
+      toast.error("Select a Hub Project first.");
+      return;
+    }
     if (title.trim().length < 3) {
       toast.error("Enter a requirement title (min 3 characters).");
       return;
@@ -91,7 +97,7 @@ export function TemplateTicketMode({
         requirementType,
         priority,
         acceptanceCriteria,
-        projectId: selectedProjectId === "NONE" ? null : selectedProjectId,
+        projectId: selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
       if (!res.ok) {
@@ -179,6 +185,7 @@ export function TemplateTicketMode({
                 disabled={
                   isPending ||
                   !canEdit ||
+                  !selectedProjectId ||
                   title.trim().length < 3 ||
                   description.trim().length < 5
                 }
@@ -240,45 +247,14 @@ export function TemplateTicketMode({
             </div>
           </div>
 
-          <div className="space-y-3 border-b border-border/70 pb-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Workspace Context
-            </h3>
-
-            <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Project</Label>
-              <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue placeholder="Choose project" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NONE">Custom selection (no Hub Project)</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name} ({p.code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Azure DevOps Board</Label>
-              <Select value={selectedAzureId} onValueChange={setSelectedAzureId}>
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue placeholder="Choose Azure project" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NONE">No Azure Board</SelectItem>
-                  {azureConnections.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {a.azureProject} ({a.organization})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          <TicketWorkspaceContext
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            onProjectChange={handleProjectChange}
+            azureConnections={azureConnections}
+            selectedAzureId={selectedAzureId}
+            onAzureChange={setSelectedAzureId}
+          />
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             Output always follows Epic → Feature → Story → Tasks. Each requirement type maps to

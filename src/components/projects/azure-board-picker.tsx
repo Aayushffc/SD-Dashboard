@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { CheckCircle2, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -56,34 +56,34 @@ export function AzureBoardPicker({
   return (
     <div className="space-y-4">
       <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs font-medium">Authentication Source</Label>
-          {oauthConfigured && (
-            <button
-              type="button"
-              disabled={isOAuthPending}
-              onClick={onConnectOAuth}
-              className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-            >
-              {oauthConnected ? "Switch OAuth account" : "Connect Azure Auth"}
-              <ExternalLink className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <Label className="text-xs font-medium">Authentication Source</Label>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {/* Option 1: Connected Azure OAuth */}
-          <button
-            type="button"
-            disabled={(!oauthConnected && !oauthConfigured) || isOAuthPending}
+          {/* Option 1: Azure OAuth (connect or select directly in one card) */}
+          <div
+            role="button"
+            tabIndex={(!oauthConnected && !oauthConfigured) || isOAuthPending ? -1 : 0}
+            aria-disabled={(!oauthConnected && !oauthConfigured) || isOAuthPending}
             onClick={() => {
+              if (isOAuthPending) return;
               if (oauthConnected) {
                 onAuthSourceChange("oauth");
               } else if (oauthConfigured) {
                 onConnectOAuth();
               }
             }}
-            className={`relative flex min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-xl border p-3 text-left transition-all ${
+            onKeyDown={(e) => {
+              if (isOAuthPending) return;
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                if (oauthConnected) {
+                  onAuthSourceChange("oauth");
+                } else if (oauthConfigured) {
+                  onConnectOAuth();
+                }
+              }
+            }}
+            className={`relative flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border p-3 text-left transition-all ${
               !oauthConnected && !oauthConfigured
                 ? "cursor-not-allowed border-border/60 bg-muted/20 opacity-60"
                 : oauthConnected && authSource === "oauth"
@@ -99,33 +99,63 @@ export function AzureBoardPicker({
                     : "border-border bg-background text-muted-foreground"
                 }`}
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
+                {isOAuthPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-foreground">
-                  Your Azure OAuth
+                  Azure OAuth
                 </p>
                 <p className="truncate text-[11px] text-muted-foreground">
-                  {oauthConnected
-                    ? azureOAuth?.azureUsername ?? "Microsoft account"
-                    : oauthConfigured
-                      ? "Click to connect Microsoft"
-                      : "Not configured"}
+                  {isOAuthPending
+                    ? "Opening Microsoft sign-in..."
+                    : oauthConnected
+                      ? azureOAuth?.azureUsername ?? "Microsoft connected"
+                      : oauthConfigured
+                        ? "Microsoft account"
+                        : "Not configured"}
                 </p>
               </div>
             </div>
 
-            {oauthConnected && authSource === "oauth" && (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-            )}
-          </button>
+            {oauthConnected ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {oauthConfigured && (
+                  <button
+                    type="button"
+                    disabled={isOAuthPending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onConnectOAuth();
+                    }}
+                    className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  >
+                    Switch
+                  </button>
+                )}
+                {authSource === "oauth" && (
+                  <CheckCircle2 className="h-4 w-4 text-primary" />
+                )}
+              </div>
+            ) : oauthConfigured ? (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+              >
+                {isOAuthPending ? "..." : "Connect"}
+              </Badge>
+            ) : null}
+          </div>
 
           {/* Option 2: Workspace App PAT (.env) */}
           <button
             type="button"
             disabled={!hasEnvPat}
             onClick={() => onAuthSourceChange("env-pat")}
-            className={`relative flex min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-xl border p-3 text-left transition-all ${
+            className={`relative flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border p-3 text-left transition-all ${
               !hasEnvPat
                 ? "cursor-not-allowed border-border/60 bg-muted/20 opacity-60"
                 : authSource === "env-pat"
