@@ -125,11 +125,18 @@ export function ReleaseDetailWorkspace({
     [release.notes, selectedAudience],
   );
 
-  const noteSig = `${currentNote?.id ?? "none"}:${currentNote?.versionNumber ?? 0}:${currentNote?.markdownContent ?? ""}`;
+  const noteSig = `${currentNote?.id ?? "none"}:${currentNote?.versionNumber ?? 0}:${currentNote?.title ?? ""}:${currentNote?.summary ?? ""}:${currentNote?.markdownContent ?? ""}`;
   const [syncedNoteSig, setSyncedNoteSig] = useState(noteSig);
   const [noteTitle, setNoteTitle] = useState(currentNote?.title ?? "");
   const [noteSummary, setNoteSummary] = useState(currentNote?.summary ?? "");
   const [noteMarkdown, setNoteMarkdown] = useState(currentNote?.markdownContent ?? "");
+  const [savedSnapshot, setSavedSnapshot] = useState({
+    noteId: currentNote?.id ?? null,
+    title: currentNote?.title ?? "",
+    summary: currentNote?.summary ?? "",
+    markdown: currentNote?.markdownContent ?? "",
+  });
+  const [isSavingNote, setIsSavingNote] = useState(false);
   const [customInstructions, setCustomInstructions] = useState("");
 
   if (noteSig !== syncedNoteSig) {
@@ -137,7 +144,21 @@ export function ReleaseDetailWorkspace({
     setNoteTitle(currentNote?.title ?? "");
     setNoteSummary(currentNote?.summary ?? "");
     setNoteMarkdown(currentNote?.markdownContent ?? "");
+    setSavedSnapshot({
+      noteId: currentNote?.id ?? null,
+      title: currentNote?.title ?? "",
+      summary: currentNote?.summary ?? "",
+      markdown: currentNote?.markdownContent ?? "",
+    });
   }
+
+  const hasUnsavedNoteChanges = Boolean(
+    currentNote &&
+      (savedSnapshot.noteId !== currentNote.id ||
+        noteTitle !== savedSnapshot.title ||
+        noteSummary !== savedSnapshot.summary ||
+        noteMarkdown !== savedSnapshot.markdown),
+  );
 
   // Add PRs / Commits modal
   const [addPrOpen, setAddPrOpen] = useState(false);
@@ -220,6 +241,12 @@ export function ReleaseDetailWorkspace({
     setNoteTitle(note?.title ?? "");
     setNoteSummary(note?.summary ?? "");
     setNoteMarkdown(note?.markdownContent ?? "");
+    setSavedSnapshot({
+      noteId: note?.id ?? null,
+      title: note?.title ?? "",
+      summary: note?.summary ?? "",
+      markdown: note?.markdownContent ?? "",
+    });
   }
 
   function handleCollectChanges() {
@@ -326,19 +353,35 @@ export function ReleaseDetailWorkspace({
   }
 
   function handleSaveNote() {
-    if (!currentNote || !noteMarkdown.trim()) return;
+    if (!currentNote || !noteMarkdown.trim() || !hasUnsavedNoteChanges) return;
     setFeedback(null);
+    setIsSavingNote(true);
+    const nextTitle = noteTitle.trim() || currentNote.title;
+    const nextSummary = noteSummary.trim();
     startTransition(async () => {
-      const res = await updateReleaseNoteAction(release.id, currentNote.id, {
-        title: noteTitle.trim() || currentNote.title,
-        summary: noteSummary.trim(),
-        markdownContent: noteMarkdown,
-      });
-      if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to save note." });
-        return;
+      try {
+        const res = await updateReleaseNoteAction(release.id, currentNote.id, {
+          title: nextTitle,
+          summary: nextSummary,
+          markdownContent: noteMarkdown,
+        });
+        if (!res.success) {
+          setFeedback({ type: "error", message: res.error ?? "Failed to save note." });
+          return;
+        }
+        setNoteTitle(nextTitle);
+        setNoteSummary(nextSummary);
+        setSavedSnapshot({
+          noteId: currentNote.id,
+          title: nextTitle,
+          summary: nextSummary,
+          markdown: noteMarkdown,
+        });
+        router.refresh();
+        setFeedback({ type: "success", message: "Saved release notes." });
+      } finally {
+        setIsSavingNote(false);
       }
-      setFeedback({ type: "success", message: "Saved release notes." });
     });
   }
 
@@ -673,9 +716,28 @@ export function ReleaseDetailWorkspace({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {canEdit && (
-                  <Button size="sm" disabled={isPending} onClick={handleSaveNote}>
-                    <Save className="mr-1.5 h-3.5 w-3.5" />
-                    Save Changes
+                  <Button
+                    size="sm"
+                    variant={hasUnsavedNoteChanges ? "default" : "outline"}
+                    disabled={isPending || !hasUnsavedNoteChanges || !noteMarkdown.trim()}
+                    onClick={handleSaveNote}
+                  >
+                    {isSavingNote ? (
+                      <>
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : hasUnsavedNoteChanges ? (
+                      <>
+                        <Save className="mr-1.5 h-3.5 w-3.5" />
+                        Save Changes
+                      </>
+                    ) : (
+                      <>
+                        <Check className="mr-1.5 h-3.5 w-3.5 text-status-success" />
+                        Saved
+                      </>
+                    )}
                   </Button>
                 )}
                 <Button size="sm" variant="outline" onClick={() => setActiveTab("publish")}>
