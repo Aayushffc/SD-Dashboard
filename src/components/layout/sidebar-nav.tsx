@@ -170,23 +170,23 @@ export function SidebarNav({
         )}
       </div>
 
-      {/* Navigation Sections — fixed geometry eliminates snapping */}
+      {/* Navigation Sections */}
       <nav
-        className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-3"
+        className={cn(
+          "flex-1 overflow-y-auto overflow-x-hidden px-3 py-3",
+          collapsed ? "space-y-2" : "space-y-5"
+        )}
         aria-label="Primary Navigation"
       >
         {NAV_SECTIONS.map((section) => (
           <div key={section.id} className="space-y-1">
-            <div className="flex h-5 items-center px-3">
-              <span
-                className={cn(
-                  "whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80 transition-opacity duration-150",
-                  collapsed ? "opacity-0" : "opacity-100"
-                )}
-              >
-                {section.label}
-              </span>
-            </div>
+            {!collapsed && (
+              <div className="flex h-5 items-center px-3">
+                <span className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80">
+                  {section.label}
+                </span>
+              </div>
+            )}
             <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const isActive =
