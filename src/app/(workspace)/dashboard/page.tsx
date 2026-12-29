@@ -6,7 +6,6 @@ import {
   Clock,
   FolderKanban,
   GitBranch,
-  Plus,
   Rocket,
   XCircle,
 } from "lucide-react";
