@@ -87,21 +87,6 @@ export async function getGitHubOAuthUrlAction(returnTo?: string) {
   }
 }
 
-export async function disconnectGitHubOAuthAction() {
-  try {
-    const session = await requirePermission("integration:write");
-    await apiDelete("/github/oauth", session.accessToken);
-    revalidatePath("/projects");
-    revalidatePath("/settings");
-    return { ok: true as const };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to disconnect GitHub",
-    };
-  }
-}
-
 export async function removeGitHubAccountAction(accountId: string) {
   try {
     const session = await requirePermission("integration:write");
@@ -185,7 +170,6 @@ export async function fetchAvailableGitHubReposAction() {
 import type {
   DiscoveredAzureProject,
   GenerateTicketsResponse,
-  GitHubRepoDetails,
   RequirementTypeKey,
 } from "@/lib/services/operations";
 
@@ -204,21 +188,6 @@ export async function saveGitHubPatAction(token: string) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to save GitHub PAT",
-    };
-  }
-}
-
-export async function clearGitHubPatAction() {
-  try {
-    const session = await requirePermission("integration:write");
-    await apiDelete("/github/pat", session.accessToken);
-    revalidatePath("/projects");
-    revalidatePath("/settings");
-    return { ok: true as const };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to clear GitHub PAT",
     };
   }
 }
@@ -283,22 +252,6 @@ export async function syncGitHubRepoAction(
   }
 }
 
-export async function fetchGitHubRepoDetailsAction(repositoryId: string) {
-  try {
-    const session = await requireAuthSession();
-    const details = await apiGet<GitHubRepoDetails>(
-      `/github/repos/${repositoryId}/details`,
-      session.accessToken
-    );
-    return { ok: true as const, details };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to load repository details",
-    };
-  }
-}
-
 export async function fetchGitHubRepoFileAction(repositoryId: string, filePath: string) {
   try {
     const session = await requireAuthSession();
@@ -337,56 +290,6 @@ export async function importGitHubRepoDocsAction(
   }
 }
 
-export async function indexGitHubRepoAction(
-  repositoryId: string,
-  mode: "full" | "incremental" = "full",
-  background = true
-) {
-  try {
-    const session = await requirePermission("integration:write");
-    const res = await apiPost<{
-      repositoryId: string;
-      fullName: string;
-      mode: "full" | "incremental";
-      indexedCommitSha: string | null;
-      filesProcessed: number;
-      removedFiles: number;
-      embeddedChunks: number;
-      queued?: boolean;
-      indexingStatus?: "IDLE" | "INDEXING" | "INDEXED" | "FAILED";
-    }>(
-      `/github/repos/${repositoryId}/index`,
-      { mode, background },
-      session.accessToken,
-      undefined,
-      90000
-    );
-    revalidatePath("/projects", "layout");
-    revalidatePath("/ai");
-    return { ok: true as const, ...res };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to index repository",
-    };
-  }
-}
-
-export async function fetchGitHubRepoIntelligenceAction(repositoryId: string) {
-  try {
-    const session = await requireAuthSession();
-    const intelligence = await apiGet<
-      import("@/lib/services/operations").GitHubRepoIntelligence
-    >(`/github/repos/${repositoryId}/intelligence`, session.accessToken);
-    return { ok: true as const, intelligence };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to load repository intelligence",
-    };
-  }
-}
-
 export async function searchProjectRepoContextAction(
   projectId: string,
   query: string,
@@ -406,27 +309,6 @@ export async function searchProjectRepoContextAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to search project repository context",
-    };
-  }
-}
-
-export async function updateGitHubRepoSettingsAction(
-  repositoryId: string,
-  docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED"
-) {
-  try {
-    const session = await requirePermission("integration:write");
-    const res = await apiPatch<{
-      id: string;
-      fullName: string;
-      docSyncMode: "READ_ONLY" | "LOCAL_ONLY" | "PR_BASED" | "RESTRICTED";
-    }>(`/github/repos/${repositoryId}/settings`, { docSyncMode }, session.accessToken);
-    revalidatePath("/projects", "layout");
-    return { ok: true as const, ...res };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to update repository doc mode",
     };
   }
 }
@@ -678,34 +560,6 @@ export async function deleteAzureConnectionAction(connectionId: string) {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to remove connection",
-    };
-  }
-}
-
-export async function linkAiContextAction(input: {
-  projectId: string;
-  repositoryId?: string | null;
-  repositoryIds?: string[];
-  azureConnectionId?: string | null;
-}) {
-  try {
-    const session = await requirePermission("integration:write");
-    const res = await apiPost<{
-      linked: boolean;
-      projectId: string;
-      projectCode: string;
-      projectName: string;
-      linkedReposCount?: number;
-    }>("/ai/link-context", input, session.accessToken);
-    revalidatePath("/ai");
-    revalidatePath("/projects");
-    revalidatePath("/github");
-    revalidatePath("/azure-devops");
-    return { ok: true as const, ...res };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to link repository and Azure project",
     };
   }
 }

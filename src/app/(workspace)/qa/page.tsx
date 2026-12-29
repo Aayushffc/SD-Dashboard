@@ -15,7 +15,6 @@ async function QaContent({
   const { projectId, tab } = await searchParams;
   const session = await requireAuthSession();
   const canWriteQa = hasPermission(session, "qa:write");
-  const canApproveQa = hasPermission(session, "qa:approve");
 
   let data = null;
   let errorMsg: string | undefined;
@@ -30,7 +29,7 @@ async function QaContent({
     <div className="space-y-6 animate-enter">
       <PageHeader
         title="Testing & QA"
-        description="Automated repository test discovery, GitHub Actions CI results, AI test gap analysis, and release quality gates."
+        description="Automated repository test discovery, GitHub Actions CI results, and AI test gap analysis."
       />
       {!data ? (
         <DbSetupNotice errorMessage={errorMsg} />
@@ -38,7 +37,6 @@ async function QaContent({
         <QaWorkspace
           data={data}
           canWriteQa={canWriteQa}
-          canApproveQa={canApproveQa}
           initialProjectId={projectId}
           initialTab={tab}
         />

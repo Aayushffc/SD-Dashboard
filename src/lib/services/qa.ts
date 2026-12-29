@@ -40,38 +40,6 @@ export interface QaProjectOption {
   azureConnection: { id: string; azureProject: string } | null;
 }
 
-export interface QaTestProfileItem {
-  id: string;
-  repositoryId: string;
-  projectId: string;
-  languages: string[];
-  frameworks: string[];
-  packageManager: string | null;
-  runtimeVersions: string | null;
-  scriptsJson: Record<string, string> | null;
-  testCommands: Record<string, string> | null;
-  testFilesCount: number;
-  testDirectories: string[];
-  configFiles: string[];
-  ciWorkflows: string[];
-  envExampleVars: string[];
-  requiredServices: string[];
-  setupInstructions: string | null;
-  cleanupInstructions: string | null;
-  testEnvironments: string[];
-  reportFormats: string[];
-  knownLimitations: string | null;
-  isVerified: boolean;
-  updatedAt: string;
-  repository: {
-    id: string;
-    fullName: string;
-    defaultBranch: string;
-    language: string | null;
-  };
-  project: { id: string; code: string; name: string };
-}
-
 export type DiscoveredTestModifier =
   | "NORMAL"
   | "SKIPPED"
@@ -227,21 +195,9 @@ export interface QaWorkspaceResponse {
     state: string;
     projectId: string;
   }>;
-  testProfiles: QaTestProfileItem[];
   runs: QaTestRunItem[];
   recentWorkflowRuns: RecentWorkflowRunItem[];
   discoveredTests: DiscoveredTestItem[];
-  releases: Array<{
-    id: string;
-    name: string;
-    version: string;
-    environment: string;
-    status: string;
-    qaSignOffStatus: string;
-    qaSummary: string | null;
-    projectId: string;
-    project: { id: string; code: string; name: string };
-  }>;
   metrics: {
     totalDiscoveredTests: number;
     discoveredSkippedCount: number;
@@ -252,7 +208,6 @@ export interface QaWorkspaceResponse {
     failedCiResults: number;
     executedCiResults: number;
     ciPassRate: number;
-    verifiedProfiles: number;
   };
 }
 

@@ -118,7 +118,7 @@ export function PageSkeleton() {
 export function DashboardSkeleton() {
   return (
     <div className="space-y-8">
-      <HeaderSkeleton hasActions />
+      <HeaderSkeleton />
       <MetricStripSkeleton count={4} />
       <div className="grid gap-8 lg:grid-cols-12">
         <div className="space-y-8 lg:col-span-7">
@@ -127,27 +127,46 @@ export function DashboardSkeleton() {
               <Shimmer className="h-4 w-24" />
               <Shimmer className="h-3.5 w-28" />
             </div>
-            <HairlineRowsSkeleton rows={4} />
+            <HairlineRowsSkeleton rows={3} />
           </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <Shimmer className="h-4 w-32" />
-              <Shimmer className="h-3.5 w-24" />
+              <Shimmer className="h-3.5 w-32" />
             </div>
             <HairlineRowsSkeleton rows={3} />
           </div>
         </div>
-        <div className="space-y-8 lg:col-span-5">
-          <div className="space-y-3">
-            <Shimmer className="h-4 w-28" />
-            <HairlineRowsSkeleton rows={3} withMeta={false} />
-          </div>
-          <div className="space-y-3">
+        <div className="space-y-3 lg:col-span-5">
+          <div className="flex items-center justify-between">
             <Shimmer className="h-4 w-32" />
-            <HairlineRowsSkeleton rows={4} />
+            <Shimmer className="h-3.5 w-16" />
+          </div>
+          <div className="divide-y divide-border/70 border-y border-border/70">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-3 px-1 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Shimmer className="h-3.5 w-3.5 shrink-0 rounded-full" />
+                  <div className="space-y-1.5">
+                    <Shimmer className="h-3.5 w-44" />
+                    <Shimmer className="h-3 w-32" />
+                  </div>
+                </div>
+                <Shimmer className="h-3 w-12 shrink-0" />
+              </div>
+            ))}
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function ActivitySkeleton() {
+  return (
+    <div className="space-y-6">
+      <HeaderSkeleton />
+      <HairlineRowsSkeleton rows={8} withMeta />
     </div>
   );
 }
@@ -238,6 +257,7 @@ export function AiWorkspaceSkeleton() {
   return (
     <div className="space-y-6">
       <HeaderSkeleton />
+      <TabsSkeleton count={2} />
       <div className="grid gap-8 lg:grid-cols-12">
         <div className="space-y-4 rounded-[10px] border border-border bg-card p-5 lg:col-span-5">
           <Shimmer className="h-4 w-36" />
@@ -350,17 +370,20 @@ export function QaSkeleton() {
   return (
     <div className="space-y-6">
       <HeaderSkeleton />
-      <MetricStripSkeleton count={4} />
-      <TabsSkeleton count={7} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-          <Shimmer className="h-9 w-56 rounded-md" />
-          <Shimmer className="h-9 w-36 rounded-md" />
-          <Shimmer className="h-9 w-36 rounded-md" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Shimmer className="h-8 w-52 rounded-md" />
+          <Shimmer className="h-8 w-60 rounded-md" />
         </div>
-        <Shimmer className="h-8 w-32 rounded-md" />
+        <div className="flex items-center gap-2">
+          <Shimmer className="h-8 w-28 rounded-md" />
+          <Shimmer className="h-8 w-28 rounded-md" />
+        </div>
       </div>
-      <HairlineRowsSkeleton rows={6} withRightAction />
+      <MetricStripSkeleton count={3} />
+      <TabsSkeleton count={3} />
+      <Shimmer className="h-11 w-full rounded-lg" />
+      <HairlineRowsSkeleton rows={5} withRightAction />
     </div>
   );
 }
@@ -369,26 +392,14 @@ export function SettingsSkeleton() {
   return (
     <div className="space-y-8">
       <HeaderSkeleton />
-      <TabsSkeleton count={4} />
-      <div className="space-y-5 rounded-[10px] border border-border bg-card p-6">
-        <Shimmer className="h-5 w-48" />
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Shimmer className="h-3.5 w-28" />
-            <Shimmer className="h-9 w-full rounded-md" />
-          </div>
-          <div className="space-y-2">
-            <Shimmer className="h-3.5 w-28" />
-            <Shimmer className="h-9 w-full rounded-md" />
-          </div>
-        </div>
-        <div className="space-y-2">
-          <Shimmer className="h-3.5 w-32" />
-          <Shimmer className="h-24 w-full rounded-md" />
-        </div>
-        <div className="flex justify-end">
-          <Shimmer className="h-8 w-28 rounded-md" />
-        </div>
+      <TabsSkeleton count={3} />
+      <div className="space-y-4">
+        <Shimmer className="h-4 w-44" />
+        <HairlineRowsSkeleton rows={4} withRightAction />
+      </div>
+      <div className="space-y-4">
+        <Shimmer className="h-4 w-40" />
+        <HairlineRowsSkeleton rows={4} />
       </div>
     </div>
   );
