@@ -131,7 +131,7 @@ export function ReleaseDetailWorkspace({
   const [noteSummary, setNoteSummary] = useState(currentNote?.summary ?? "");
   const [noteMarkdown, setNoteMarkdown] = useState(currentNote?.markdownContent ?? "");
   const [savedSnapshot, setSavedSnapshot] = useState({
-    noteId: currentNote?.id ?? null,
+    noteId: currentNote?.id ?? "",
     title: currentNote?.title ?? "",
     summary: currentNote?.summary ?? "",
     markdown: currentNote?.markdownContent ?? "",
@@ -145,7 +145,7 @@ export function ReleaseDetailWorkspace({
     setNoteSummary(currentNote?.summary ?? "");
     setNoteMarkdown(currentNote?.markdownContent ?? "");
     setSavedSnapshot({
-      noteId: currentNote?.id ?? null,
+      noteId: currentNote?.id ?? "",
       title: currentNote?.title ?? "",
       summary: currentNote?.summary ?? "",
       markdown: currentNote?.markdownContent ?? "",
@@ -242,7 +242,7 @@ export function ReleaseDetailWorkspace({
     setNoteSummary(note?.summary ?? "");
     setNoteMarkdown(note?.markdownContent ?? "");
     setSavedSnapshot({
-      noteId: note?.id ?? null,
+      noteId: note?.id ?? "",
       title: note?.title ?? "",
       summary: note?.summary ?? "",
       markdown: note?.markdownContent ?? "",
