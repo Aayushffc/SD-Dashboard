@@ -732,29 +732,18 @@ export interface ProjectBriefTechRecommendation {
   reason: string;
 }
 
-export interface ProjectBriefRequirementItem {
-  title: string;
-  category: string;
-  priority: "Must-Have" | "Should-Have" | "Nice-to-Have";
-  details: string;
-}
-
 export interface ProjectBriefAnalysisResponse {
   model: string;
   projectId: string | null;
   projectName: string | null;
   projectTitle: string;
+  complexity: "Low" | "Medium" | "High";
   summary: string;
   providedTechStack: string[];
   recommendedTechStack: ProjectBriefTechRecommendation[];
-  coreRequirements: ProjectBriefRequirementItem[];
-  integrationsAndInfra: string[];
+  existingInfra: string[];
   openQuestions: string[];
-  deliverySnapshot: {
-    complexity: "Low" | "Medium" | "High";
-    rolesNeeded: string[];
-    mvpNotes: string;
-  };
+  actionPlan: string[];
   markdownSummary: string;
 }
 

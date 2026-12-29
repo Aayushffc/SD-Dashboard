@@ -88,7 +88,7 @@ export function AiWorkspace({
               value={momTranscript}
               onChange={(e) => setMomTranscript(e.target.value)}
               placeholder="Paste the raw meeting transcript (or upload a .vtt, .srt, .docx, .pdf, or .txt transcript file below)..."
-              className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
+              className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
             />
 
             <div className="border-t border-border/60 px-4 py-3">
@@ -157,7 +157,7 @@ export function AiWorkspace({
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">Project (optional)</Label>
               <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs [&>span]:truncate">
+                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs dark:bg-surface-elevated/50 [&>span]:truncate">
                   <SelectValue placeholder="Choose project" />
                 </SelectTrigger>
                 <SelectContent>
@@ -177,7 +177,7 @@ export function AiWorkspace({
                 value={momTitleHint}
                 onChange={(e) => setMomTitleHint(e.target.value)}
                 placeholder="e.g., Sprint Planning / Architecture Sync"
-                className="h-9 bg-card text-xs"
+                className="h-9 bg-card text-xs dark:bg-surface-elevated/50"
               />
             </div>
 
@@ -187,7 +187,7 @@ export function AiWorkspace({
                 type="date"
                 value={momDate}
                 onChange={(e) => setMomDate(e.target.value)}
-                className="h-9 bg-card text-xs"
+                className="h-9 bg-card text-xs dark:bg-surface-elevated/50"
               />
             </div>
           </div>

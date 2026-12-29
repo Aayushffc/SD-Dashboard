@@ -133,7 +133,7 @@ export function TemplateTicketMode({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g., User login audit log"
-                className="mt-1.5 h-9 bg-card text-sm"
+                className="mt-1.5 h-9 bg-card text-sm dark:bg-surface-elevated/50"
               />
             </div>
 
@@ -152,7 +152,7 @@ export function TemplateTicketMode({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Describe what should be built and the expected behaviour..."
-                className="mt-1.5 resize-y bg-card text-sm"
+                className="mt-1.5 resize-y bg-card text-sm dark:bg-surface-elevated/50"
               />
             </div>
 
@@ -171,7 +171,7 @@ export function TemplateTicketMode({
                 value={acceptanceCriteria}
                 onChange={(e) => setAcceptanceCriteria(e.target.value)}
                 placeholder="Leave blank to generate Given / When / Then criteria from the description"
-                className="mt-1.5 resize-y bg-card font-mono text-xs"
+                className="mt-1.5 resize-y bg-card font-mono text-xs dark:bg-surface-elevated/50"
               />
             </div>
 

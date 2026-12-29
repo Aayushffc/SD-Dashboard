@@ -146,7 +146,7 @@ export function AiTicketMode({
               value={requirement}
               onChange={(e) => setRequirement(e.target.value)}
               placeholder="Describe the feature, improvement, or bug fix in plain language (or attach a PRD/spec file below)..."
-              className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0"
+              className="resize-y rounded-none border-0 bg-transparent px-4 py-3.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
             />
 
             <div className="border-t border-border/60 px-4 py-3">

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   ExternalLink,
+  FolderKanban,
   GitBranch,
   GitPullRequest,
   Loader2,
@@ -107,8 +108,11 @@ export function ReleasesWorkspace({
     if (msg) toast.showToast(msg);
   };
 
-  // Filters
-  const [projectFilter, setProjectFilter] = useState("ALL");
+  // Unified top-level Project scope driving every tab & modal
+  const defaultProjectId = initialData.projects[0]?.id ?? "ALL";
+  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
+
+  // Releases list filters
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -129,13 +133,12 @@ export function ReleasesWorkspace({
   // Live GitHub branches cache per repoId
   const [repoRefsMap, setRepoRefsMap] = useState<Record<string, RepositoryRefsResponse>>({});
 
-  // Fetch Latest Merged PR tab state (Project -> Repository -> Branch)
-  const [prProjectId, setPrProjectId] = useState(initialData.projects[0]?.id ?? "");
+  // Fetch Latest Merged PR state scoped to the active project
   const [prRepoId, setPrRepoId] = useState(
-    initialData.projects[0]?.repositories?.[0]?.id ?? initialData.repositories[0]?.id ?? "",
+    initialData.projects[0]?.repositories?.[0]?.id ?? "",
   );
   const [prBranch, setPrBranch] = useState(
-    initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? initialData.repositories[0]?.defaultBranch ?? "",
+    initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? "",
   );
   const [prNumberFilter, setPrNumberFilter] = useState<number | null>(null);
   const [fetchedPrData, setFetchedPrData] = useState<LatestMergedPrResponse | null>(null);
@@ -146,21 +149,51 @@ export function ReleasesWorkspace({
 
   // Changelog search state
   const [changelogSearch, setChangelogSearch] = useState("");
-  const [changelogProject, setChangelogProject] = useState("ALL");
   const [changelogItems, setChangelogItems] = useState<ReleaseSummaryItem[] | null>(null);
 
-  const selectedProjectRepos = useMemo(() => {
-    return initialData.repositories.filter((r) => r.projectId === relProjectId);
-  }, [initialData.repositories, relProjectId]);
+  const activeProject = useMemo(
+    () =>
+      selectedProjectId === "ALL"
+        ? null
+        : initialData.projects.find((p) => p.id === selectedProjectId) ?? null,
+    [initialData.projects, selectedProjectId],
+  );
 
-  const prProjectRepos = useMemo(() => {
-    return initialData.repositories.filter((r) => !prProjectId || r.projectId === prProjectId);
-  }, [initialData.repositories, prProjectId]);
+  const scopedRepositories = useMemo(
+    () =>
+      selectedProjectId === "ALL"
+        ? []
+        : initialData.repositories.filter((r) => r.projectId === selectedProjectId),
+    [initialData.repositories, selectedProjectId],
+  );
+
+  const scopedReleases = useMemo(
+    () =>
+      selectedProjectId === "ALL"
+        ? initialData.releases
+        : initialData.releases.filter((r) => r.project.id === selectedProjectId),
+    [initialData.releases, selectedProjectId],
+  );
+
+  const scopedMetrics = useMemo(() => {
+    const drafts = scopedReleases.filter((r) => r.status === "DRAFT").length;
+    const awaitingApproval = scopedReleases.filter(
+      (r) => r.status === "UNDER_REVIEW" || r.status === "NOTES_GENERATED",
+    ).length;
+    const published = scopedReleases.filter(
+      (r) => r.status === "PUBLISHED" || r.status === "PARTIALLY_PUBLISHED",
+    ).length;
+    return {
+      total: scopedReleases.length,
+      drafts,
+      awaitingApproval,
+      published,
+    };
+  }, [scopedReleases]);
 
   const filteredReleases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return initialData.releases.filter((r) => {
-      if (projectFilter !== "ALL" && r.project.id !== projectFilter) return false;
+    return scopedReleases.filter((r) => {
       if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
       if (q) {
         const hay = `${r.name} ${r.version} ${r.project.name} ${r.sourceBranch ?? ""}`.toLowerCase();
@@ -168,7 +201,12 @@ export function ReleasesWorkspace({
       }
       return true;
     });
-  }, [initialData.releases, projectFilter, statusFilter, searchQuery]);
+  }, [scopedReleases, statusFilter, searchQuery]);
+
+  const createDialogRepos = useMemo(
+    () => initialData.repositories.filter((r) => r.projectId === relProjectId),
+    [initialData.repositories, relProjectId],
+  );
 
   async function ensureRepoRefsLoaded(repoId: string) {
     if (!repoId || repoId === "NONE" || repoRefsMap[repoId]) return repoRefsMap[repoId] ?? null;
@@ -180,10 +218,34 @@ export function ReleasesWorkspace({
     return null;
   }
 
+  function handleSelectTopProject(pid: string) {
+    setSelectedProjectId(pid);
+    setChangelogItems(null);
+    setFetchedPrData(null);
+    setPrNumberFilter(null);
+    setEditingRepoId(null);
+
+    if (pid === "ALL") {
+      setPrRepoId("");
+      setPrBranch("");
+      return;
+    }
+
+    const firstRepo = initialData.repositories.find((r) => r.projectId === pid);
+    setPrRepoId(firstRepo?.id ?? "");
+    setPrBranch(firstRepo?.defaultBranch ?? "");
+    if (firstRepo?.id) {
+      void ensureRepoRefsLoaded(firstRepo.id);
+    }
+  }
+
   function handleOpenCreateDialog() {
-    const firstProj = initialData.projects[0];
-    const firstRepo = firstProj?.repositories?.[0];
-    setRelProjectId(firstProj?.id ?? "");
+    const targetProject =
+      activeProject ?? initialData.projects[0] ?? null;
+    const firstRepo = targetProject
+      ? initialData.repositories.find((r) => r.projectId === targetProject.id)
+      : undefined;
+    setRelProjectId(targetProject?.id ?? "");
     setRelRepoId(firstRepo?.id ?? "NONE");
     setRelBranch(firstRepo?.defaultBranch ?? "");
     setCreateOpen(true);
@@ -288,7 +350,7 @@ export function ReleasesWorkspace({
         autoReleaseNotify: repo.autoReleaseNotify ?? true,
       });
       if (!res.success) {
-        setFeedback({ type: "error", message: res.error ?? "Failed to update webhook settings." });
+        setFeedback({ type: "error", message: res.error ?? "Failed to update automation." });
         return;
       }
       setEditingRepoId(null);
@@ -297,8 +359,8 @@ export function ReleasesWorkspace({
         message:
           res.data?.webhookNotice ||
           (nextEnabled
-            ? `Webhook release notes enabled for ${repo.fullName}.`
-            : `Webhook release notes disabled for ${repo.fullName}.`),
+            ? `Auto-release enabled for ${repo.fullName}.`
+            : `Auto-release disabled for ${repo.fullName}.`),
       });
     });
   }
@@ -328,7 +390,7 @@ export function ReleasesWorkspace({
     startTransition(async () => {
       const res = await searchChangelogAction({
         q: changelogSearch,
-        projectId: changelogProject,
+        projectId: selectedProjectId,
       });
       if (res.success && res.data) {
         setChangelogItems(res.data);
@@ -338,34 +400,72 @@ export function ReleasesWorkspace({
 
   const publishedDefaultChangelog = useMemo(
     () =>
-      initialData.releases.filter(
+      scopedReleases.filter(
         (r) =>
           r.status === "PUBLISHED" ||
           r.status === "PARTIALLY_PUBLISHED" ||
           r.status === "APPROVED",
       ),
-    [initialData.releases],
+    [scopedReleases],
   );
 
   const visibleChangelog = changelogItems ?? publishedDefaultChangelog;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Top Unified Project Scope Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <FolderKanban className="h-3.5 w-3.5 text-brand-text" />
+            <span>Project</span>
+          </div>
+          <div className="w-64 max-w-full">
+            <Select value={selectedProjectId} onValueChange={handleSelectTopProject}>
+              <SelectTrigger className="h-8 w-full min-w-0 text-xs [&>span]:truncate">
+                <SelectValue placeholder="Choose project" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All Projects</SelectItem>
+                {initialData.projects.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {activeProject ? (
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span>
+              {scopedRepositories.length} connected{" "}
+              {scopedRepositories.length === 1 ? "repository" : "repositories"}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Showing releases across all workspace projects
+          </span>
+        )}
+      </div>
+
       <MetricStrip
         items={[
-          { label: "Total Releases", value: initialData.stats.total },
-          { label: "Drafts", value: initialData.stats.drafts },
-          { label: "Awaiting Review", value: initialData.stats.awaitingApproval },
-          { label: "Published", value: initialData.stats.published },
+          { label: "Total Releases", value: scopedMetrics.total },
+          { label: "Drafts", value: scopedMetrics.drafts },
+          { label: "Awaiting Review", value: scopedMetrics.awaitingApproval },
+          { label: "Published", value: scopedMetrics.published },
         ]}
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
             <TabsTrigger value="releases">Releases</TabsTrigger>
             <TabsTrigger value="fetch-pr">Fetch Merged PR</TabsTrigger>
-            <TabsTrigger value="webhooks">Webhook Setup</TabsTrigger>
+            <TabsTrigger value="webhooks">Auto-Release</TabsTrigger>
             <TabsTrigger value="changelog">Changelog</TabsTrigger>
           </TabsList>
 
@@ -389,8 +489,8 @@ export function ReleasesWorkspace({
 
         {/* TAB 1: Releases List */}
         <TabsContent value="releases" className="space-y-5">
-          <div className="grid gap-3 md:grid-cols-4">
-            <div className="relative md:col-span-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative min-w-56 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 value={searchQuery}
@@ -399,39 +499,28 @@ export function ReleasesWorkspace({
                 className="pl-8"
               />
             </div>
-            <Select value={projectFilter} onValueChange={setProjectFilter}>
-              <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                <SelectValue placeholder="All Projects" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All Projects</SelectItem>
-                {initialData.projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                <SelectValue placeholder="All Statuses" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All Statuses</SelectItem>
-                <SelectItem value="DRAFT">Draft</SelectItem>
-                <SelectItem value="NOTES_GENERATED">Notes Generated</SelectItem>
-                <SelectItem value="UNDER_REVIEW">Under Review</SelectItem>
-                <SelectItem value="APPROVED">Approved</SelectItem>
-                <SelectItem value="PUBLISHED">Published</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="w-48">
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                  <SelectValue placeholder="All Statuses" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All Statuses</SelectItem>
+                  <SelectItem value="DRAFT">Draft</SelectItem>
+                  <SelectItem value="NOTES_GENERATED">Notes Generated</SelectItem>
+                  <SelectItem value="UNDER_REVIEW">Under Review</SelectItem>
+                  <SelectItem value="APPROVED">Approved</SelectItem>
+                  <SelectItem value="PUBLISHED">Published</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {filteredReleases.length === 0 ? (
             <EmptySection
               icon={Rocket}
               title="No releases yet"
-              description="Use Fetch Merged PR to generate AI release notes from your latest merged PR, or create a manual release."
+              description="Generate release notes from your latest merged PR or create a manual release."
               action={
                 canEdit ? (
                   <Button size="sm" onClick={() => setActiveTab("fetch-pr")}>
@@ -463,7 +552,11 @@ export function ReleasesWorkspace({
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      <span className="font-mono text-foreground/80">{rel.project.code}</span> ·{" "}
+                      {!activeProject && (
+                        <>
+                          <span className="font-mono text-foreground/80">{rel.project.code}</span> ·{" "}
+                        </>
+                      )}
                       <span className="font-mono">{rel.repository?.fullName ?? "Project"}</span> ·{" "}
                       branch <span className="font-mono">{rel.sourceBranch ?? "Default"}</span> ·{" "}
                       {rel._count.changes} changes · {formatDate(rel.createdAt)}
@@ -499,56 +592,35 @@ export function ReleasesWorkspace({
           )}
         </TabsContent>
 
-        {/* TAB 2: Manual Fetch Latest Merged PR */}
+        {/* TAB 2: Fetch Latest Merged PR */}
         <TabsContent value="fetch-pr" className="space-y-6">
-          {initialData.repositories.length === 0 ? (
+          {!activeProject ? (
+            <EmptySection
+              icon={FolderKanban}
+              title="Select a project above"
+              description="Choose a project in the top bar to load its connected repositories and merged PRs."
+            />
+          ) : scopedRepositories.length === 0 ? (
             <EmptySection
               icon={GitPullRequest}
-              title="No GitHub repositories connected"
-              description="Connect a GitHub repository inside a Project first to inspect branches and merged PRs."
+              title={`No repositories linked to ${activeProject.name}`}
+              description="Connect a GitHub repository inside this Project first to inspect branches and merged PRs."
               action={
                 <Button size="sm" asChild>
-                  <Link href="/projects">Open Projects</Link>
+                  <Link href={`/projects/${activeProject.id}`}>Open Project</Link>
                 </Button>
               }
             />
           ) : (
             <>
-              <div className="grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Project</Label>
-                  <Select
-                    value={prProjectId}
-                    onValueChange={(pid) => {
-                      setPrProjectId(pid);
-                      const first = initialData.repositories.find((r) => r.projectId === pid);
-                      setPrRepoId(first?.id ?? "");
-                      setPrBranch(first?.defaultBranch ?? "");
-                      setFetchedPrData(null);
-                      setPrNumberFilter(null);
-                      if (first?.id) void ensureRepoRefsLoaded(first.id);
-                    }}
-                  >
-                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                      <SelectValue placeholder="Choose project" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {initialData.projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.code} · {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
+              <div className="grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Repository</Label>
                   <Select
                     value={prRepoId}
                     onValueChange={(id) => {
                       setPrRepoId(id);
-                      const r = prProjectRepos.find((x) => x.id === id);
+                      const r = scopedRepositories.find((x) => x.id === id);
                       const branch = r?.defaultBranch ?? "";
                       setPrBranch(branch);
                       setFetchedPrData(null);
@@ -560,7 +632,7 @@ export function ReleasesWorkspace({
                       <SelectValue placeholder="Choose repository" />
                     </SelectTrigger>
                     <SelectContent>
-                      {prProjectRepos.map((r) => (
+                      {scopedRepositories.map((r) => (
                         <SelectItem key={r.id} value={r.id}>
                           {r.fullName}
                         </SelectItem>
@@ -784,149 +856,135 @@ export function ReleasesWorkspace({
           )}
         </TabsContent>
 
-        {/* TAB 3: Webhook-Only Auto-Release Setup */}
+        {/* TAB 3: Scoped Auto-Release per Selected Project */}
         <TabsContent value="webhooks" className="space-y-5">
-          <div className="rounded-lg border border-border bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
-            Webhook receiver endpoint:{" "}
-            <code className="font-mono text-foreground">/api/releases/webhooks/github</code>{" "}
-            (events: <code className="font-mono">pull_request</code> &amp;{" "}
-            <code className="font-mono">push</code>). No background polling is used. Release notes
-            generate only when GitHub fires a webhook on your watched branches.
-          </div>
-
-          {initialData.repositories.length === 0 ? (
+          {!activeProject ? (
+            <EmptySection
+              icon={FolderKanban}
+              title="Select a project above"
+              description="Choose a project in the top bar to configure auto-release branches for its repositories."
+            />
+          ) : scopedRepositories.length === 0 ? (
             <EmptySection
               icon={Webhook}
-              title="No connected repositories"
-              description="Connect repositories inside a Project to configure webhook release automation."
+              title={`No repositories in ${activeProject.name}`}
+              description="Connect a repository inside this project first to configure watched release branches."
+              action={
+                <Button size="sm" asChild>
+                  <Link href={`/projects/${activeProject.id}`}>Open Project</Link>
+                </Button>
+              }
             />
           ) : (
-            <div className="space-y-4">
-              {initialData.projects
-                .filter((p) => initialData.repositories.some((r) => r.projectId === p.id))
-                .map((proj) => {
-                  const projRepos = initialData.repositories.filter((r) => r.projectId === proj.id);
-                  return (
-                    <div key={proj.id} className="space-y-2">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                        <Badge variant="outline" className="font-mono text-[10px]">
-                          {proj.code}
-                        </Badge>
-                        <span>{proj.name}</span>
+            <HairlineList>
+              {scopedRepositories.map((repo) => {
+                const isEditing = editingRepoId === repo.id;
+                const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
+                const watched =
+                  repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
+                    ? repo.autoReleaseBranches
+                    : [repo.defaultBranch];
+
+                return (
+                  <div key={repo.id} className="space-y-3 px-4 py-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+                          <span className="font-mono text-xs font-semibold">{repo.fullName}</span>
+                          <Badge
+                            variant={repo.autoReleaseOnPush ? "default" : "secondary"}
+                            className="text-[10px]"
+                          >
+                            {repo.autoReleaseOnPush ? "Active" : "Paused"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Default: <span className="font-mono">{repo.defaultBranch}</span> ·
+                          Watched branches:{" "}
+                          <span className="font-mono text-foreground">{watched.join(", ")}</span>
+                        </p>
                       </div>
-                      <HairlineList>
-                        {projRepos.map((repo) => {
-                          const isEditing = editingRepoId === repo.id;
-                          const liveBranches = repoRefsMap[repo.id]?.branches ?? [repo.defaultBranch];
-                          const watched =
-                            repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
-                              ? repo.autoReleaseBranches
-                              : [repo.defaultBranch];
 
-                          return (
-                            <div key={repo.id} className="space-y-3 px-4 py-4">
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-                                    <span className="font-mono text-xs font-semibold">{repo.fullName}</span>
-                                    <Badge
-                                      variant={repo.autoReleaseOnPush ? "default" : "secondary"}
-                                      className="text-[10px]"
-                                    >
-                                      {repo.autoReleaseOnPush ? "Webhook Active" : "Disabled"}
-                                    </Badge>
-                                  </div>
-                                  <p className="text-xs text-muted-foreground">
-                                    Default branch: <span className="font-mono">{repo.defaultBranch}</span> ·
-                                    Watched branches:{" "}
-                                    <span className="font-mono text-foreground">{watched.join(", ")}</span>
-                                  </p>
-                                </div>
-
-                                {canEdit && (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() =>
-                                        isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
-                                      }
-                                    >
-                                      {isEditing ? "Close Branches" : "Select Branches"}
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant={repo.autoReleaseOnPush ? "outline" : "default"}
-                                      disabled={isPending}
-                                      onClick={() =>
-                                        handleToggleWebhook(repo, !repo.autoReleaseOnPush)
-                                      }
-                                    >
-                                      {repo.autoReleaseOnPush ? "Disable Webhook" : "Enable Webhook"}
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-
-                              {isEditing && (
-                                <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-xs">
-                                  <p className="font-medium">
-                                    Select actual GitHub branches in {repo.fullName} to watch:
-                                  </p>
-                                  <div className="flex flex-wrap gap-2">
-                                    {liveBranches.map((branch) => {
-                                      const checked = selectedBranches.includes(branch);
-                                      return (
-                                        <button
-                                          key={branch}
-                                          type="button"
-                                          onClick={() =>
-                                            setSelectedBranches((prev) =>
-                                              prev.includes(branch)
-                                                ? prev.filter((b) => b !== branch)
-                                                : [...prev, branch],
-                                            )
-                                          }
-                                          className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                                            checked
-                                              ? "border-primary bg-primary text-primary-foreground"
-                                              : "border-border bg-background text-muted-foreground hover:text-foreground"
-                                          }`}
-                                        >
-                                          {branch}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                  <div className="flex justify-end">
-                                    <Button
-                                      size="sm"
-                                      disabled={isPending || selectedBranches.length === 0}
-                                      onClick={() =>
-                                        handleToggleWebhook(repo, true, selectedBranches)
-                                      }
-                                    >
-                                      Save &amp; Enable Webhook
-                                    </Button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </HairlineList>
+                      {canEdit && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              isEditing ? setEditingRepoId(null) : handleOpenBranchEditor(repo)
+                            }
+                          >
+                            {isEditing ? "Close Branches" : "Select Branches"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={repo.autoReleaseOnPush ? "outline" : "default"}
+                            disabled={isPending}
+                            onClick={() =>
+                              handleToggleWebhook(repo, !repo.autoReleaseOnPush)
+                            }
+                          >
+                            {repo.autoReleaseOnPush ? "Pause" : "Enable"}
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                  );
-                })}
-            </div>
+
+                    {isEditing && (
+                      <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-xs">
+                        <p className="font-medium">
+                          Select branches in {repo.fullName} to watch:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {liveBranches.map((branch) => {
+                            const checked = selectedBranches.includes(branch);
+                            return (
+                              <button
+                                key={branch}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedBranches((prev) =>
+                                    prev.includes(branch)
+                                      ? prev.filter((b) => b !== branch)
+                                      : [...prev, branch],
+                                  )
+                                }
+                                className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                                  checked
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                {branch}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            disabled={isPending || selectedBranches.length === 0}
+                            onClick={() =>
+                              handleToggleWebhook(repo, true, selectedBranches)
+                            }
+                          >
+                            Save &amp; Enable
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </HairlineList>
           )}
         </TabsContent>
 
         {/* TAB 4: Changelog */}
         <TabsContent value="changelog" className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-56">
+            <div className="relative min-w-56 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 value={changelogSearch}
@@ -934,21 +992,6 @@ export function ReleasesWorkspace({
                 placeholder="Search versions, features, or fixes..."
                 className="pl-8"
               />
-            </div>
-            <div className="w-56">
-              <Select value={changelogProject} onValueChange={setChangelogProject}>
-                <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                  <SelectValue placeholder="All Projects" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All Projects</SelectItem>
-                  {initialData.projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
             <Button size="sm" variant="outline" disabled={isPending} onClick={handleSearchChangelog}>
               Search
@@ -1000,7 +1043,7 @@ export function ReleasesWorkspace({
           <DialogHeader>
             <DialogTitle>Create Release</DialogTitle>
             <DialogDescription>
-              Pick a project, repository, and branch to collect merged PRs and commits.
+              Pick a repository and branch to collect merged PRs and commits.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateRelease} className="space-y-4">
@@ -1045,7 +1088,7 @@ export function ReleasesWorkspace({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
-                    {selectedProjectRepos.map((r) => (
+                    {createDialogRepos.map((r) => (
                       <SelectItem key={r.id} value={r.id}>
                         {r.fullName}
                       </SelectItem>
