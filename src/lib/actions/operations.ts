@@ -867,3 +867,59 @@ export async function generateAiMomAction(input: {
     };
   }
 }
+
+export interface ProjectBriefTechRecommendation {
+  category: string;
+  technology: string;
+  status: "requested" | "recommended";
+  reason: string;
+}
+
+export interface ProjectBriefRequirementItem {
+  title: string;
+  category: string;
+  priority: "Must-Have" | "Should-Have" | "Nice-to-Have";
+  details: string;
+}
+
+export interface ProjectBriefAnalysisResponse {
+  model: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectTitle: string;
+  summary: string;
+  providedTechStack: string[];
+  recommendedTechStack: ProjectBriefTechRecommendation[];
+  coreRequirements: ProjectBriefRequirementItem[];
+  integrationsAndInfra: string[];
+  openQuestions: string[];
+  deliverySnapshot: {
+    complexity: "Low" | "Medium" | "High";
+    rolesNeeded: string[];
+    mvpNotes: string;
+  };
+  markdownSummary: string;
+}
+
+export async function analyzeProjectBriefAction(input: {
+  brief: string;
+  projectId?: string | null;
+  clientContext?: string | null;
+  constraints?: string | null;
+  attachedFiles?: AiAttachedFileInput[];
+}) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<ProjectBriefAnalysisResponse>(
+      "/ai/analyze-project-brief",
+      input,
+      session.accessToken
+    );
+    return { ok: true as const, data: res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to analyze project brief",
+    };
+  }
+}

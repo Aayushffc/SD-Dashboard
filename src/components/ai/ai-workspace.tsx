@@ -14,11 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/shared/floating-toast";
 import {
   AiFileAttachments,
   type UploadedAiFile,
 } from "@/components/ai/ai-file-attachments";
+import { ProjectBriefAnalyzer } from "@/components/ai/project-brief-analyzer";
 import {
   generateAiMomAction,
   type GeneratedMomResponse,
@@ -53,12 +55,19 @@ export function AiWorkspace({
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? "NONE");
 
   return (
-    <div className="space-y-8">
-      <div className="flex justify-end">
+    <Tabs defaultValue="mom" className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+        <TabsList className="w-auto border-b-0">
+          <TabsTrigger value="mom">MOM from Transcript</TabsTrigger>
+          <TabsTrigger value="brief">Project Scope &amp; Tech Stack</TabsTrigger>
+        </TabsList>
+
         <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
           {aiConfigured ? `${provider} · ${model}` : "AI Not Configured"}
         </span>
       </div>
+
+      <TabsContent value="mom" className="space-y-8">
 
       <div className="grid gap-8 lg:grid-cols-12">
         {/* Left: Transcript Composer */}
@@ -223,6 +232,15 @@ export function AiWorkspace({
           </pre>
         </section>
       )}
-    </div>
+      </TabsContent>
+
+      <TabsContent value="brief" className="space-y-8">
+        <ProjectBriefAnalyzer
+          aiConfigured={aiConfigured}
+          projects={projects}
+          canEdit={canEdit}
+        />
+      </TabsContent>
+    </Tabs>
   );
 }

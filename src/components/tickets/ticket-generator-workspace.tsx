@@ -41,7 +41,7 @@ export function TicketGeneratorWorkspace({
 
         {activeTab === "ai" && (
           <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-            {aiConfigured ? `AI: ${provider} · ${model}` : "AI Not Configured"}
+            {aiConfigured ? `${provider} · ${model}` : "AI Not Configured"}
           </span>
         )}
       </div>

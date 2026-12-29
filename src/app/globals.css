@@ -209,6 +209,16 @@
     @apply bg-background text-foreground;
     font-weight: 400;
   }
+  input::placeholder,
+  textarea::placeholder {
+    color: color-mix(in srgb, var(--foreground) 40%, transparent);
+    opacity: 1;
+  }
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: color-mix(in srgb, var(--foreground) 35%, transparent);
+    opacity: 1;
+  }
   code,
   pre,
   kbd,
