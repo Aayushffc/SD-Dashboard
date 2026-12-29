@@ -4,7 +4,10 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   CalendarClock,
+  Check,
   CheckCircle2,
   Clock,
   Copy,
@@ -131,6 +134,12 @@ const WEEKDAY_OPTIONS = [
   { value: 0, label: "Sun" },
 ];
 
+const COMPOSER_STEPS = [
+  { id: 1, label: "Content" },
+  { id: 2, label: "Send to" },
+  { id: 3, label: "When" },
+] as const;
+
 const HOW_IT_WORKS_STEPS = [
   {
     step: "1",
@@ -254,6 +263,7 @@ export function SchedulerWorkspace({
   // Unified delivery composer (send now or schedule)
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerStep, setComposerStep] = useState<1 | 2 | 3>(1);
   const [isAdHocMode, setIsAdHocMode] = useState(false);
   const [contentType, setContentType] = useState<DeliveryContentType>("WEEKLY_REPORT");
   const [templateId, setTemplateId] = useState<string | null>(null);
@@ -434,6 +444,7 @@ export function SchedulerWorkspace({
   }
 
   function openComposer(adHoc: boolean, prefillTemplate?: ContentTemplateRecord) {
+    setComposerStep(1);
     setIsAdHocMode(adHoc);
     setRequireApproval(false);
     if (prefillTemplate) {
@@ -544,6 +555,28 @@ export function SchedulerWorkspace({
       setActiveTab("schedules");
       router.refresh();
     });
+  }
+
+  function handleComposerNext() {
+    if (composerStep === 1) {
+      if (!subject.trim() || !body.trim()) {
+        notify.error("Subject and message body are required.");
+        return;
+      }
+      setComposerStep(2);
+      return;
+    }
+    if (composerStep === 2) {
+      if (selectedDestinationIds.length === 0) {
+        notify.error("Select at least one delivery destination.");
+        return;
+      }
+      setComposerStep(3);
+    }
+  }
+
+  function handleComposerBack() {
+    setComposerStep((step) => (step === 3 ? 2 : 1));
   }
 
   function handleAction(
@@ -1538,76 +1571,132 @@ export function SchedulerWorkspace({
 
       {/* UNIFIED DELIVERY COMPOSER (SEND NOW OR SCHEDULE) */}
       <Dialog open={composerOpen} onOpenChange={setComposerOpen}>
-        <DialogContent className="max-h-[92vh] w-full gap-0 overflow-y-auto p-0 sm:max-w-xl">
-          <DialogHeader className="border-b px-5 py-4">
-              <DialogTitle className="text-base">New delivery</DialogTitle>
-              <DialogDescription className="text-xs">Write an update, choose where it goes, then send or schedule.</DialogDescription>
+        <DialogContent className="inset-x-0 mx-auto flex h-[680px] max-h-[92vh] w-full translate-x-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <DialogHeader className="relative shrink-0 overflow-hidden border-b border-border/60 bg-gradient-to-r from-brand/[0.05] via-transparent to-transparent px-6 py-4">
+            <div className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pr-8">
+              <div className="min-w-0 space-y-0.5">
+                <DialogTitle className="text-lg font-semibold tracking-tight">
+                  New delivery
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {composerStep === 1
+                    ? "Write the update you want to send."
+                    : composerStep === 2
+                      ? "Pick where this update should go."
+                      : "Choose when it goes out."}
+                </DialogDescription>
+              </div>
+              <ol className="flex items-center gap-4">
+                {COMPOSER_STEPS.map((step) => {
+                  const done = composerStep > step.id;
+                  const active = composerStep === step.id;
+                  return (
+                    <li key={step.id} className="flex items-center gap-1.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold transition-all ${
+                          active
+                            ? "bg-brand text-brand-foreground shadow-sm ring-[3px] ring-brand/15"
+                            : done
+                              ? "bg-brand/10 text-brand-text ring-1 ring-brand/15"
+                              : "border border-border bg-card text-muted-foreground/70"
+                        }`}
+                      >
+                        {done ? <Check className="h-3.5 w-3.5" /> : step.id}
+                      </span>
+                      <span
+                        className={`text-[11px] ${
+                          active
+                            ? "font-semibold text-foreground"
+                            : done
+                              ? "font-medium text-foreground/75"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           </DialogHeader>
 
-          <div className="space-y-4 px-5 py-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Content type</Label>
-                <Select
-                  value={contentType}
-                  onValueChange={(v) => applyContentTypeTemplate(v as DeliveryContentType, true)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
-                      <SelectItem key={val} value={val}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            {composerStep === 1 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-5 duration-200">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-2">
+                    <Label className="text-[13px] font-medium text-foreground">Content type</Label>
+                    <Select
+                      value={contentType}
+                      onValueChange={(v) =>
+                        applyContentTypeTemplate(v as DeliveryContentType, true)
+                      }
+                    >
+                      <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
+                          <SelectItem key={val} value={val}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-              <div className="min-w-0 space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Project</Label>
-                <Select value={projectId} onValueChange={handleComposerProjectChange}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue placeholder="Company-wide" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Company-wide</SelectItem>
-                    {initialData.projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
-                        {p.name} ({p.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <div className="min-w-0 space-y-2">
+                    <Label className="text-[13px] font-medium text-foreground">Project</Label>
+                    <Select value={projectId} onValueChange={handleComposerProjectChange}>
+                      <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                        <SelectValue placeholder="Company-wide" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NONE">Company-wide</SelectItem>
+                        {initialData.projects.map((p) => (
+                          <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
+                            {p.name} ({p.code})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
 
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Subject</Label>
-                <Input
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Subject line"
-                />
+                <div className="space-y-2">
+                  <Label className="text-[13px] font-medium text-foreground">Subject</Label>
+                  <Input
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="e.g. Weekly engineering update"
+                    className="h-9 rounded-xl bg-card px-3"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-[13px] font-medium text-foreground">Message</Label>
+                  <Textarea
+                    rows={9}
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Write your update, release notes, or paste AI-generated MOM..."
+                    className="min-h-[220px] rounded-xl bg-card px-3 py-2.5 leading-relaxed"
+                  />
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Message</Label>
-                <Textarea
-                  rows={4}
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  placeholder="Write your update, release notes, or paste AI-generated MOM..."
-                />
-              </div>
-            </div>
+            )}
 
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs text-muted-foreground">Send to</Label>
-                <div className="flex items-center gap-3">
+            {composerStep === 2 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-4 duration-200">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Label className="text-[13px] font-medium text-foreground">Destinations</Label>
+                    {selectedDestinationIds.length > 0 && (
+                      <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[11px] font-medium text-brand-text">
+                        {selectedDestinationIds.length} selected
+                      </span>
+                    )}
+                  </div>
                   {projectId !== "NONE" &&
                     projectGroupedDestinations.projectChannels.length > 0 && (
                       <button
@@ -1617,210 +1706,340 @@ export function SchedulerWorkspace({
                             projectGroupedDestinations.projectChannels.map((d) => d.id),
                           )
                         }
-                        className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                        className="cursor-pointer text-xs font-medium text-brand-text hover:underline"
                       >
                         Select all
                       </button>
                     )}
-                  {canEdit && visibleDestinations.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => openDestinationModal(projectId)}
-                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    >
-                      <Plus className="h-3 w-3" />
-                      Add destination
-                    </button>
-                  )}
                 </div>
-              </div>
 
-              {visibleDestinations.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-4 text-center">
-                  <p className="text-xs text-muted-foreground">
-                    {activeDestinations.length === 0
-                      ? "No destinations yet."
-                      : "No destinations for this project yet."}
-                  </p>
-                  {canEdit && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openDestinationModal(projectId)}
-                    >
-                      <Plus className="mr-1 h-3.5 w-3.5" />
-                      Add destination
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {visibleDestinations.map((dest) => {
-                    const selected = selectedDestinationIds.includes(dest.id);
-                    return (
-                      <button
-                        key={dest.id}
+                {visibleDestinations.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                      <Plus className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-[13px] font-medium text-foreground">
+                        {activeDestinations.length === 0
+                          ? "No destinations yet"
+                          : "No destinations for this project"}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {activeDestinations.length === 0
+                          ? "Add an email list, Teams channel, or dashboard log."
+                          : "Add one for this project or switch to Company-wide."}
+                      </p>
+                    </div>
+                    {canEdit && (
+                      <Button
                         type="button"
-                        onClick={() => toggleDestination(dest.id)}
-                        aria-pressed={selected}
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-                          selected
-                            ? "border-primary bg-primary/10 font-medium text-foreground"
-                            : "border-border bg-background text-muted-foreground hover:text-foreground"
-                        }`}
+                        variant="outline"
+                        className="mt-1 h-9 rounded-xl px-4"
+                        onClick={() => openDestinationModal(projectId)}
                       >
-                        <ChannelIcon channel={dest.channelType} />
-                        <span className="max-w-[200px] truncate">{dest.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2.5">
-              <Label className="text-xs text-muted-foreground">When</Label>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-                <button
-                  type="button"
-                  aria-pressed={isAdHocMode}
-                  onClick={() => setIsAdHocMode(true)}
-                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    isAdHocMode
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Send now
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!isAdHocMode}
-                  onClick={() => setIsAdHocMode(false)}
-                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    !isAdHocMode
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  Schedule
-                </button>
-              </div>
-
-              {!isAdHocMode && (
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="min-w-0 space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Frequency</Label>
-                    <Select
-                      value={frequency}
-                      onValueChange={(v) => setFrequency(v as ScheduleFrequency)}
-                    >
-                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(FREQUENCY_LABELS).map(([val, label]) => (
-                          <SelectItem key={val} value={val}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Add destination
+                      </Button>
+                    )}
                   </div>
-
-                  <div className="min-w-0 space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">First run</Label>
-                    <Input
-                      type="datetime-local"
-                      value={runAtLocal}
-                      onChange={(e) => setRunAtLocal(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="min-w-0 space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Timezone</Label>
-                    <Select value={timezone} onValueChange={setTimezone}>
-                      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TIMEZONE_OPTIONS.map((tz) => (
-                          <SelectItem key={tz} value={tz}>
-                            {tz}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {frequency === "WEEKLY" && (
-                    <div className="flex flex-wrap items-center gap-1.5 sm:col-span-3">
-                      {WEEKDAY_OPTIONS.map((d) => (
-                        <Button
-                          key={d.value}
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {visibleDestinations.map((dest) => {
+                      const selected = selectedDestinationIds.includes(dest.id);
+                      const channelLabel =
+                        dest.channelType === "EMAIL"
+                          ? "Email"
+                          : dest.channelType === "MICROSOFT_TEAMS"
+                            ? "Microsoft Teams"
+                            : "Dashboard";
+                      const channelTint =
+                        dest.channelType === "EMAIL"
+                          ? "bg-status-info/10"
+                          : dest.channelType === "MICROSOFT_TEAMS"
+                            ? "bg-brand/10"
+                            : "bg-status-success/10";
+                      return (
+                        <button
+                          key={dest.id}
                           type="button"
-                          size="sm"
-                          variant={weekdays.includes(d.value) ? "default" : "outline"}
-                          className="h-7 px-2.5 text-xs"
-                          onClick={() => toggleWeekday(d.value)}
+                          onClick={() => toggleDestination(dest.id)}
+                          aria-pressed={selected}
+                          className={`group flex min-h-[66px] cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left transition-all ${
+                            selected
+                              ? "border-brand bg-brand/5 shadow-sm ring-1 ring-brand/20"
+                              : "border-border bg-card hover:border-foreground/20 hover:bg-muted/30 hover:shadow-sm"
+                          }`}
                         >
-                          {d.label}
-                        </Button>
-                      ))}
-                    </div>
-                  )}
+                          <span
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${channelTint}`}
+                          >
+                            <ChannelIcon channel={dest.channelType} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-medium text-foreground">
+                              {dest.name}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                              {channelLabel}
+                            </span>
+                          </span>
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                              selected
+                                ? "border-brand bg-brand text-brand-foreground"
+                                : "border-border bg-background text-transparent group-hover:border-foreground/30"
+                            }`}
+                          >
+                            <Check className="h-3 w-3" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openDestinationModal(projectId)}
+                        className="flex min-h-[66px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background px-3.5 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add destination
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-                  {frequency === "MONTHLY" && (
-                    <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground">Day of month</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        max={31}
-                        value={dayOfMonth}
-                        onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
-                      />
-                    </div>
-                  )}
-
-                  {frequency === "CUSTOM" && (
-                    <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground">Repeat every N days</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        max={365}
-                        value={intervalDays}
-                        onChange={(e) => setIntervalDays(Number(e.target.value) || 2)}
-                      />
-                    </div>
-                  )}
+            {composerStep === 3 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-5 duration-200">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    aria-pressed={isAdHocMode}
+                    onClick={() => setIsAdHocMode(true)}
+                    className={`flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 text-left transition-all ${
+                      isAdHocMode
+                        ? "border-brand bg-brand/5 shadow-sm ring-1 ring-brand/20"
+                        : "border-border bg-card hover:border-foreground/20 hover:bg-muted/30 hover:shadow-sm"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        isAdHocMode ? "bg-brand/10 text-brand-text" : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      <Send className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-semibold text-foreground">
+                        Send now
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                        Deliver once, right away.
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!isAdHocMode}
+                    onClick={() => setIsAdHocMode(false)}
+                    className={`flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 text-left transition-all ${
+                      !isAdHocMode
+                        ? "border-brand bg-brand/5 shadow-sm ring-1 ring-brand/20"
+                        : "border-border bg-card hover:border-foreground/20 hover:bg-muted/30 hover:shadow-sm"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        !isAdHocMode ? "bg-brand/10 text-brand-text" : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      <CalendarClock className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-semibold text-foreground">
+                        Schedule
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                        Start later or repeat it.
+                      </span>
+                    </span>
+                  </button>
                 </div>
-              )}
-            </div>
+
+                {!isAdHocMode && (
+                  <div className="space-y-4 rounded-2xl border border-border/70 bg-muted/20 p-5">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="min-w-0 space-y-2">
+                        <Label className="text-[13px] font-medium text-foreground">Frequency</Label>
+                        <Select
+                          value={frequency}
+                          onValueChange={(v) => setFrequency(v as ScheduleFrequency)}
+                        >
+                          <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Object.entries(FREQUENCY_LABELS).map(([val, label]) => (
+                              <SelectItem key={val} value={val}>
+                                {label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="min-w-0 space-y-2">
+                        <Label className="text-[13px] font-medium text-foreground">Timezone</Label>
+                        <Select value={timezone} onValueChange={setTimezone}>
+                          <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {TIMEZONE_OPTIONS.map((tz) => (
+                              <SelectItem key={tz} value={tz}>
+                                {tz}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-2">
+                      <Label className="text-[13px] font-medium text-foreground">First run</Label>
+                      <Input
+                        type="datetime-local"
+                        value={runAtLocal}
+                        onChange={(e) => setRunAtLocal(e.target.value)}
+                        className="h-9 rounded-xl bg-card px-3"
+                      />
+                    </div>
+
+                    {frequency === "WEEKLY" && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {WEEKDAY_OPTIONS.map((d) => (
+                          <Button
+                            key={d.value}
+                            type="button"
+                            variant={weekdays.includes(d.value) ? "default" : "outline"}
+                            className="h-8 rounded-lg px-3 text-xs"
+                            onClick={() => toggleWeekday(d.value)}
+                          >
+                            {d.label}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+
+                    {frequency === "MONTHLY" && (
+                      <div className="max-w-[180px] space-y-2">
+                        <Label className="text-[13px] font-medium text-foreground">
+                          Day of month
+                        </Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={dayOfMonth}
+                          onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
+                          className="h-9 rounded-xl bg-card px-3"
+                        />
+                      </div>
+                    )}
+
+                    {frequency === "CUSTOM" && (
+                      <div className="max-w-[180px] space-y-2">
+                        <Label className="text-[13px] font-medium text-foreground">
+                          Repeat every N days
+                        </Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={intervalDays}
+                          onChange={(e) => setIntervalDays(Number(e.target.value) || 2)}
+                          className="h-9 rounded-xl bg-card px-3"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-border/70 bg-card px-4 py-3.5">
+                  <span className="flex items-center gap-2.5 text-[13px] text-foreground">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <ShieldCheck className="h-4 w-4" />
+                    </span>
+                    Require approval before sending
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(e) => setRequireApproval(e.target.checked)}
+                    className="h-4 w-4 accent-primary"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
-          <DialogFooter className="flex flex-col gap-3 border-t px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={requireApproval}
-                onChange={(e) => setRequireApproval(e.target.checked)}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Require approval
-            </label>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={() => setComposerOpen(false)}>
+          <DialogFooter className="flex shrink-0 flex-row items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 sm:justify-between">
+            <div>
+              {composerStep > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={handleComposerBack}
+                  className="h-9 rounded-xl px-3.5 text-[13px] text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="mr-1.5 h-4 w-4" />
+                  Back
+                </Button>
+              ) : (
+                <span className="pl-1 text-xs text-muted-foreground">Step 1 of 3</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setComposerOpen(false)}
+                className="h-9 rounded-xl px-3.5 text-[13px] text-muted-foreground hover:text-foreground"
+              >
                 Cancel
               </Button>
-              <Button type="button" disabled={isPending} onClick={handleSubmitComposer}>
-                {isPending ? "Working..." : isAdHocMode ? "Send now" : "Schedule delivery"}
-              </Button>
+              {composerStep < 3 ? (
+                <Button
+                  type="button"
+                  onClick={handleComposerNext}
+                  className="h-9 rounded-xl px-4 text-[13px]"
+                >
+                  Continue
+                  <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={isPending}
+                  onClick={handleSubmitComposer}
+                  className="h-9 rounded-xl px-4 text-[13px]"
+                >
+                  {isPending ? (
+                    "Working..."
+                  ) : isAdHocMode ? (
+                    <>
+                      <Send className="mr-1.5 h-4 w-4" />
+                      Send now
+                    </>
+                  ) : (
+                    <>
+                      <CalendarClock className="mr-1.5 h-4 w-4" />
+                      Schedule delivery
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </DialogFooter>
         </DialogContent>
