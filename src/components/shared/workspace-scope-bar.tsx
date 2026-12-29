@@ -24,10 +24,10 @@ interface WorkspaceScopeBarProps {
   projects: ScopeProjectOption[];
   selectedProjectId: string;
   onSelectProject: (projectId: string) => void;
-  includeAllProjects?: boolean;
   repositories?: ScopeRepositoryOption[];
   selectedRepoId?: string;
   onSelectRepo?: (repoId: string) => void;
+  includeAllRepos?: boolean;
   actions?: React.ReactNode;
 }
 
@@ -39,10 +39,10 @@ export function WorkspaceScopeBar({
   projects,
   selectedProjectId,
   onSelectProject,
-  includeAllProjects = false,
   repositories,
   selectedRepoId,
   onSelectRepo,
+  includeAllRepos = false,
   actions,
 }: WorkspaceScopeBarProps) {
   const showRepos = Boolean(repositories && onSelectRepo);
@@ -57,7 +57,6 @@ export function WorkspaceScopeBar({
               <SelectValue placeholder="Select project" />
             </SelectTrigger>
             <SelectContent>
-              {includeAllProjects && <SelectItem value="ALL">All Projects</SelectItem>}
               {projects.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   {p.code} · {p.name}
@@ -73,7 +72,11 @@ export function WorkspaceScopeBar({
             <div className="flex items-center gap-1.5">
               <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
               <Select
-                value={selectedRepoId || "NONE"}
+                value={
+                  repositories && repositories.length > 0
+                    ? selectedRepoId || (includeAllRepos ? "ALL" : "NONE")
+                    : "NONE"
+                }
                 onValueChange={(v) => v !== "NONE" && onSelectRepo?.(v)}
                 disabled={!repositories || repositories.length === 0}
               >
@@ -84,11 +87,16 @@ export function WorkspaceScopeBar({
                   {!repositories || repositories.length === 0 ? (
                     <SelectItem value="NONE">No repositories linked</SelectItem>
                   ) : (
-                    repositories.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.fullName}
-                      </SelectItem>
-                    ))
+                    <>
+                      {includeAllRepos && (
+                        <SelectItem value="ALL">All Repositories</SelectItem>
+                      )}
+                      {repositories.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.fullName}
+                        </SelectItem>
+                      ))}
+                    </>
                   )}
                 </SelectContent>
               </Select>

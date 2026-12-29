@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Check,
@@ -107,6 +108,7 @@ export function ReleaseDetailWorkspace({
   canEdit: boolean;
   canApprove: boolean;
 }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState("changes");
   const [feedback, setFeedback] = useState<ToastMessage | null>(null);
@@ -123,10 +125,19 @@ export function ReleaseDetailWorkspace({
     [release.notes, selectedAudience],
   );
 
+  const noteSig = `${currentNote?.id ?? "none"}:${currentNote?.versionNumber ?? 0}:${currentNote?.markdownContent ?? ""}`;
+  const [syncedNoteSig, setSyncedNoteSig] = useState(noteSig);
   const [noteTitle, setNoteTitle] = useState(currentNote?.title ?? "");
   const [noteSummary, setNoteSummary] = useState(currentNote?.summary ?? "");
   const [noteMarkdown, setNoteMarkdown] = useState(currentNote?.markdownContent ?? "");
   const [customInstructions, setCustomInstructions] = useState("");
+
+  if (noteSig !== syncedNoteSig) {
+    setSyncedNoteSig(noteSig);
+    setNoteTitle(currentNote?.title ?? "");
+    setNoteSummary(currentNote?.summary ?? "");
+    setNoteMarkdown(currentNote?.markdownContent ?? "");
+  }
 
   // Add PRs / Commits modal
   const [addPrOpen, setAddPrOpen] = useState(false);
@@ -299,6 +310,14 @@ export function ReleaseDetailWorkspace({
         setFeedback({ type: "error", message: res.error ?? "Failed to generate notes." });
         return;
       }
+      const nextNote =
+        res.data?.notes?.find((n) => n.audience === selectedAudience) ??
+        res.data?.notes?.[0] ??
+        null;
+      if (nextNote) {
+        syncNoteFields(nextNote);
+      }
+      router.refresh();
       setFeedback({ type: "success", message: "Release notes generated." });
       if (switchToNotesTab) {
         setActiveTab("notes");

@@ -9,6 +9,7 @@ import type {
   ProjectReleaseStatus,
   ProjectReleaseType,
   ReleaseChangeCategory,
+  ReleaseDetailRecord,
   ReleaseNoteAudience,
   ReleaseNoteVisibility,
   ReleaseSummaryItem,
@@ -216,10 +217,14 @@ export async function generateReleaseNotesAction(
     templateId?: string | null;
     customInstructions?: string | null;
   },
-): Promise<ReleaseActionResult> {
+): Promise<ReleaseActionResult<ReleaseDetailRecord>> {
   try {
     const session = await requireAuthSession();
-    const data = await apiPost(`/releases/${releaseId}/generate-notes`, input, session.accessToken);
+    const data = await apiPost<ReleaseDetailRecord>(
+      `/releases/${releaseId}/generate-notes`,
+      input,
+      session.accessToken,
+    );
     revalidatePath(`/releases/${releaseId}`);
     revalidatePath("/releases");
     return { success: true, data };
@@ -392,6 +397,7 @@ export async function updateRepoAutomationAction(
     autoReleaseBranches: string[];
     autoPublishToGitHub?: boolean;
     autoReleaseNotify?: boolean;
+    autoReleaseDestinationIds?: string[];
   },
 ): Promise<ReleaseActionResult<{ webhookNotice?: string | null }>> {
   try {

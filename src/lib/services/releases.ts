@@ -271,6 +271,7 @@ export interface ReleasesWorkspaceData {
     autoReleaseBranches?: string[];
     autoPublishToGitHub?: boolean;
     autoReleaseNotify?: boolean;
+    autoReleaseDestinationIds?: string[];
     githubWebhookId?: string | null;
   }>;
   destinations: ReleaseDestinationRef[];

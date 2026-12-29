@@ -109,11 +109,12 @@ export function ReleasesWorkspace({
     if (msg) toast.showToast(msg);
   };
 
-  // Top Project & Repository Scope Bar
-  const defaultProjectId = initialData.projects[0]?.id ?? "ALL";
-  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
+  // Top Project & Repository Scope Bar (always scoped to a Project; All Repositories option inside Project)
+  const [selectedProjectId, setSelectedProjectId] = useState(
+    initialData.projects[0]?.id ?? "",
+  );
   const [selectedRepoId, setSelectedRepoId] = useState(
-    initialData.projects[0]?.repositories?.[0]?.id ?? "",
+    (initialData.projects[0]?.repositories?.length ?? 0) > 0 ? "ALL" : "",
   );
 
   // Releases filters
@@ -138,37 +139,28 @@ export function ReleasesWorkspace({
   const [relName, setRelName] = useState("");
   const [relVersion, setRelVersion] = useState("");
 
-  // Auto-release branch configuration per repo
+  // Auto-release branch & channel configuration per repo
   const [editingRepoId, setEditingRepoId] = useState<string | null>(null);
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
+  const [selectedAutoDestIds, setSelectedAutoDestIds] = useState<string[]>([]);
   const [autoPublishGh, setAutoPublishGh] = useState(true);
-  const [autoNotify, setAutoNotify] = useState(true);
 
   // Changelog search
   const [changelogSearch, setChangelogSearch] = useState("");
   const [changelogItems, setChangelogItems] = useState<ReleaseSummaryItem[] | null>(null);
 
   const activeProject = useMemo(
-    () =>
-      selectedProjectId === "ALL"
-        ? null
-        : initialData.projects.find((p) => p.id === selectedProjectId) ?? null,
+    () => initialData.projects.find((p) => p.id === selectedProjectId) ?? null,
     [initialData.projects, selectedProjectId],
   );
 
   const scopedRepositories = useMemo(
-    () =>
-      selectedProjectId === "ALL"
-        ? []
-        : initialData.repositories.filter((r) => r.projectId === selectedProjectId),
+    () => initialData.repositories.filter((r) => r.projectId === selectedProjectId),
     [initialData.repositories, selectedProjectId],
   );
 
   const activeProjectDestinations = useMemo(
-    () =>
-      selectedProjectId === "ALL"
-        ? []
-        : initialData.destinations.filter((d) => d.project?.id === selectedProjectId),
+    () => initialData.destinations.filter((d) => d.project?.id === selectedProjectId),
     [initialData.destinations, selectedProjectId],
   );
 
@@ -184,10 +176,10 @@ export function ReleasesWorkspace({
 
   const scopedReleases = useMemo(() => {
     return initialData.releases.filter((r) => {
-      if (selectedProjectId !== "ALL" && r.project.id !== selectedProjectId) return false;
+      if (r.project.id !== selectedProjectId) return false;
       if (
-        selectedProjectId !== "ALL" &&
         selectedRepoId &&
+        selectedRepoId !== "ALL" &&
         r.repository &&
         r.repository.id !== selectedRepoId
       ) {
@@ -243,22 +235,19 @@ export function ReleasesWorkspace({
     setChangelogItems(null);
     setEditingRepoId(null);
 
-    if (pid === "ALL") {
-      setSelectedRepoId("");
-      return;
-    }
-
-    const firstRepo = initialData.repositories.find((r) => r.projectId === pid);
-    setSelectedRepoId(firstRepo?.id ?? "");
-    if (firstRepo?.id) {
-      void ensureRepoRefsLoaded(firstRepo.id);
+    const projRepos = initialData.repositories.filter((r) => r.projectId === pid);
+    setSelectedRepoId(projRepos.length > 0 ? "ALL" : "");
+    if (projRepos[0]?.id) {
+      void ensureRepoRefsLoaded(projRepos[0].id);
     }
   }
 
   function handleSelectTopRepo(rid: string) {
     setSelectedRepoId(rid);
     setEditingRepoId(null);
-    void ensureRepoRefsLoaded(rid);
+    if (rid && rid !== "ALL") {
+      void ensureRepoRefsLoaded(rid);
+    }
   }
 
   function handleOpenCreateDialog() {
@@ -267,7 +256,9 @@ export function ReleasesWorkspace({
       ? initialData.repositories.filter((r) => r.projectId === targetProject.id)
       : [];
     const targetRepo =
-      projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null;
+      selectedRepoId && selectedRepoId !== "ALL"
+        ? projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null
+        : projectRepos[0] ?? null;
 
     setModalProjectId(targetProject?.id ?? "");
     setModalRepoId(targetRepo?.id ?? "");
@@ -351,7 +342,7 @@ export function ReleasesWorkspace({
     nextEnabled: boolean,
     branchesToUse?: string[],
     publishGh?: boolean,
-    notifyChannels?: boolean,
+    destinationIds?: string[],
   ) {
     setFeedback(null);
     const actualBranches =
@@ -360,12 +351,15 @@ export function ReleasesWorkspace({
         ? repo.autoReleaseBranches
         : [repo.defaultBranch]);
 
+    const finalDestIds = destinationIds ?? repo.autoReleaseDestinationIds ?? [];
+
     startTransition(async () => {
       const res = await updateRepoAutomationAction(repo.id, {
         autoReleaseOnPush: nextEnabled,
         autoReleaseBranches: nextEnabled ? actualBranches : [],
         autoPublishToGitHub: publishGh ?? repo.autoPublishToGitHub ?? true,
-        autoReleaseNotify: notifyChannels ?? repo.autoReleaseNotify ?? true,
+        autoReleaseNotify: finalDestIds.length > 0,
+        autoReleaseDestinationIds: finalDestIds,
       });
       if (!res.success) {
         setFeedback({ type: "error", message: res.error ?? "Failed to update auto-release." });
@@ -390,8 +384,8 @@ export function ReleasesWorkspace({
         ? repo.autoReleaseBranches
         : [repo.defaultBranch],
     );
+    setSelectedAutoDestIds(repo.autoReleaseDestinationIds ?? []);
     setAutoPublishGh(repo.autoPublishToGitHub ?? true);
-    setAutoNotify(repo.autoReleaseNotify ?? true);
     void ensureRepoRefsLoaded(repo.id);
   }
 
@@ -444,10 +438,10 @@ export function ReleasesWorkspace({
         projects={initialData.projects}
         selectedProjectId={selectedProjectId}
         onSelectProject={handleSelectTopProject}
-        includeAllProjects
-        repositories={activeProject ? scopedRepositories : undefined}
+        repositories={scopedRepositories}
         selectedRepoId={selectedRepoId}
         onSelectRepo={handleSelectTopRepo}
+        includeAllRepos
         actions={
           canEdit ? (
             <Button size="sm" onClick={handleOpenCreateDialog}>
@@ -606,6 +600,10 @@ export function ReleasesWorkspace({
                     repo.autoReleaseBranches && repo.autoReleaseBranches.length > 0
                       ? repo.autoReleaseBranches
                       : [repo.defaultBranch];
+                  const configuredDestIds = repo.autoReleaseDestinationIds ?? [];
+                  const selectedRepoDests = activeProjectDestinations.filter((d) =>
+                    configuredDestIds.includes(d.id),
+                  );
 
                   return (
                     <div key={repo.id} className="space-y-3 px-4 py-4">
@@ -638,9 +636,9 @@ export function ReleasesWorkspace({
                             {" · "}
                             {repo.autoPublishToGitHub ? "Publishes to GitHub" : "Draft only"}
                             {" · "}
-                            {repo.autoReleaseNotify
-                              ? `Notifies ${activeProjectDestinations.length} project channel(s) & ${activeProjectRules.length} rule(s)`
-                              : "Channel notifications off"}
+                            {selectedRepoDests.length > 0
+                              ? `Notifies: ${selectedRepoDests.map((d) => d.name).join(", ")}`
+                              : "No direct channels selected"}
                           </p>
                         </div>
 
@@ -670,7 +668,7 @@ export function ReleasesWorkspace({
                       </div>
 
                       {isEditing && (
-                        <div className="space-y-3 rounded-lg border border-border/80 bg-muted/25 p-3.5 text-xs">
+                        <div className="space-y-4 rounded-lg border border-border/80 bg-muted/25 p-3.5 text-xs">
                           <div className="space-y-2">
                             <p className="font-medium text-foreground">
                               Watched branches for automatic release notes
@@ -702,31 +700,91 @@ export function ReleasesWorkspace({
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setAutoPublishGh((v) => !v)}
-                                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
-                                  autoPublishGh
-                                    ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
-                                    : "border-border bg-background/60 text-muted-foreground"
-                                }`}
-                              >
-                                {autoPublishGh ? "✓ " : ""}Publish to GitHub Releases
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAutoNotify((v) => !v)}
-                                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
-                                  autoNotify
-                                    ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
-                                    : "border-border bg-background/60 text-muted-foreground"
-                                }`}
-                              >
-                                {autoNotify ? "✓ " : ""}Notify all project channels ({activeProjectDestinations.length})
-                              </button>
+                          <div className="space-y-2 border-t border-border/60 pt-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-medium text-foreground">
+                                Push release notes to selected channels
+                              </p>
+                              {activeProjectDestinations.length > 0 && (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedAutoDestIds(
+                                        activeProjectDestinations.map((d) => d.id),
+                                      )
+                                    }
+                                    className="cursor-pointer text-[11px] font-medium text-brand-text hover:underline"
+                                  >
+                                    Select all
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedAutoDestIds([])}
+                                    className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                                  >
+                                    Clear
+                                  </button>
+                                </div>
+                              )}
                             </div>
+
+                            {activeProjectDestinations.length === 0 ? (
+                              <p className="text-muted-foreground">
+                                No channels linked to {activeProject.name} yet.{" "}
+                                <Link
+                                  href={`/projects/${activeProject.id}?tab=channels`}
+                                  className="text-brand-text hover:underline"
+                                >
+                                  Add channels or emails →
+                                </Link>
+                              </p>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeProjectDestinations.map((dest) => {
+                                  const checked = selectedAutoDestIds.includes(dest.id);
+                                  return (
+                                    <button
+                                      key={dest.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedAutoDestIds((prev) =>
+                                          checked
+                                            ? prev.filter((id) => id !== dest.id)
+                                            : [...prev, dest.id],
+                                        )
+                                      }
+                                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                                        checked
+                                          ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
+                                          : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                                      }`}
+                                    >
+                                      {dest.channelType === "EMAIL" ? (
+                                        <Mail className="h-3 w-3" />
+                                      ) : (
+                                        <MessageSquare className="h-3 w-3" />
+                                      )}
+                                      <span>{dest.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
+                            <button
+                              type="button"
+                              onClick={() => setAutoPublishGh((v) => !v)}
+                              className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                                autoPublishGh
+                                  ? "border-status-success/40 bg-status-success/10 font-medium text-status-success"
+                                  : "border-border bg-background/60 text-muted-foreground"
+                              }`}
+                            >
+                              {autoPublishGh ? "✓ " : ""}Publish to GitHub Releases
+                            </button>
                             <Button
                               size="sm"
                               disabled={isPending || selectedBranches.length === 0}
@@ -736,7 +794,7 @@ export function ReleasesWorkspace({
                                   true,
                                   selectedBranches,
                                   autoPublishGh,
-                                  autoNotify,
+                                  selectedAutoDestIds,
                                 )
                               }
                             >
