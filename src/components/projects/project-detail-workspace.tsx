@@ -560,6 +560,11 @@ export function ProjectDetailWorkspace({
           <DocumentationWorkspace
             documents={project.documents}
             projects={[{ id: project.id, code: project.code, name: project.name }]}
+            repositories={project.repositories.map((r) => ({
+              id: r.id,
+              fullName: r.fullName,
+              defaultBranch: r.defaultBranch,
+            }))}
             canEdit={canEdit}
             projectScopeId={project.id}
           />

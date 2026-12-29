@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { RepoWorkspaceSkeleton } from "@/components/shared/page-skeleton";
 import { RepositoryWorkspace } from "@/components/projects/repository-workspace";
 import { hasPermission } from "@/lib/rbac";
 import { getRepositoryWorkspaceData } from "@/lib/services/operations";
@@ -70,7 +70,7 @@ export default function RepositoryWorkspacePage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<RepoWorkspaceSkeleton />}>
       <RepositoryWorkspaceContent params={params} searchParams={searchParams} />
     </Suspense>
   );

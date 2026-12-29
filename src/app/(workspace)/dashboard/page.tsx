@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { DashboardSkeleton } from "@/components/shared/page-skeleton";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
@@ -310,7 +310,7 @@ async function DashboardContent() {
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<DashboardSkeleton />}>
       <DashboardContent />
     </Suspense>
   );

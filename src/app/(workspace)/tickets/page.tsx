@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { TicketsSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { TicketGeneratorWorkspace } from "@/components/tickets/ticket-generator-workspace";
 import { getAiWorkspaceData } from "@/lib/services/operations";
@@ -46,7 +46,7 @@ async function TicketsContent() {
 
 export default function TicketsPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<TicketsSkeleton />}>
       <TicketsContent />
     </Suspense>
   );

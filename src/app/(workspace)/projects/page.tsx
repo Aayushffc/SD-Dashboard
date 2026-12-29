@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ProjectsSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ProjectsWorkspace } from "@/components/projects/projects-workspace";
 import {
@@ -95,7 +95,7 @@ export default function ProjectsPage({
   }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ProjectsSkeleton />}>
       <ProjectsContent searchParams={searchParams} />
     </Suspense>
   );

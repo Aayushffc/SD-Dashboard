@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ReleaseDetailSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { ReleaseDetailWorkspace } from "@/components/releases/release-detail-workspace";
 import { getReleaseDetailWorkspaceData } from "@/lib/services/releases";
@@ -43,7 +43,7 @@ export default function ReleaseDetailPage({
   params: Promise<{ id: string }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ReleaseDetailSkeleton />}>
       <ReleaseDetailContent params={params} />
     </Suspense>
   );

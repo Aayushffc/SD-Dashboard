@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ProjectDetailSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { Button } from "@/components/ui/button";
 import { ProjectDetailWorkspace } from "@/components/projects/project-detail-workspace";
@@ -103,7 +103,7 @@ export default function ProjectDetailPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ProjectDetailSkeleton />}>
       <ProjectDetailContent params={params} searchParams={searchParams} />
     </Suspense>
   );

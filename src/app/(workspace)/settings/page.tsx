@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { SettingsSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SettingsWorkspace } from "@/components/settings/settings-workspace";
 import { getSettingsData } from "@/lib/services/documentation";
@@ -92,7 +92,7 @@ export default function SettingsPage({
   }>;
 }) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<SettingsSkeleton />}>
       <SettingsContent searchParams={searchParams} />
     </Suspense>
   );

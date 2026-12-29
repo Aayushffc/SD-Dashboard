@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { SchedulerSkeleton } from "@/components/shared/page-skeleton";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { SchedulerWorkspace } from "@/components/scheduler/scheduler-workspace";
 import { getSchedulerWorkspaceData } from "@/lib/services/scheduler";
@@ -37,7 +37,7 @@ async function SchedulerContent() {
 
 export default function SchedulerPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<SchedulerSkeleton />}>
       <SchedulerContent />
     </Suspense>
   );
