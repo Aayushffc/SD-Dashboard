@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -52,6 +52,10 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
+import {
+  AzureBoardPicker,
+  type AzureBoardAuthSource,
+} from "@/components/projects/azure-board-picker";
 import { DocumentationWorkspace } from "@/components/documentation/documentation-workspace";
 import {
   type AccessibleGitHubRepo,
@@ -87,6 +91,8 @@ interface ProjectDetailWorkspaceProps {
   hasGitHubAuth: boolean;
   azureOAuth?: AzureOAuthStatus | null;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
+  initialNotice?: string | null;
+  initialError?: string | null;
   canEdit: boolean;
   canManageIntegrations?: boolean;
   canManageRestricted?: boolean;
@@ -101,6 +107,8 @@ export function ProjectDetailWorkspace({
   hasGitHubAuth,
   azureOAuth,
   azureDefaults,
+  initialNotice,
+  initialError,
   canEdit,
   canManageIntegrations: canManageIntegrationsProp,
   initialTab,
@@ -111,7 +119,22 @@ export function ProjectDetailWorkspace({
   const [activeTab, setActiveTab] = useState(
     initialTab && VALID_TABS.has(initialTab) ? initialTab : "overview",
   );
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [feedback, setFeedback] = useState<ToastMessage | null>(
+    initialError
+      ? { type: "error", message: initialError }
+      : initialNotice
+        ? { type: "success", message: initialNotice }
+        : null,
+  );
+
+  useEffect(() => {
+    if (initialNotice || initialError) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("azure");
+      url.searchParams.delete("azure_error");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+  }, [initialNotice, initialError]);
 
   // Edit & Delete Project state
   const [editOpen, setEditOpen] = useState(false);
@@ -136,16 +159,46 @@ export function ProjectDetailWorkspace({
   const [searchingRepoContext, setSearchingRepoContext] = useState(false);
 
   // Azure Board connect / filter state
+  const [azAuthSource, setAzAuthSource] = useState<AzureBoardAuthSource>(
+    azureOAuth?.connected ? "oauth" : "env-pat",
+  );
+  const availableAzOrgs = useMemo(() => {
+    const ordered =
+      azAuthSource === "env-pat"
+        ? [
+            azureDefaults.defaultOrganization,
+            ...(azureOAuth?.organizations ?? []),
+            project.azureConnection?.organization ?? "",
+          ]
+        : [
+            ...(azureOAuth?.organizations ?? []),
+            azureDefaults.defaultOrganization,
+            project.azureConnection?.organization ?? "",
+          ];
+    return Array.from(new Set(ordered.map((o) => o.trim()).filter(Boolean)));
+  }, [
+    azAuthSource,
+    azureOAuth?.organizations,
+    azureDefaults.defaultOrganization,
+    project.azureConnection?.organization,
+  ]);
   const [azureConnectOpen, setAzureConnectOpen] = useState(false);
   const [azOrg, setAzOrg] = useState(
-    project.azureConnection?.organization ?? azureDefaults.defaultOrganization,
+    project.azureConnection?.organization ||
+      (azureOAuth?.connected
+        ? azureOAuth.organizations?.[0]
+        : azureDefaults.defaultOrganization) ||
+      azureDefaults.defaultOrganization ||
+      azureOAuth?.organizations?.[0] ||
+      "",
   );
-  const [azPat, setAzPat] = useState("");
   const [discoveredAz, setDiscoveredAz] = useState<DiscoveredAzureProject[]>([]);
   const [azProjectName, setAzProjectName] = useState(
     project.azureConnection?.azureProject ?? "",
   );
   const [discoveringAz, setDiscoveringAz] = useState(false);
+  const [connectingAzOAuth, setConnectingAzOAuth] = useState(false);
+  const [azDiscoverError, setAzDiscoverError] = useState<string | null>(null);
   const [deletingAzureOpen, setDeletingAzureOpen] = useState(false);
 
   const [azViewMode, setAzViewMode] = useState<"table" | "board">("table");
@@ -338,21 +391,72 @@ export function ProjectDetailWorkspace({
     });
   }
 
-  async function handleDiscoverAzure() {
-    if (!azOrg.trim()) return;
+  async function handleDiscoverAzure(
+    orgOverride?: string,
+    authSourceOverride?: AzureBoardAuthSource,
+  ) {
+    const targetOrg = (orgOverride ?? azOrg).trim();
+    const targetAuth = authSourceOverride ?? azAuthSource;
+    if (!targetOrg) return;
     setDiscoveringAz(true);
+    setAzDiscoverError(null);
     const res = await discoverAzureProjectsAction({
-      organization: azOrg.trim(),
-      pat: azPat.trim() || null,
+      organization: targetOrg,
+      authSource: targetAuth,
     });
     setDiscoveringAz(false);
     if (!res.ok) {
-      setFeedback({ type: "error", message: res.error });
+      setDiscoveredAz([]);
+      setAzDiscoverError(res.error);
       return;
     }
     setDiscoveredAz(res.projects);
-    if (res.projects.length > 0 && !azProjectName) {
-      setAzProjectName(res.projects[0].name);
+    setAzProjectName((prev) => {
+      if (prev && res.projects.some((p) => p.name === prev)) return prev;
+      return res.projects[0]?.name ?? "";
+    });
+  }
+
+  function handleAuthSourceChange(nextSource: AzureBoardAuthSource) {
+    setAzAuthSource(nextSource);
+    setAzProjectName("");
+    const nextOrg =
+      nextSource === "env-pat"
+        ? azureDefaults.defaultOrganization || azOrg
+        : azureOAuth?.organizations?.[0] || azureDefaults.defaultOrganization || azOrg;
+    if (nextOrg && nextOrg !== azOrg) {
+      setAzOrg(nextOrg);
+    }
+    if (nextOrg.trim()) {
+      void handleDiscoverAzure(nextOrg, nextSource);
+    }
+  }
+
+  function openAzureConnectDialog() {
+    setAzureConnectOpen(true);
+    if (azOrg.trim()) {
+      void handleDiscoverAzure(azOrg, azAuthSource);
+    }
+  }
+
+  async function handleConnectAzureOAuth() {
+    setConnectingAzOAuth(true);
+    setAzDiscoverError(null);
+    try {
+      const res = await getAzureOAuthUrlAction(`/projects/${project.id}?tab=board`);
+      if (!res.ok) {
+        setAzDiscoverError(res.error);
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      window.location.assign(res.url);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to start Azure OAuth";
+      setAzDiscoverError(message);
+      setFeedback({ type: "error", message });
+    } finally {
+      setConnectingAzOAuth(false);
     }
   }
 
@@ -365,7 +469,7 @@ export function ProjectDetailWorkspace({
         projectId: project.id,
         organization: azOrg.trim(),
         azureProject: targetProject,
-        pat: azPat.trim() || null,
+        authSource: azAuthSource,
       });
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
@@ -903,7 +1007,7 @@ export function ProjectDetailWorkspace({
                     </Button>
                   </>
                 )}
-                <Button size="sm" onClick={() => setAzureConnectOpen(true)}>
+                <Button size="sm" onClick={openAzureConnectDialog}>
                   {project.azureConnection ? "Switch Board" : "Connect Azure Board"}
                 </Button>
               </div>
@@ -917,7 +1021,7 @@ export function ProjectDetailWorkspace({
               description="Connect your project's Azure Board to sync work items, user stories, bugs, and tasks directly into this workspace."
               action={
                 canEdit ? (
-                  <Button size="sm" onClick={() => setAzureConnectOpen(true)}>
+                  <Button size="sm" onClick={openAzureConnectDialog}>
                     Connect Azure Board
                   </Button>
                 ) : undefined
@@ -1259,126 +1363,27 @@ export function ProjectDetailWorkspace({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            {azureOAuth?.oauthConfigured && (
-              <div className="flex items-center justify-between rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
-                <span className="text-muted-foreground">
-                  {azureOAuth.connected
-                    ? `Azure OAuth connected (${azureOAuth.azureUsername ?? "Microsoft"})`
-                    : "Connect Azure Auth to sign in with Microsoft"}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={() =>
-                    startTransition(async () => {
-                      const res = await getAzureOAuthUrlAction(`/projects/${project.id}?tab=board`);
-                      if (!res.ok) {
-                        setFeedback({ type: "error", message: res.error });
-                        return;
-                      }
-                      window.location.href = res.url;
-                    })
-                  }
-                >
-                  {azureOAuth.connected ? "Switch Account" : "Connect Azure Auth"}
-                </Button>
-              </div>
-            )}
-
-            {azureOAuth?.organizations && azureOAuth.organizations.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-muted-foreground">Discovered orgs:</span>
-                {azureOAuth.organizations.map((org) => (
-                  <button
-                    key={org}
-                    type="button"
-                    onClick={() => setAzOrg(org)}
-                    className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                      azOrg === org
-                        ? "border-brand/40 bg-brand-subtle text-brand-text"
-                        : "border-border bg-card text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    {org}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Organization</Label>
-                <Input
-                  value={azOrg}
-                  onChange={(e) => setAzOrg(e.target.value)}
-                  placeholder="MechlinTechno"
-                  autoComplete="off"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>
-                  PAT{" "}
-                  {azureOAuth?.connected
-                    ? "(optional, Azure Auth connected)"
-                    : azureDefaults.hasEnvPat
-                      ? "(optional)"
-                      : ""}
-                </Label>
-                <Input
-                  type="password"
-                  value={azPat}
-                  onChange={(e) => setAzPat(e.target.value)}
-                  placeholder={
-                    azureOAuth?.connected
-                      ? "Using Azure OAuth"
-                      : azureDefaults.hasEnvPat
-                        ? "Using env PAT"
-                        : "Paste Azure PAT"
-                  }
-                  autoComplete="new-password"
-                />
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={discoveringAz || !azOrg.trim()}
-              onClick={handleDiscoverAzure}
-            >
-              {discoveringAz && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-              Discover Organization Projects
-            </Button>
-
-            {discoveredAz.length > 0 ? (
-              <div className="space-y-1.5">
-                <Label>Azure Project</Label>
-                <Select value={azProjectName} onValueChange={setAzProjectName}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue placeholder="Choose Azure project" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {discoveredAz.map((p) => (
-                      <SelectItem key={p.id} value={p.name}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <Label>Azure Project Name</Label>
-                <Input
-                  value={azProjectName}
-                  onChange={(e) => setAzProjectName(e.target.value)}
-                  placeholder="Tapsy"
-                />
-              </div>
-            )}
+            <AzureBoardPicker
+              azureOAuth={azureOAuth}
+              hasEnvPat={azureDefaults.hasEnvPat}
+              authSource={azAuthSource}
+              onAuthSourceChange={handleAuthSourceChange}
+              onConnectOAuth={() => void handleConnectAzureOAuth()}
+              isOAuthPending={connectingAzOAuth}
+              availableOrgs={availableAzOrgs}
+              organization={azOrg}
+              onOrganizationChange={(val) => {
+                setAzOrg(val);
+                setAzProjectName("");
+                void handleDiscoverAzure(val, azAuthSource);
+              }}
+              projects={discoveredAz}
+              selectedProject={azProjectName}
+              onSelectedProjectChange={setAzProjectName}
+              discovering={discoveringAz}
+              discoverError={azDiscoverError}
+              onRefreshProjects={() => void handleDiscoverAzure(azOrg, azAuthSource)}
+            />
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setAzureConnectOpen(false)}>

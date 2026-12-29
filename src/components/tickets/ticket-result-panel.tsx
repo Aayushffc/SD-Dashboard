@@ -193,7 +193,7 @@ export function TicketResultPanel({
 
   async function handlePushToAzure() {
     if (azureConnectionId === "NONE") {
-      toast.error("Select an Azure DevOps Board in Workspace Context before pushing.");
+      toast.error("Connect an Azure DevOps Board to this project before pushing.");
       return;
     }
     const unpushed = tickets.filter((t) => !pushedMap[t.ref]);

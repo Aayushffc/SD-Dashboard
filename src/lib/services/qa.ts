@@ -74,6 +74,45 @@ export interface QaTestProfileItem {
   project: { id: string; code: string; name: string };
 }
 
+export type DiscoveredTestModifier =
+  | "NORMAL"
+  | "SKIPPED"
+  | "FOCUSED"
+  | "TODO"
+  | "DISABLED";
+
+export interface DiscoveredTestItem {
+  id: string;
+  versionId: string;
+  externalKey: string;
+  projectId?: string;
+  repositoryId?: string;
+  repository?: {
+    id: string;
+    fullName: string;
+    defaultBranch: string;
+  };
+  title: string;
+  suitePath: string[];
+  fullTitle: string;
+  filePath: string;
+  lineNumber: number | null;
+  endLine: number | null;
+  framework: string;
+  frameworkConfidence: string;
+  testCategory: QaTestType;
+  modifier: DiscoveredTestModifier;
+  isParameterized: boolean;
+  branch: string;
+  commitSha: string;
+  discoveredAt: string;
+  qaMappings: Array<{
+    id: string;
+    mappingType: string;
+    qaTestCase: { id: string; code: string; title: string };
+  }>;
+}
+
 export interface QaTestCaseItem {
   id: string;
   code: string;
@@ -107,6 +146,18 @@ export interface QaTestCaseItem {
     state: string;
   } | null;
   suites: Array<{ suiteId: string }>;
+  automationMappings?: Array<{
+    id: string;
+    mappingType: string;
+    discoveredTestCase: {
+      id: string;
+      currentTitle: string;
+      currentFilePath: string;
+      framework: string;
+      testCategory: QaTestType;
+      currentModifier: DiscoveredTestModifier;
+    };
+  }>;
 }
 
 export interface QaTestSuiteItem {
@@ -133,6 +184,31 @@ export interface QaTestSuiteItem {
   _count: { cases: number; runs: number };
 }
 
+export interface CiJobItem {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  htmlUrl: string;
+  steps: Array<{
+    number: number;
+    name: string;
+    status: string;
+    conclusion: string | null;
+  }>;
+}
+
+export interface CiArtifactItem {
+  id: number;
+  name: string;
+  sizeInBytes: number;
+  expired: boolean;
+  status: string;
+  parsedTests: number;
+}
+
 export interface QaTestRunItem {
   id: string;
   name: string;
@@ -140,6 +216,9 @@ export interface QaTestRunItem {
   scopeType: string;
   scopeRef: string | null;
   status: QaExecutionStatus;
+  executionStatus?: string | null;
+  resultStatus?: string | null;
+  reportProcessingStatus?: string | null;
   branch: string | null;
   commitSha: string | null;
   environment: string | null;
@@ -151,17 +230,25 @@ export interface QaTestRunItem {
   failedCount: number;
   blockedCount: number;
   skippedCount: number;
+  errorCount?: number;
   durationMs: number | null;
   logsSummary: string | null;
+  jobsJson?: CiJobItem[] | null;
+  artifactsJson?: CiArtifactItem[] | null;
   startedAt: string;
   completedAt: string | null;
-  project: { id: string; code: string; name: string };
-  suite: { id: string; code: string; name: string } | null;
-  repository: { id: string; fullName: string } | null;
-  release: { id: string; name: string; version: string } | null;
-  triggeredBy: { id: string; name: string } | null;
+  project?: { id: string; code: string; name: string };
+  suite?: { id: string; code: string; name: string } | null;
+  repository?: { id: string; fullName: string } | null;
+  release?: { id: string; name: string; version: string } | null;
+  triggeredBy?: { id: string; name: string } | null;
   results: Array<{
     id: string;
+    testTitle?: string | null;
+    testFilePath?: string | null;
+    suiteName?: string | null;
+    durationMs?: number | null;
+    failureClusterKey?: string | null;
     status: QaExecutionStatus;
     notes: string | null;
     errorMessage: string | null;
@@ -210,6 +297,7 @@ export interface QaWorkspaceResponse {
   testCases: QaTestCaseItem[];
   runs: QaTestRunItem[];
   defects: QaDefectItem[];
+  discoveredTests?: DiscoveredTestItem[];
   releases: Array<{
     id: string;
     name: string;
@@ -232,6 +320,9 @@ export interface QaWorkspaceResponse {
     openDefects: number;
     criticalDefects: number;
     verifiedProfiles: number;
+    totalDiscoveredTests?: number;
+    discoveredSkippedCount?: number;
+    discoveredFocusedCount?: number;
   };
 }
 

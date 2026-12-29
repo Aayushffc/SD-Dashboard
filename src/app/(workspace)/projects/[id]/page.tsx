@@ -19,10 +19,10 @@ async function ProjectDetailContent({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; azure?: string; azure_error?: string }>;
 }) {
   const session = await requireAuthSession();
-  const [{ id }, { tab }] = await Promise.all([params, searchParams]);
+  const [{ id }, { tab, azure, azure_error }] = await Promise.all([params, searchParams]);
   const canEdit = canEditWorkspace(session.permissions);
   const canManageIntegrations = hasPermission(session.permissions, "integration:write");
   const canManageRestricted = hasPermission(session.permissions, "settings:manage");
@@ -85,6 +85,10 @@ async function ProjectDetailContent({
           hasGitHubAuth={hasGitHubAuth}
           azureOAuth={azureOAuth}
           azureDefaults={azureDefaults}
+          initialNotice={
+            azure === "connected" ? "Azure OAuth connected successfully." : null
+          }
+          initialError={azure_error ?? null}
           canEdit={canEdit}
           canManageIntegrations={canManageIntegrations}
           canManageRestricted={canManageRestricted}
@@ -100,7 +104,7 @@ export default function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; azure?: string; azure_error?: string }>;
 }) {
   return (
     <Suspense fallback={<ProjectDetailSkeleton />}>

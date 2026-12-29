@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -36,7 +35,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { EmptySection } from "@/components/shared/hairline-list";
+import {
+  AzureBoardPicker,
+  type AzureBoardAuthSource,
+} from "@/components/projects/azure-board-picker";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
@@ -141,11 +144,29 @@ export function ProjectsWorkspace({
   >([]);
 
   // Step 3: Connect Azure DevOps board
-  const [azOrg, setAzOrg] = useState(azureDefaults.defaultOrganization);
-  const [azPat, setAzPat] = useState("");
+  const [azAuthSource, setAzAuthSource] = useState<AzureBoardAuthSource>(
+    azureOAuth?.connected ? "oauth" : "env-pat",
+  );
+  const availableAzOrgs = useMemo(() => {
+    const ordered =
+      azAuthSource === "env-pat"
+        ? [azureDefaults.defaultOrganization, ...(azureOAuth?.organizations ?? [])]
+        : [...(azureOAuth?.organizations ?? []), azureDefaults.defaultOrganization];
+    return Array.from(new Set(ordered.map((o) => o.trim()).filter(Boolean)));
+  }, [azAuthSource, azureOAuth?.organizations, azureDefaults.defaultOrganization]);
+  const [azOrg, setAzOrg] = useState(
+    (azureOAuth?.connected
+      ? azureOAuth.organizations?.[0]
+      : azureDefaults.defaultOrganization) ||
+      azureDefaults.defaultOrganization ||
+      azureOAuth?.organizations?.[0] ||
+      "",
+  );
   const [discoveredAzProjects, setDiscoveredAzProjects] = useState<DiscoveredAzureProject[]>([]);
   const [selectedAzProject, setSelectedAzProject] = useState("");
   const [discoveringAz, setDiscoveringAz] = useState(false);
+  const [connectingAzOAuth, setConnectingAzOAuth] = useState(false);
+  const [azDiscoverError, setAzDiscoverError] = useState<string | null>(null);
   const [connectedAzureSummary, setConnectedAzureSummary] = useState<string | null>(null);
 
   // Step 4: Connect Delivery Channels
@@ -178,10 +199,19 @@ export function ProjectsWorkspace({
     setRepoInput("");
     setQueuedRepos([]);
     setConnectedRepos([]);
-    setAzOrg(azureDefaults.defaultOrganization);
-    setAzPat("");
+    const defaultSource: AzureBoardAuthSource = azureOAuth?.connected ? "oauth" : "env-pat";
+    setAzAuthSource(defaultSource);
+    setAzOrg(
+      (defaultSource === "oauth"
+        ? azureOAuth?.organizations?.[0]
+        : azureDefaults.defaultOrganization) ||
+        azureDefaults.defaultOrganization ||
+        azureOAuth?.organizations?.[0] ||
+        "",
+    );
     setDiscoveredAzProjects([]);
     setSelectedAzProject("");
+    setAzDiscoverError(null);
     setConnectedAzureSummary(null);
     setChannelName("");
     setChannelWebhookUrl("");
@@ -237,7 +267,7 @@ export function ProjectsWorkspace({
           projectId: proj.id,
           organization: azOrg.trim(),
           azureProject: selectedAzProject.trim(),
-          pat: azPat.trim() || null,
+          authSource: azAuthSource,
         });
       }
 
@@ -301,22 +331,52 @@ export function ProjectsWorkspace({
     });
   }
 
-  async function handleDiscoverAzProjects() {
-    if (!azOrg.trim()) return;
+  async function handleDiscoverAzProjects(
+    orgOverride?: string,
+    authSourceOverride?: AzureBoardAuthSource,
+  ) {
+    const targetOrg = (orgOverride ?? azOrg).trim();
+    const targetAuth = authSourceOverride ?? azAuthSource;
+    if (!targetOrg) return;
     setDiscoveringAz(true);
-    setWizardError(null);
+    setAzDiscoverError(null);
     const res = await discoverAzureProjectsAction({
-      organization: azOrg.trim(),
-      pat: azPat.trim() || null,
+      organization: targetOrg,
+      authSource: targetAuth,
     });
     setDiscoveringAz(false);
     if (!res.ok) {
-      setWizardError(res.error);
+      setDiscoveredAzProjects([]);
+      setAzDiscoverError(res.error);
       return;
     }
     setDiscoveredAzProjects(res.projects);
-    if (res.projects.length > 0 && !selectedAzProject) {
-      setSelectedAzProject(res.projects[0].name);
+    setSelectedAzProject((prev) => {
+      if (prev && res.projects.some((p) => p.name === prev)) return prev;
+      return res.projects[0]?.name ?? "";
+    });
+  }
+
+  function handleAzAuthSourceChange(nextSource: AzureBoardAuthSource) {
+    setAzAuthSource(nextSource);
+    setSelectedAzProject("");
+    const nextOrg =
+      nextSource === "env-pat"
+        ? azureDefaults.defaultOrganization || azOrg
+        : azureOAuth?.organizations?.[0] || azureDefaults.defaultOrganization || azOrg;
+    if (nextOrg && nextOrg !== azOrg) {
+      setAzOrg(nextOrg);
+    }
+    if (nextOrg.trim()) {
+      void handleDiscoverAzProjects(nextOrg, nextSource);
+    }
+  }
+
+  function goToWizardStep(nextStep: 1 | 2 | 3 | 4) {
+    setWizardError(null);
+    setWizardStep(nextStep);
+    if (nextStep === 3 && azOrg.trim() && discoveredAzProjects.length === 0) {
+      void handleDiscoverAzProjects(azOrg, azAuthSource);
     }
   }
 
@@ -328,7 +388,7 @@ export function ProjectsWorkspace({
         projectId: createdProject.id,
         organization: azOrg.trim(),
         azureProject: selectedAzProject.trim(),
-        pat: azPat.trim() || null,
+        authSource: azAuthSource,
       });
       if (!res.ok) {
         setWizardError(res.error);
@@ -413,15 +473,25 @@ export function ProjectsWorkspace({
     });
   }
 
-  function handleAzureOAuthConnect() {
-    startTransition(async () => {
+  async function handleAzureOAuthConnect() {
+    setConnectingAzOAuth(true);
+    setAzDiscoverError(null);
+    try {
       const res = await getAzureOAuthUrlAction("/projects");
       if (!res.ok) {
+        setAzDiscoverError(res.error);
         setBanner({ type: "error", message: res.error });
         return;
       }
-      window.location.href = res.url;
-    });
+      window.location.assign(res.url);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to start Azure OAuth";
+      setAzDiscoverError(message);
+      setBanner({ type: "error", message });
+    } finally {
+      setConnectingAzOAuth(false);
+    }
   }
 
   function handleSavePat() {
@@ -666,10 +736,7 @@ export function ProjectsWorkspace({
                       <button
                         key={item.step}
                         type="button"
-                        onClick={() => {
-                          setWizardError(null);
-                          setWizardStep(item.step);
-                        }}
+                        onClick={() => goToWizardStep(item.step)}
                         className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-all ${
                           active
                             ? "bg-background text-foreground shadow-2xs ring-1 ring-border"
@@ -928,120 +995,34 @@ export function ProjectsWorkspace({
 
                 {wizardStep === 3 && (
                   <div className="flex flex-1 flex-col space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold text-foreground">Azure DevOps Board</h3>
-                        <p className="text-xs text-muted-foreground">
-                          Discover your organization&apos;s Azure projects and link one to sync work items.
-                        </p>
-                      </div>
-                      {azureOAuth?.oauthConfigured && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={handleAzureOAuthConnect}
-                        >
-                          {azureOAuth.connected ? "Add Azure Account" : "Connect Azure Auth"}
-                        </Button>
-                      )}
-                    </div>
-
-                    {azureOAuth?.organizations && azureOAuth.organizations.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-muted-foreground">Discovered orgs:</span>
-                        {azureOAuth.organizations.map((org) => (
-                          <button
-                            key={org}
-                            type="button"
-                            onClick={() => setAzOrg(org)}
-                            className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                              azOrg === org
-                                ? "border-brand/40 bg-brand-subtle text-brand-text"
-                                : "border-border bg-card text-foreground hover:bg-muted"
-                            }`}
-                          >
-                            {org}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Label>Organization</Label>
-                        <Input
-                          value={azOrg}
-                          onChange={(e) => setAzOrg(e.target.value)}
-                          placeholder="MechlinTechno"
-                          autoComplete="off"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label>
-                          Personal Access Token{" "}
-                          {azureOAuth?.connected
-                            ? "(optional, Azure Auth connected)"
-                            : azureDefaults.hasEnvPat
-                              ? "(optional, env PAT set)"
-                              : ""}
-                        </Label>
-                        <Input
-                          type="password"
-                          value={azPat}
-                          onChange={(e) => setAzPat(e.target.value)}
-                          placeholder={
-                            azureOAuth?.connected
-                              ? "Using Azure OAuth"
-                              : azureDefaults.hasEnvPat
-                                ? "Using configured PAT"
-                                : "Paste Azure PAT"
-                          }
-                          autoComplete="new-password"
-                        />
-                      </div>
-                    </div>
-
                     <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={discoveringAz || !azOrg.trim()}
-                        onClick={handleDiscoverAzProjects}
-                      >
-                        {discoveringAz && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                        Discover Organization Boards
-                      </Button>
+                      <h3 className="text-sm font-semibold text-foreground">Azure DevOps Board</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Choose whether to scan with your Azure OAuth account or the app&apos;s workspace PAT, then select a board.
+                      </p>
                     </div>
 
-                    {discoveredAzProjects.length > 0 ? (
-                      <div className="space-y-1.5">
-                        <Label>Select Azure Project</Label>
-                        <Select value={selectedAzProject} onValueChange={setSelectedAzProject}>
-                          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                            <SelectValue placeholder="Choose Azure DevOps project" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {discoveredAzProjects.map((p) => (
-                              <SelectItem key={p.id} value={p.name}>
-                                {p.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <Label>Azure Project Name</Label>
-                        <Input
-                          value={selectedAzProject}
-                          onChange={(e) => setSelectedAzProject(e.target.value)}
-                          placeholder="Or type exact Azure Project name (e.g. Tapsy)"
-                        />
-                      </div>
-                    )}
+                    <AzureBoardPicker
+                      azureOAuth={azureOAuth}
+                      hasEnvPat={azureDefaults.hasEnvPat}
+                      authSource={azAuthSource}
+                      onAuthSourceChange={handleAzAuthSourceChange}
+                      onConnectOAuth={() => void handleAzureOAuthConnect()}
+                      isOAuthPending={connectingAzOAuth}
+                      availableOrgs={availableAzOrgs}
+                      organization={azOrg}
+                      onOrganizationChange={(val) => {
+                        setAzOrg(val);
+                        setSelectedAzProject("");
+                        void handleDiscoverAzProjects(val, azAuthSource);
+                      }}
+                      projects={discoveredAzProjects}
+                      selectedProject={selectedAzProject}
+                      onSelectedProjectChange={setSelectedAzProject}
+                      discovering={discoveringAz}
+                      discoverError={azDiscoverError}
+                      onRefreshProjects={() => void handleDiscoverAzProjects(azOrg, azAuthSource)}
+                    />
 
                     {createdProject && selectedAzProject.trim() && (
                       <div>
@@ -1196,7 +1177,9 @@ export function ProjectsWorkspace({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => setWizardStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))}
+                      onClick={() =>
+                        goToWizardStep((wizardStep > 1 ? wizardStep - 1 : 1) as 1 | 2 | 3 | 4)
+                      }
                     >
                       Previous
                     </Button>
@@ -1208,7 +1191,9 @@ export function ProjectsWorkspace({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => setWizardStep((s) => (s < 4 ? ((s + 1) as 1 | 2 | 3 | 4) : s))}
+                      onClick={() =>
+                        goToWizardStep((wizardStep < 4 ? wizardStep + 1 : 4) as 1 | 2 | 3 | 4)
+                      }
                     >
                       Next
                       <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
@@ -1333,8 +1318,8 @@ export function ProjectsWorkspace({
               </div>
               <Button
                 size="sm"
-                disabled={!azureOAuth?.oauthConfigured || isPending}
-                onClick={handleAzureOAuthConnect}
+                disabled={!azureOAuth?.oauthConfigured || connectingAzOAuth}
+                onClick={() => void handleAzureOAuthConnect()}
               >
                 Add Azure Account
                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
