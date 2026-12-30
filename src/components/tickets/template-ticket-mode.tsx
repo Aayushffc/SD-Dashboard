@@ -259,9 +259,9 @@ export function TemplateTicketMode({
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             Output always follows Epic → Feature → Story → Tasks. Each requirement type uses its
-            saved Epic, Feature, Story, and Backend / Frontend / QA task blueprint (Frontend tasks
-            are always required). Deterministic, no AI model, and generated tickets can still be
-            edited, exported as CSV, or pushed to Azure DevOps like AI-generated tickets.
+            saved Epic, Feature, Story, and Backend / Frontend / QA task blueprint. Deterministic,
+            no AI model, and generated tickets can still be edited, exported as CSV, or pushed to
+            Azure DevOps like AI-generated tickets.
           </p>
         </div>
       </form>
