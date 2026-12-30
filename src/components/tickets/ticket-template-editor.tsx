@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -143,6 +143,11 @@ export function TicketTemplateEditor({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [flashTask, setFlashTask] = useState<{
+    type: RequirementTypeKey;
+    index: number;
+  } | null>(null);
+  const pendingFocusRef = useRef<{ type: RequirementTypeKey; index: number } | null>(null);
 
   const applyTemplatesResult = useCallback(
     (res: Awaited<ReturnType<typeof getTicketTemplatesAction>>) => {
@@ -181,6 +186,34 @@ export function TicketTemplateEditor({
 
   const activeTemplate = templates.find((template) => template.requirementType === activeType);
   const activeDraft = drafts[activeType] ?? [];
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending.type !== activeType) {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (pending.index >= activeDraft.length) return;
+    pendingFocusRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      const card = document.getElementById(`ticket-task-card-${pending.index}`);
+      card?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const titleInput = document.getElementById(`ticket-task-title-${pending.index}`);
+      if (titleInput instanceof HTMLInputElement) {
+        titleInput.focus({ preventScroll: true });
+        titleInput.select();
+      }
+      setFlashTask({ type: pending.type, index: pending.index });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeDraft.length, activeType]);
+
+  useEffect(() => {
+    if (!flashTask) return;
+    const timer = window.setTimeout(() => setFlashTask(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flashTask]);
   const activeDirty = activeTemplate ? !sameDrafts(activeDraft, activeTemplate.tasks) : false;
   const validationMessage = validationMessageFor(activeDraft);
   const pending = saving || resetting;
@@ -200,6 +233,7 @@ export function TicketTemplateEditor({
   }
 
   function addTask() {
+    pendingFocusRef.current = { type: activeType, index: activeDraft.length };
     updateActiveDraft((tasks) => [
       ...tasks,
       {
@@ -429,7 +463,13 @@ export function TicketTemplateEditor({
                     activeDraft.map((task, index) => (
                       <div
                         key={index}
-                        className="space-y-3 rounded-2xl border border-border bg-card p-4 transition-colors"
+                        id={`ticket-task-card-${index}`}
+                        className={cn(
+                          "space-y-3 rounded-2xl border bg-card p-4 transition-all",
+                          flashTask?.type === activeType && flashTask.index === index
+                            ? "border-brand/50 bg-brand/[0.03] ring-2 ring-brand/20"
+                            : "border-border",
+                        )}
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-[11px] font-semibold text-muted-foreground">
