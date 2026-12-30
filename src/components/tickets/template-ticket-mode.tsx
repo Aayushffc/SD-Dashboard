@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { FileText, Loader2 } from "lucide-react";
+import { FileText, Loader2, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +22,7 @@ import type {
   RequirementTypeKey,
 } from "@/lib/services/operations";
 import { TicketResultPanel } from "@/components/tickets/ticket-result-panel";
+import { TicketTemplateEditor } from "@/components/tickets/ticket-template-editor";
 import { TicketWorkspaceContext } from "@/components/tickets/ticket-workspace-context";
 
 const REQUIREMENT_TYPES: { value: RequirementTypeKey; label: string }[] = [
@@ -69,6 +70,7 @@ export function TemplateTicketMode({
 
   const [result, setResult] = useState<GenerateTicketsResponse | null>(null);
   const [resultVersion, setResultVersion] = useState(0);
+  const [editorOpen, setEditorOpen] = useState(false);
 
   function handleProjectChange(nextId: string) {
     setSelectedProjectId(nextId);
@@ -120,7 +122,7 @@ export function TemplateTicketMode({
                 Requirement Details
               </Label>
               <span className="text-[11px] text-muted-foreground">
-                Built-in fixed blueprints · no AI used
+                Editable blueprints · no AI used
               </span>
             </div>
 
@@ -204,9 +206,23 @@ export function TemplateTicketMode({
         {/* Right: Template Configuration Rail */}
         <div className="space-y-5 lg:col-span-4">
           <div className="space-y-3 border-b border-border/70 pb-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Template Options
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Template Options
+              </h3>
+              {canEdit && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEditorOpen(true)}
+                  className="-mr-1.5 h-7 gap-1.5 rounded-lg px-2 text-[11px] font-medium text-brand-text hover:bg-brand/10 hover:text-brand-text"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Edit template
+                </Button>
+              )}
+            </div>
 
             <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Requirement Type</Label>
@@ -257,12 +273,21 @@ export function TemplateTicketMode({
           />
 
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Output always follows Epic → Feature → Story → Tasks. Each requirement type maps to
-            fixed Backend, Frontend, and QA task templates. Deterministic, no AI model, and can be
-            edited, exported as CSV, or pushed to Azure DevOps like AI-generated tickets.
+            Output always follows Epic → Feature → Story → Tasks. Each requirement type uses its
+            saved Backend, Frontend, and QA task blueprint (Frontend tasks are always required).
+            Deterministic, no AI model, and generated tickets can still be edited, exported as CSV,
+            or pushed to Azure DevOps like AI-generated tickets.
           </p>
         </div>
       </form>
+
+      {editorOpen && (
+        <TicketTemplateEditor
+          open={editorOpen}
+          onOpenChange={setEditorOpen}
+          initialRequirementType={requirementType}
+        />
+      )}
 
       {result && (
         <TicketResultPanel

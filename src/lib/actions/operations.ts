@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "@/lib/api-client";
 import { requireAuthSession, requirePermission } from "@/lib/session";
 import type { ProjectStatus } from "@/lib/domain-types";
 
@@ -187,6 +187,8 @@ import type {
   GenerateTicketsResponse,
   GitHubRepoDetails,
   RequirementTypeKey,
+  TicketTaskBlueprint,
+  TicketTemplateDefinition,
 } from "@/lib/services/operations";
 
 export async function saveGitHubPatAction(token: string) {
@@ -766,6 +768,60 @@ export async function generateTemplateTicketsAction(input: {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to generate tickets from template",
+    };
+  }
+}
+
+export async function getTicketTemplatesAction() {
+  try {
+    const session = await requirePermission("integration:write");
+    const templates = await apiGet<TicketTemplateDefinition[]>(
+      "/tickets/templates",
+      session.accessToken
+    );
+    return { ok: true as const, templates };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load ticket templates",
+    };
+  }
+}
+
+export async function saveTicketTemplateAction(
+  requirementType: RequirementTypeKey,
+  tasks: TicketTaskBlueprint[]
+) {
+  try {
+    const session = await requirePermission("integration:write");
+    const template = await apiPut<TicketTemplateDefinition>(
+      `/tickets/templates/${requirementType}`,
+      { tasks },
+      session.accessToken
+    );
+    revalidatePath("/tickets");
+    return { ok: true as const, template };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to save ticket template",
+    };
+  }
+}
+
+export async function resetTicketTemplateAction(requirementType: RequirementTypeKey) {
+  try {
+    const session = await requirePermission("integration:write");
+    const template = await apiDelete<TicketTemplateDefinition>(
+      `/tickets/templates/${requirementType}`,
+      session.accessToken
+    );
+    revalidatePath("/tickets");
+    return { ok: true as const, template };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to reset ticket template",
     };
   }
 }

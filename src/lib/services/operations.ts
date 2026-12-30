@@ -531,6 +531,25 @@ export type RequirementTypeKey =
   | 'INTEGRATION'
   | 'UX_UI';
 
+export type TicketTaskLayer = 'BE' | 'FE' | 'QA';
+
+export interface TicketTaskBlueprint {
+  layer: TicketTaskLayer;
+  titlePattern: string;
+  descriptionPattern: string;
+  effort: number;
+  tags: string[];
+}
+
+export interface TicketTemplateDefinition {
+  requirementType: RequirementTypeKey;
+  label: string;
+  defaultTasks: TicketTaskBlueprint[];
+  tasks: TicketTaskBlueprint[];
+  isCustomized: boolean;
+  updatedAt: string | null;
+}
+
 export interface GenerateTicketsResponse {
   model: string;
   analysis: {
