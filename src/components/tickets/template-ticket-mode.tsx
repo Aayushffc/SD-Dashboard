@@ -35,13 +35,6 @@ const REQUIREMENT_TYPES: { value: RequirementTypeKey; label: string }[] = [
   { value: "UX_UI", label: "UX / UI" },
 ];
 
-const PRIORITIES: { value: number; label: string }[] = [
-  { value: 1, label: "P1 · Critical" },
-  { value: 2, label: "P2 · High" },
-  { value: 3, label: "P3 · Medium" },
-  { value: 4, label: "P4 · Low" },
-];
-
 export function TemplateTicketMode({
   projects,
   azureConnections,
@@ -58,8 +51,6 @@ export function TemplateTicketMode({
   const [description, setDescription] = useState("");
   const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
-  const [priority, setPriority] = useState(2);
-  const [requirementCode, setRequirementCode] = useState("");
 
   const initialProj = projects[0] ?? null;
   const [selectedProjectId, setSelectedProjectId] = useState(initialProj?.id ?? "");
@@ -98,9 +89,7 @@ export function TemplateTicketMode({
         title,
         description,
         requirementType,
-        priority,
         acceptanceCriteria,
-        requirementCode: requirementCode.trim() || undefined,
         projectId: selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
@@ -247,7 +236,7 @@ export function TemplateTicketMode({
                       {REQUIREMENT_TYPES.find((t) => t.value === requirementType)?.label} blueprint
                     </span>
                     <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                      Edit tasks, variables & effort
+                      Edit Epic, Feature, Story &amp; tasks
                     </span>
                   </span>
                 </span>
@@ -257,40 +246,6 @@ export function TemplateTicketMode({
               </button>
             )}
 
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="template-requirement-code" className="text-xs text-muted-foreground">
-                Requirement Code (optional)
-              </Label>
-              <Input
-                id="template-requirement-code"
-                value={requirementCode}
-                onChange={(e) => setRequirementCode(e.target.value)}
-                placeholder="e.g. REQ-101"
-                className="h-9 bg-card font-mono text-xs"
-              />
-              <p className="text-[11px] leading-snug text-muted-foreground">
-                Short reference used in ticket tags and {"{{code}}"} (defaults to REQ).
-              </p>
-            </div>
-
-            <div className="min-w-0 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Priority</Label>
-              <Select
-                value={String(priority)}
-                onValueChange={(v) => setPriority(Number(v))}
-              >
-                <SelectTrigger className="h-9 w-full min-w-0 bg-card text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PRIORITIES.map((p) => (
-                    <SelectItem key={p.value} value={String(p.value)}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
           </div>
 
           <TicketWorkspaceContext
@@ -304,9 +259,9 @@ export function TemplateTicketMode({
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             Output always follows Epic → Feature → Story → Tasks. Each requirement type uses its
-            saved Backend, Frontend, and QA task blueprint (Frontend tasks are always required).
-            Deterministic, no AI model, and generated tickets can still be edited, exported as CSV,
-            or pushed to Azure DevOps like AI-generated tickets.
+            saved Epic, Feature, Story, and Backend / Frontend / QA task blueprint (Frontend tasks
+            are always required). Deterministic, no AI model, and generated tickets can still be
+            edited, exported as CSV, or pushed to Azure DevOps like AI-generated tickets.
           </p>
         </div>
       </form>

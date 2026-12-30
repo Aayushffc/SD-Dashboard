@@ -176,7 +176,7 @@ import type {
   DiscoveredAzureProject,
   GenerateTicketsResponse,
   RequirementTypeKey,
-  TicketTaskBlueprint,
+  TicketTemplateBlueprint,
   TicketTemplateDefinition,
 } from "@/lib/services/operations";
 
@@ -787,9 +787,7 @@ export async function generateTemplateTicketsAction(input: {
   title: string;
   description: string;
   requirementType: RequirementTypeKey;
-  priority: number;
   acceptanceCriteria?: string;
-  requirementCode?: string;
   projectId?: string | null;
   azureConnectionId?: string | null;
 }) {
@@ -827,13 +825,13 @@ export async function getTicketTemplatesAction() {
 
 export async function saveTicketTemplateAction(
   requirementType: RequirementTypeKey,
-  tasks: TicketTaskBlueprint[]
+  blueprint: TicketTemplateBlueprint
 ) {
   try {
     const session = await requirePermission("integration:write");
     const template = await apiPut<TicketTemplateDefinition>(
       `/tickets/templates/${requirementType}`,
-      { tasks },
+      blueprint,
       session.accessToken
     );
     revalidatePath("/tickets");

@@ -541,11 +541,23 @@ export interface TicketTaskBlueprint {
   tags: string[];
 }
 
+export interface TicketHierarchyBlueprint {
+  titlePattern: string;
+  descriptionPattern: string;
+}
+
+export interface TicketTemplateBlueprint {
+  epic: TicketHierarchyBlueprint;
+  feature: TicketHierarchyBlueprint;
+  story: TicketHierarchyBlueprint;
+  tasks: TicketTaskBlueprint[];
+}
+
 export interface TicketTemplateDefinition {
   requirementType: RequirementTypeKey;
   label: string;
-  defaultTasks: TicketTaskBlueprint[];
-  tasks: TicketTaskBlueprint[];
+  defaultBlueprint: TicketTemplateBlueprint;
+  blueprint: TicketTemplateBlueprint;
   isCustomized: boolean;
   updatedAt: string | null;
 }

@@ -38,8 +38,9 @@ import {
 } from "@/lib/actions/operations";
 import type {
   RequirementTypeKey,
-  TicketTaskBlueprint,
+  TicketHierarchyBlueprint,
   TicketTaskLayer,
+  TicketTemplateBlueprint,
   TicketTemplateDefinition,
 } from "@/lib/services/operations";
 import { cn } from "@/lib/utils";
@@ -63,10 +64,38 @@ const LAYER_META: Record<TicketTaskLayer, { label: string; triggerClass: string 
   },
 };
 
+type HierarchyDraftKey = "epic" | "feature" | "story";
+
+const HIERARCHY_LAYERS: {
+  key: HierarchyDraftKey;
+  label: string;
+  hint: string;
+  pillClass: string;
+}[] = [
+  {
+    key: "epic",
+    label: "Epic",
+    hint: "Top-level outcome",
+    pillClass: "border-brand/20 bg-brand/10 text-brand-text",
+  },
+  {
+    key: "feature",
+    label: "Feature",
+    hint: "Groups the story",
+    pillClass: "border-status-info/20 bg-status-info/10 text-status-info",
+  },
+  {
+    key: "story",
+    label: "User Story",
+    hint: "Deliverable value",
+    pillClass: "border-status-success/20 bg-status-success/10 text-status-success",
+  },
+];
+
 const VARIABLE_HINTS: { token: string; label: string }[] = [
   { token: "{{title}}", label: "Title" },
   { token: "{{description}}", label: "Description / scope" },
-  { token: "{{code}}", label: "Code (REQ-101 or REQ)" },
+  { token: "{{code}}", label: "Code (defaults to REQ)" },
 ];
 
 interface TaskDraft {
@@ -77,16 +106,49 @@ interface TaskDraft {
   tags: string;
 }
 
-type DraftMap = Partial<Record<RequirementTypeKey, TaskDraft[]>>;
+interface WorkItemDraft {
+  titlePattern: string;
+  descriptionPattern: string;
+}
 
-function toDraft(tasks: TicketTaskBlueprint[]): TaskDraft[] {
-  return tasks.map((task) => ({
-    layer: task.layer,
-    titlePattern: task.titlePattern,
-    descriptionPattern: task.descriptionPattern,
-    effort: task.effort,
-    tags: task.tags.join(", "),
-  }));
+interface BlueprintDraft {
+  epic: WorkItemDraft;
+  feature: WorkItemDraft;
+  story: WorkItemDraft;
+  tasks: TaskDraft[];
+}
+
+type DraftMap = Partial<Record<RequirementTypeKey, BlueprintDraft>>;
+
+function emptyBlueprintDraft(): BlueprintDraft {
+  return {
+    epic: { titlePattern: "", descriptionPattern: "" },
+    feature: { titlePattern: "", descriptionPattern: "" },
+    story: { titlePattern: "", descriptionPattern: "" },
+    tasks: [],
+  };
+}
+
+function hierarchyToDraft(item: TicketHierarchyBlueprint): WorkItemDraft {
+  return {
+    titlePattern: item.titlePattern,
+    descriptionPattern: item.descriptionPattern,
+  };
+}
+
+function toDraft(blueprint: TicketTemplateBlueprint): BlueprintDraft {
+  return {
+    epic: hierarchyToDraft(blueprint.epic),
+    feature: hierarchyToDraft(blueprint.feature),
+    story: hierarchyToDraft(blueprint.story),
+    tasks: blueprint.tasks.map((task) => ({
+      layer: task.layer,
+      titlePattern: task.titlePattern,
+      descriptionPattern: task.descriptionPattern,
+      effort: task.effort,
+      tags: task.tags.join(", "),
+    })),
+  };
 }
 
 function parseTags(raw: string): string[] {
@@ -96,29 +158,65 @@ function parseTags(raw: string): string[] {
     .filter(Boolean);
 }
 
-function toPayload(drafts: TaskDraft[]): TicketTaskBlueprint[] {
-  return drafts.map((draft) => ({
-    layer: draft.layer,
-    titlePattern: draft.titlePattern.trim(),
-    descriptionPattern: draft.descriptionPattern.trim(),
-    effort: draft.effort,
-    tags: parseTags(draft.tags),
-  }));
+function hierarchyToPayload(item: WorkItemDraft): TicketHierarchyBlueprint {
+  return {
+    titlePattern: item.titlePattern.trim(),
+    descriptionPattern: item.descriptionPattern.trim(),
+  };
 }
 
-function sameDrafts(drafts: TaskDraft[], tasks: TicketTaskBlueprint[]): boolean {
-  if (drafts.length !== tasks.length) return false;
-  return drafts.every(
-    (draft, index) =>
-      draft.layer === tasks[index].layer &&
-      draft.titlePattern === tasks[index].titlePattern &&
-      draft.descriptionPattern === tasks[index].descriptionPattern &&
-      draft.effort === tasks[index].effort &&
-      draft.tags === tasks[index].tags.join(", "),
+function toPayload(draft: BlueprintDraft): TicketTemplateBlueprint {
+  return {
+    epic: hierarchyToPayload(draft.epic),
+    feature: hierarchyToPayload(draft.feature),
+    story: hierarchyToPayload(draft.story),
+    tasks: draft.tasks.map((task) => ({
+      layer: task.layer,
+      titlePattern: task.titlePattern.trim(),
+      descriptionPattern: task.descriptionPattern.trim(),
+      effort: task.effort,
+      tags: parseTags(task.tags),
+    })),
+  };
+}
+
+function sameHierarchyDraft(draft: WorkItemDraft, item: TicketHierarchyBlueprint): boolean {
+  return (
+    draft.titlePattern === item.titlePattern &&
+    draft.descriptionPattern === item.descriptionPattern
   );
 }
 
-function validationMessageFor(tasks: TaskDraft[]): string | null {
+function sameDrafts(draft: BlueprintDraft, blueprint: TicketTemplateBlueprint): boolean {
+  if (
+    !sameHierarchyDraft(draft.epic, blueprint.epic) ||
+    !sameHierarchyDraft(draft.feature, blueprint.feature) ||
+    !sameHierarchyDraft(draft.story, blueprint.story)
+  ) {
+    return false;
+  }
+  if (draft.tasks.length !== blueprint.tasks.length) return false;
+  return draft.tasks.every(
+    (task, index) =>
+      task.layer === blueprint.tasks[index].layer &&
+      task.titlePattern === blueprint.tasks[index].titlePattern &&
+      task.descriptionPattern === blueprint.tasks[index].descriptionPattern &&
+      task.effort === blueprint.tasks[index].effort &&
+      task.tags === blueprint.tasks[index].tags.join(", "),
+  );
+}
+
+function validationMessageFor(draft: BlueprintDraft): string | null {
+  const hierarchy = [draft.epic, draft.feature, draft.story];
+  if (
+    hierarchy.some(
+      (item) =>
+        item.titlePattern.trim().length < 3 || item.descriptionPattern.trim().length < 3,
+    )
+  ) {
+    return "Use a title and description of at least 3 characters for Epic, Feature & Story.";
+  }
+  const { tasks } = draft;
   if (tasks.length === 0) return "Add at least one task.";
   if (tasks.length > 12) return "A template can have at most 12 tasks.";
   if (!tasks.some((task) => task.layer === "FE")) return "Template must include at least one FE task.";
@@ -174,7 +272,10 @@ export function TicketTemplateEditor({
       setTemplates(res.templates);
       setDrafts(
         Object.fromEntries(
-          res.templates.map((template) => [template.requirementType, toDraft(template.tasks)]),
+          res.templates.map((template) => [
+            template.requirementType,
+            toDraft(template.blueprint),
+          ]),
         ) as DraftMap,
       );
       setLoading(false);
@@ -199,7 +300,7 @@ export function TicketTemplateEditor({
   }
 
   const activeTemplate = templates.find((template) => template.requirementType === activeType);
-  const activeDraft = drafts[activeType] ?? [];
+  const activeDraft = drafts[activeType] ?? emptyBlueprintDraft();
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
@@ -208,7 +309,7 @@ export function TicketTemplateEditor({
       pendingFocusRef.current = null;
       return;
     }
-    if (pending.index >= activeDraft.length) return;
+    if (pending.index >= activeDraft.tasks.length) return;
     pendingFocusRef.current = null;
     const frame = window.requestAnimationFrame(() => {
       const card = document.getElementById(`ticket-task-card-${pending.index}`);
@@ -221,7 +322,7 @@ export function TicketTemplateEditor({
       setFlashTask({ type: pending.type, index: pending.index });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeDraft.length, activeType]);
+  }, [activeDraft.tasks.length, activeType]);
 
   useEffect(() => {
     if (!flashTask) return;
@@ -229,40 +330,55 @@ export function TicketTemplateEditor({
     return () => window.clearTimeout(timer);
   }, [flashTask]);
 
-  const activeDirty = activeTemplate ? !sameDrafts(activeDraft, activeTemplate.tasks) : false;
+  const activeDirty = activeTemplate ? !sameDrafts(activeDraft, activeTemplate.blueprint) : false;
   const validationMessage = validationMessageFor(activeDraft);
   const pending = saving || resetting;
   const canSave = Boolean(activeTemplate) && activeDirty && !validationMessage && !pending;
 
-  function updateActiveDraft(updater: (tasks: TaskDraft[]) => TaskDraft[]) {
+  function updateActiveDraft(updater: (draft: BlueprintDraft) => BlueprintDraft) {
     setDrafts((prev) => ({
       ...prev,
-      [activeType]: updater(prev[activeType] ?? []),
+      [activeType]: updater(prev[activeType] ?? emptyBlueprintDraft()),
     }));
   }
 
+  function updateHierarchy(layer: HierarchyDraftKey, patch: Partial<WorkItemDraft>) {
+    updateActiveDraft((draft) => {
+      if (layer === "epic") return { ...draft, epic: { ...draft.epic, ...patch } };
+      if (layer === "feature") return { ...draft, feature: { ...draft.feature, ...patch } };
+      return { ...draft, story: { ...draft.story, ...patch } };
+    });
+  }
+
   function updateTask(index: number, patch: Partial<TaskDraft>) {
-    updateActiveDraft((tasks) =>
-      tasks.map((task, i) => (i === index ? { ...task, ...patch } : task)),
-    );
+    updateActiveDraft((draft) => ({
+      ...draft,
+      tasks: draft.tasks.map((task, i) => (i === index ? { ...task, ...patch } : task)),
+    }));
   }
 
   function addTask() {
-    pendingFocusRef.current = { type: activeType, index: activeDraft.length };
-    updateActiveDraft((tasks) => [
-      ...tasks,
-      {
-        layer: "FE",
-        titlePattern: "New task for {{title}}",
-        descriptionPattern: "Describe this task for {{title}}.\n\nScope: {{description}}",
-        effort: 2,
-        tags: "",
-      },
-    ]);
+    pendingFocusRef.current = { type: activeType, index: activeDraft.tasks.length };
+    updateActiveDraft((draft) => ({
+      ...draft,
+      tasks: [
+        ...draft.tasks,
+        {
+          layer: "FE",
+          titlePattern: "New task for {{title}}",
+          descriptionPattern: "Describe this task for {{title}}.\n\nScope: {{description}}",
+          effort: 2,
+          tags: "",
+        },
+      ],
+    }));
   }
 
   function removeTask(index: number) {
-    updateActiveDraft((tasks) => tasks.filter((_, i) => i !== index));
+    updateActiveDraft((draft) => ({
+      ...draft,
+      tasks: draft.tasks.filter((_, i) => i !== index),
+    }));
   }
 
   async function handleSave() {
@@ -281,7 +397,7 @@ export function TicketTemplateEditor({
     );
     setDrafts((prev) => ({
       ...prev,
-      [activeType]: toDraft(res.template.tasks),
+      [activeType]: toDraft(res.template.blueprint),
     }));
     toast.success(`${res.template.label} template saved.`);
   }
@@ -302,7 +418,7 @@ export function TicketTemplateEditor({
     );
     setDrafts((prev) => ({
       ...prev,
-      [activeType]: toDraft(res.template.tasks),
+      [activeType]: toDraft(res.template.blueprint),
     }));
     toast.success(`${res.template.label} template reset to default.`);
   }
@@ -326,7 +442,8 @@ export function TicketTemplateEditor({
                 Ticket templates
               </DialogTitle>
               <DialogDescription className="text-xs">
-                Customize the tasks generated for each requirement type.
+                Customize the Epic, Feature, User Story, and task blueprints for each requirement
+                type.
               </DialogDescription>
             </div>
           </div>
@@ -340,7 +457,7 @@ export function TicketTemplateEditor({
             {REQUIREMENT_TYPES.map((type) => {
               const template = templates.find((item) => item.requirementType === type.value);
               const draft = drafts[type.value];
-              const dirty = Boolean(template && draft && !sameDrafts(draft, template.tasks));
+              const dirty = Boolean(template && draft && !sameDrafts(draft, template.blueprint));
               const active = activeType === type.value;
               return (
                 <button
@@ -417,41 +534,28 @@ export function TicketTemplateEditor({
                         {activeTemplate.label}
                       </h3>
                       <span className="text-[11px] text-muted-foreground">
-                        {activeDraft.length} task{activeDraft.length === 1 ? "" : "s"} · Frontend
-                        required
+                        {activeDraft.tasks.length} task{activeDraft.tasks.length === 1 ? "" : "s"} ·
+                        Frontend required
                       </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {activeTemplate.isCustomized && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={pending}
-                        onClick={() => void handleReset()}
-                        className="h-8 rounded-lg text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        {resetting ? (
-                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                        )}
-                        Reset to default
-                      </Button>
-                    )}
+                  {activeTemplate.isCustomized && (
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
-                      onClick={addTask}
+                      variant="ghost"
                       disabled={pending}
-                      className="h-8 rounded-lg bg-card text-xs"
+                      onClick={() => void handleReset()}
+                      className="h-8 rounded-lg text-xs text-muted-foreground hover:text-foreground"
                     >
-                      <Plus className="mr-1.5 h-3.5 w-3.5" />
-                      Add task
+                      {resetting ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Reset to default
                     </Button>
-                  </div>
+                  )}
                 </div>
 
                 <div
@@ -472,166 +576,258 @@ export function TicketTemplateEditor({
                   ))}
                 </div>
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 pb-5">
-                  {activeDraft.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/10 text-brand-text">
-                        <Plus className="h-4 w-4" />
-                      </span>
-                      <div>
-                        <p className="text-[13px] font-medium text-foreground">No tasks yet</p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Add at least one Frontend task to save this blueprint.
-                        </p>
-                      </div>
-                      <Button type="button" size="sm" variant="outline" onClick={addTask}>
-                        <Plus className="mr-1.5 h-3.5 w-3.5" />
-                        Add task
-                      </Button>
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-5">
+                  <section className="space-y-2.5">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                        Hierarchy templates
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Epic → Feature → User Story. Tasks attach under the User Story.
+                      </p>
                     </div>
-                  ) : (
-                    activeDraft.map((task, index) => (
-                      <div
-                        key={index}
-                        id={`ticket-task-card-${index}`}
-                        className={cn(
-                          "space-y-3 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all",
-                          flashTask?.type === activeType && flashTask.index === index
-                            ? "border-brand/50 bg-brand/[0.03] ring-2 ring-brand/20"
-                            : "border-border hover:border-foreground/15",
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-[11px] font-semibold text-muted-foreground">
-                            {index + 1}
-                          </span>
-                          <Select
-                            value={task.layer}
-                            onValueChange={(value) =>
-                              updateTask(index, { layer: value as TicketTaskLayer })
-                            }
-                          >
-                            <SelectTrigger
+                    <div className="grid gap-3 lg:grid-cols-3">
+                      {HIERARCHY_LAYERS.map(({ key, label, hint, pillClass }) => (
+                        <div
+                          key={key}
+                          className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
                               className={cn(
-                                "h-8 w-[132px] rounded-lg text-xs font-semibold",
-                                LAYER_META[task.layer].triggerClass,
+                                "shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wide",
+                                pillClass,
                               )}
                             >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="BE">{LAYER_META.BE.label}</SelectItem>
-                              <SelectItem value="FE">{LAYER_META.FE.label}</SelectItem>
-                              <SelectItem value="QA">{LAYER_META.QA.label}</SelectItem>
-                            </SelectContent>
-                          </Select>
-
-                          <div className="ml-auto flex items-center gap-1.5">
-                            <div
-                              title="Estimated effort points stored on the generated task ticket"
-                              className="flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-background"
-                            >
-                              <span className="px-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                                Pts
-                              </span>
-                              <input
-                                aria-label="Effort points"
-                                type="number"
-                                min={1}
-                                max={40}
-                                value={task.effort}
-                                onChange={(e) =>
-                                  updateTask(index, {
-                                    effort: Math.max(
-                                      1,
-                                      Math.min(40, Number(e.target.value) || 1),
-                                    ),
-                                  })
-                                }
-                                className="h-full w-11 border-l border-border/70 bg-transparent px-1 text-center text-xs font-semibold text-foreground outline-none [appearance:textfield] focus:bg-muted/40 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                              />
-                            </div>
-                            <Button
-                              type="button"
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="Remove task"
-                              onClick={() => removeTask(index)}
-                              className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                              {label}
+                            </span>
+                            <span className="truncate text-[11px] text-muted-foreground">
+                              {hint}
+                            </span>
                           </div>
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px]">
-                          <div className="min-w-0 space-y-1.5">
+                          <div className="space-y-1.5">
                             <Label
-                              htmlFor={`ticket-task-title-${index}`}
+                              htmlFor={`ticket-${key}-title`}
                               className="text-[11px] font-medium text-muted-foreground"
                             >
                               Title template
                             </Label>
                             <Input
-                              id={`ticket-task-title-${index}`}
-                              value={task.titlePattern}
+                              id={`ticket-${key}-title`}
+                              value={activeDraft[key].titlePattern}
                               onChange={(e) =>
-                                updateTask(index, { titlePattern: e.target.value })
+                                updateHierarchy(key, { titlePattern: e.target.value })
                               }
-                              placeholder="e.g. Build UI for {{title}}"
+                              placeholder="{{title}}"
                               className="h-9 rounded-lg bg-background text-sm"
                             />
                           </div>
-                          <div className="min-w-0 space-y-1.5">
+                          <div className="space-y-1.5">
                             <Label
-                              htmlFor={`ticket-task-tags-${index}`}
+                              htmlFor={`ticket-${key}-description`}
                               className="text-[11px] font-medium text-muted-foreground"
                             >
-                              Tags
+                              Description template
                             </Label>
-                            <Input
-                              id={`ticket-task-tags-${index}`}
-                              value={task.tags}
-                              onChange={(e) => updateTask(index, { tags: e.target.value })}
-                              placeholder="frontend, ui"
-                              className="h-9 rounded-lg bg-background text-xs"
+                            <Textarea
+                              id={`ticket-${key}-description`}
+                              rows={3}
+                              value={activeDraft[key].descriptionPattern}
+                              onChange={(e) =>
+                                updateHierarchy(key, { descriptionPattern: e.target.value })
+                              }
+                              placeholder="{{description}}"
+                              className="min-h-[72px] resize-y rounded-lg bg-background text-xs leading-relaxed"
                             />
                           </div>
                         </div>
+                      ))}
+                    </div>
+                  </section>
 
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor={`ticket-task-description-${index}`}
-                            className="text-[11px] font-medium text-muted-foreground"
-                          >
-                            Description template
-                          </Label>
-                          <Textarea
-                            id={`ticket-task-description-${index}`}
-                            rows={2}
-                            value={task.descriptionPattern}
-                            onChange={(e) =>
-                              updateTask(index, { descriptionPattern: e.target.value })
-                            }
-                            placeholder="e.g. Implement the UI for {{title}}.\n\nScope: {{description}}"
-                            className="min-h-[64px] rounded-lg bg-background text-xs leading-relaxed"
-                          />
-                        </div>
+                  <section className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                          Tasks
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          Backend, Frontend, and QA tasks generated under the User Story.
+                        </p>
                       </div>
-                    ))
-                  )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={addTask}
+                        disabled={pending}
+                        className="h-8 rounded-lg bg-card text-xs"
+                      >
+                        <Plus className="mr-1.5 h-3.5 w-3.5" />
+                        Add task
+                      </Button>
+                    </div>
 
-                  {activeDraft.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={addTask}
-                      disabled={pending}
-                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add another task
-                    </button>
-                  )}
+                    {activeDraft.tasks.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/10 text-brand-text">
+                          <Plus className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <p className="text-[13px] font-medium text-foreground">No tasks yet</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Add at least one Frontend task to save this blueprint.
+                          </p>
+                        </div>
+                        <Button type="button" size="sm" variant="outline" onClick={addTask}>
+                          <Plus className="mr-1.5 h-3.5 w-3.5" />
+                          Add task
+                        </Button>
+                      </div>
+                    ) : (
+                      activeDraft.tasks.map((task, index) => (
+                        <div
+                          key={index}
+                          id={`ticket-task-card-${index}`}
+                          className={cn(
+                            "space-y-3 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all",
+                            flashTask?.type === activeType && flashTask.index === index
+                              ? "border-brand/50 bg-brand/[0.03] ring-2 ring-brand/20"
+                              : "border-border hover:border-foreground/15",
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-[11px] font-semibold text-muted-foreground">
+                              {index + 1}
+                            </span>
+                            <Select
+                              value={task.layer}
+                              onValueChange={(value) =>
+                                updateTask(index, { layer: value as TicketTaskLayer })
+                              }
+                            >
+                              <SelectTrigger
+                                className={cn(
+                                  "h-8 w-[132px] rounded-lg text-xs font-semibold",
+                                  LAYER_META[task.layer].triggerClass,
+                                )}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="BE">{LAYER_META.BE.label}</SelectItem>
+                                <SelectItem value="FE">{LAYER_META.FE.label}</SelectItem>
+                                <SelectItem value="QA">{LAYER_META.QA.label}</SelectItem>
+                              </SelectContent>
+                            </Select>
+
+                            <div className="ml-auto flex items-center gap-1.5">
+                              <div
+                                title="Estimated effort points stored on the generated task ticket"
+                                className="flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-background"
+                              >
+                                <span className="px-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                  Pts
+                                </span>
+                                <input
+                                  aria-label="Effort points"
+                                  type="number"
+                                  min={1}
+                                  max={40}
+                                  value={task.effort}
+                                  onChange={(e) =>
+                                    updateTask(index, {
+                                      effort: Math.max(
+                                        1,
+                                        Math.min(40, Number(e.target.value) || 1),
+                                      ),
+                                    })
+                                  }
+                                  className="h-full w-11 border-l border-border/70 bg-transparent px-1 text-center text-xs font-semibold text-foreground outline-none [appearance:textfield] focus:bg-muted/40 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="Remove task"
+                                onClick={() => removeTask(index)}
+                                className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px]">
+                            <div className="min-w-0 space-y-1.5">
+                              <Label
+                                htmlFor={`ticket-task-title-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                Title template
+                              </Label>
+                              <Input
+                                id={`ticket-task-title-${index}`}
+                                value={task.titlePattern}
+                                onChange={(e) =>
+                                  updateTask(index, { titlePattern: e.target.value })
+                                }
+                                placeholder="e.g. Build UI for {{title}}"
+                                className="h-9 rounded-lg bg-background text-sm"
+                              />
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label
+                                htmlFor={`ticket-task-tags-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                Tags
+                              </Label>
+                              <Input
+                                id={`ticket-task-tags-${index}`}
+                                value={task.tags}
+                                onChange={(e) => updateTask(index, { tags: e.target.value })}
+                                placeholder="frontend, ui"
+                                className="h-9 rounded-lg bg-background text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label
+                              htmlFor={`ticket-task-description-${index}`}
+                              className="text-[11px] font-medium text-muted-foreground"
+                            >
+                              Description template
+                            </Label>
+                            <Textarea
+                              id={`ticket-task-description-${index}`}
+                              rows={2}
+                              value={task.descriptionPattern}
+                              onChange={(e) =>
+                                updateTask(index, { descriptionPattern: e.target.value })
+                              }
+                              placeholder="e.g. Implement the UI for {{title}}.\n\nScope: {{description}}"
+                              className="min-h-[64px] rounded-lg bg-background text-xs leading-relaxed"
+                            />
+                          </div>
+                        </div>
+                      ))
+                    )}
+
+                    {activeDraft.tasks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={addTask}
+                        disabled={pending}
+                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add another task
+                      </button>
+                    )}
+                  </section>
                 </div>
               </>
             ) : null}
