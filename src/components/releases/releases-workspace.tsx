@@ -53,6 +53,7 @@ import {
   fetchLatestMergedPrAction,
   fetchRepoRefsAction,
   searchChangelogAction,
+  syncGitHubReleasesToDashboardAction,
   updateRepoAutomationAction,
 } from "@/lib/actions/releases";
 import type {
@@ -152,15 +153,13 @@ export function ReleasesWorkspace({
   const [changelogSearch, setChangelogSearch] = useState("");
   const [changelogItems, setChangelogItems] = useState<ReleaseSummaryItem[] | null>(null);
 
-  // Live GitHub Releases explorer & pagination
-  const [ghReleasesRepoId, setGhReleasesRepoId] = useState(
-    initialData.projects[0]?.repositories?.[0]?.id ?? "",
-  );
+  // Live GitHub Releases explorer & pagination (driven by top WorkspaceScopeBar)
   const [ghReleases, setGhReleases] = useState<GitHubReleaseItem[]>([]);
   const [ghReleasesPage, setGhReleasesPage] = useState(1);
   const [ghReleasesHasMore, setGhReleasesHasMore] = useState(false);
   const [ghReleasesLoadedForRepo, setGhReleasesLoadedForRepo] = useState<string | null>(null);
   const [loadingGhReleases, setLoadingGhReleases] = useState(false);
+  const [syncingGhReleases, setSyncingGhReleases] = useState(false);
   const [loadingMoreBranchPrs, setLoadingMoreBranchPrs] = useState(false);
 
   const activeProject = useMemo(
@@ -172,6 +171,17 @@ export function ReleasesWorkspace({
     () => initialData.repositories.filter((r) => r.projectId === selectedProjectId),
     [initialData.repositories, selectedProjectId],
   );
+
+  const activeGhRepo = useMemo(() => {
+    if (selectedRepoId && selectedRepoId !== "ALL") {
+      return (
+        scopedRepositories.find((r) => r.id === selectedRepoId) ??
+        scopedRepositories[0] ??
+        null
+      );
+    }
+    return scopedRepositories[0] ?? null;
+  }, [scopedRepositories, selectedRepoId]);
 
   const activeProjectDestinations = useMemo(
     () => initialData.destinations.filter((d) => d.project?.id === selectedProjectId),
@@ -248,19 +258,35 @@ export function ReleasesWorkspace({
     setSelectedProjectId(pid);
     setChangelogItems(null);
     setEditingRepoId(null);
+    setGhReleases([]);
+    setGhReleasesPage(1);
+    setGhReleasesHasMore(false);
+    setGhReleasesLoadedForRepo(null);
 
     const projRepos = initialData.repositories.filter((r) => r.projectId === pid);
     setSelectedRepoId(projRepos.length > 0 ? "ALL" : "");
     if (projRepos[0]?.id) {
       void ensureRepoRefsLoaded(projRepos[0].id);
+      if (activeTab === "github-releases") {
+        void handleFetchGitHubReleases(projRepos[0].id, false);
+      }
     }
   }
 
   function handleSelectTopRepo(rid: string) {
     setSelectedRepoId(rid);
     setEditingRepoId(null);
+    setGhReleases([]);
+    setGhReleasesPage(1);
+    setGhReleasesHasMore(false);
+    setGhReleasesLoadedForRepo(null);
+    const resolvedRepoId =
+      rid && rid !== "ALL" ? rid : scopedRepositories[0]?.id ?? "";
     if (rid && rid !== "ALL") {
       void ensureRepoRefsLoaded(rid);
+    }
+    if (activeTab === "github-releases" && resolvedRepoId) {
+      void handleFetchGitHubReleases(resolvedRepoId, false);
     }
   }
 
@@ -363,10 +389,7 @@ export function ReleasesWorkspace({
   }
 
   async function handleFetchGitHubReleases(repoIdOverride?: string, append = false) {
-    const activeScopedRepoId = scopedRepositories.some((r) => r.id === ghReleasesRepoId)
-      ? ghReleasesRepoId
-      : scopedRepositories[0]?.id;
-    const targetRepoId = repoIdOverride || activeScopedRepoId;
+    const targetRepoId = repoIdOverride || activeGhRepo?.id;
     if (!targetRepoId) return;
     const nextPage = append ? ghReleasesPage + 1 : 1;
     setLoadingGhReleases(true);
@@ -376,7 +399,6 @@ export function ReleasesWorkspace({
         setFeedback({ type: "error", message: res.error ?? "Failed to fetch GitHub releases." });
         return;
       }
-      setGhReleasesRepoId(targetRepoId);
       setGhReleasesPage(nextPage);
       setGhReleasesHasMore(res.data.hasMore);
       setGhReleasesLoadedForRepo(targetRepoId);
@@ -387,6 +409,33 @@ export function ReleasesWorkspace({
       });
     } finally {
       setLoadingGhReleases(false);
+    }
+  }
+
+  async function handleSyncGitHubReleasesToDashboard() {
+    if (!activeGhRepo) return;
+    setSyncingGhReleases(true);
+    try {
+      const res = await syncGitHubReleasesToDashboardAction(activeGhRepo.id);
+      if (!res.success || !res.data) {
+        setFeedback({
+          type: "error",
+          message: res.error ?? "Failed to sync GitHub releases to Dashboard.",
+        });
+        return;
+      }
+      const { syncedCount, fullName } = res.data;
+      setFeedback({
+        type: "success",
+        message:
+          syncedCount > 0
+            ? `Synced ${syncedCount} GitHub release(s) from ${fullName} into Dashboard Releases.`
+            : `All GitHub releases from ${fullName} are already in Dashboard Releases.`,
+      });
+      router.refresh();
+      await handleFetchGitHubReleases(activeGhRepo.id, false);
+    } finally {
+      setSyncingGhReleases(false);
     }
   }
 
@@ -963,76 +1012,91 @@ export function ReleasesWorkspace({
 
         {/* TAB 3: Synced & Live GitHub Releases */}
         <TabsContent value="github-releases" className="space-y-4">
-          {scopedRepositories.length === 0 ? (
+          {!activeGhRepo ? (
             <EmptySection
               icon={GitBranch}
               title="No GitHub repositories in this project"
-              description="Connect a GitHub repository inside this project to browse its published GitHub releases."
+              description="Connect a GitHub repository inside this project to browse and sync its published GitHub releases."
             />
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-64">
-                    <Select
-                      value={
-                        scopedRepositories.some((r) => r.id === ghReleasesRepoId)
-                          ? ghReleasesRepoId
-                          : scopedRepositories[0]?.id ?? ""
-                      }
-                      onValueChange={(rid) => {
-                        setGhReleasesRepoId(rid);
-                        void handleFetchGitHubReleases(rid, false);
-                      }}
-                    >
-                      <SelectTrigger className="w-full min-w-0 font-mono text-xs [&>span]:truncate">
-                        <SelectValue placeholder="Choose repository" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {scopedRepositories.map((r) => (
-                          <SelectItem key={r.id} value={r.id}>
-                            {r.fullName}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <Badge variant="outline" className="gap-1.5 font-mono text-xs">
+                    <GitBranch className="h-3 w-3 text-muted-foreground" />
+                    {activeGhRepo.fullName}
+                  </Badge>
+                  {selectedRepoId === "ALL" && scopedRepositories.length > 1 && (
+                    <span className="text-xs text-muted-foreground">
+                      Select a repository in the top bar to switch
+                    </span>
+                  )}
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={loadingGhReleases}
-                    onClick={() => void handleFetchGitHubReleases(undefined, false)}
+                    disabled={loadingGhReleases || syncingGhReleases}
+                    onClick={() => void handleFetchGitHubReleases(activeGhRepo.id, false)}
                   >
                     {loadingGhReleases ? (
                       <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                     )}
-                    {ghReleasesLoadedForRepo ? "Refresh Releases" : "Fetch Latest Releases"}
+                    {ghReleasesLoadedForRepo === activeGhRepo.id
+                      ? "Refresh Releases"
+                      : "Fetch Latest Releases"}
                   </Button>
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={syncingGhReleases || loadingGhReleases}
+                      onClick={() => void handleSyncGitHubReleasesToDashboard()}
+                    >
+                      {syncingGhReleases ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Rocket className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Sync to Dashboard
+                    </Button>
+                  )}
                 </div>
-                {ghReleasesLoadedForRepo && (
+                {ghReleasesLoadedForRepo === activeGhRepo.id && (
                   <Badge variant="secondary" className="text-xs">
                     {ghReleases.length} release{ghReleases.length === 1 ? "" : "s"} loaded
                   </Badge>
                 )}
               </div>
 
-              {ghReleasesLoadedForRepo === null ? (
+              {ghReleasesLoadedForRepo !== activeGhRepo.id ? (
                 <EmptySection
                   icon={Rocket}
-                  title="Load releases from GitHub"
-                  description="Fetch your latest published GitHub releases and release notes directly from this repository."
+                  title={`Load releases for ${activeGhRepo.fullName}`}
+                  description="Browse published GitHub releases directly from this repository or sync missing ones into Dashboard Releases."
                   action={
-                    <Button
-                      size="sm"
-                      disabled={loadingGhReleases}
-                      onClick={() => void handleFetchGitHubReleases(undefined, false)}
-                    >
-                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                      Fetch GitHub Releases
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={loadingGhReleases || syncingGhReleases}
+                        onClick={() => void handleFetchGitHubReleases(activeGhRepo.id, false)}
+                      >
+                        <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                        Fetch GitHub Releases
+                      </Button>
+                      {canEdit && (
+                        <Button
+                          size="sm"
+                          disabled={syncingGhReleases || loadingGhReleases}
+                          onClick={() => void handleSyncGitHubReleasesToDashboard()}
+                        >
+                          <Rocket className="mr-1.5 h-3.5 w-3.5" />
+                          Sync to Dashboard
+                        </Button>
+                      )}
+                    </div>
                   }
                 />
               ) : ghReleases.length === 0 ? (

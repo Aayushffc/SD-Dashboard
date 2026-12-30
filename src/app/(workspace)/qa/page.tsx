@@ -10,9 +10,9 @@ import { requireAuthSession } from "@/lib/session";
 async function QaContent({
   searchParams,
 }: {
-  searchParams: Promise<{ projectId?: string; tab?: string }>;
+  searchParams: Promise<{ projectId?: string; repositoryId?: string; tab?: string }>;
 }) {
-  const { projectId, tab } = await searchParams;
+  const { projectId, repositoryId, tab } = await searchParams;
   const session = await requireAuthSession();
   const canWriteQa = hasPermission(session, "qa:write");
 
@@ -38,6 +38,7 @@ async function QaContent({
           data={data}
           canWriteQa={canWriteQa}
           initialProjectId={projectId}
+          initialRepoId={repositoryId}
           initialTab={tab}
         />
       )}
@@ -48,7 +49,7 @@ async function QaContent({
 export default function QaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ projectId?: string; tab?: string }>;
+  searchParams: Promise<{ projectId?: string; repositoryId?: string; tab?: string }>;
 }) {
   return (
     <Suspense fallback={<QaSkeleton />}>

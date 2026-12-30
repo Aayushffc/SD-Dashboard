@@ -20,6 +20,7 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Search,
   Sparkles,
@@ -53,12 +54,13 @@ import {
 import {
   analyzeRepositoryPrAction,
   askRepositoryCodebaseAction,
-  deepIndexGitHubRepoAction,
   dispatchGitHubWorkflowAction,
   fetchGitHubRepoFileAction,
   fetchRepoCommitsAction,
   fetchRepoDocForEditAction,
   fetchRepoPullRequestsAction,
+  fetchRepoSyncStatusAction,
+  fetchRepoWorkflowRunsAction,
   importGitHubRepoDocsAction,
   proposeRepoDocPrAction,
   registerGitHubWebhookAction,
@@ -71,6 +73,7 @@ import {
   fetchGithubCiRunResultsAction,
   ingestGithubCiRunResultsAction,
 } from "@/lib/actions/qa";
+import { fetchGitHubReleasesAction } from "@/lib/actions/releases";
 import { formatRelativeTime } from "@/lib/constants";
 import type {
   AskCodebaseResponse,
@@ -78,6 +81,7 @@ import type {
   GitHubWorkflowDef,
   RepoPullRequestAnalyzed,
 } from "@/lib/services/operations";
+import type { GitHubReleaseItem } from "@/lib/services/releases";
 import type { QaTestRunItem } from "@/lib/services/qa";
 
 interface RepositoryWorkspaceProps {
@@ -97,6 +101,7 @@ const VALID_TABS = new Set([
   "git",
   "testing",
   "workflows",
+  "releases",
   "dependencies",
   "config",
 ]);
@@ -176,20 +181,65 @@ export function RepositoryWorkspace({
   const [hasMoreCommits, setHasMoreCommits] = useState(data.commits.length >= 25);
   const [branchSearch, setBranchSearch] = useState("");
 
+  // Workflow runs pagination state
+  const [remoteRuns, setRemoteRuns] = useState<GitHubRepoWorkspaceData["workflowRuns"] | null>(null);
+  const [runsPage, setRunsPage] = useState(1);
+  const [loadingRuns, setLoadingRuns] = useState(false);
+  const [hasMoreRuns, setHasMoreRuns] = useState(data.workflowRuns.length >= 15);
+
+  // In-workspace GitHub Releases explorer state
+  const [ghReleases, setGhReleases] = useState<GitHubReleaseItem[] | null>(null);
+  const [ghReleasesPage, setGhReleasesPage] = useState(1);
+  const [ghReleasesHasMore, setGhReleasesHasMore] = useState(false);
+  const [loadingGhReleases, setLoadingGhReleases] = useState(false);
+
   // Sync / Config state
   const [queued, setQueued] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{
+    status: "idle" | "syncing" | "completed" | "failed";
+    stage: number;
+    totalStages: number;
+    stageLabel: string;
+    detail: string | null;
+    processedFiles: number;
+    totalFiles: number;
+    discoveredTests: number;
+    error: string | null;
+  } | null>(null);
   const [registeringWebhook, setRegisteringWebhook] = useState(false);
 
   const isIndexingInFlight =
-    queued || data.repository.indexingStatus === "INDEXING";
+    queued ||
+    data.repository.indexingStatus === "INDEXING" ||
+    syncProgress?.status === "syncing";
 
   useEffect(() => {
     if (!isIndexingInFlight) return;
-    const timer = setInterval(() => {
-      router.refresh();
-    }, 3500);
-    return () => clearInterval(timer);
-  }, [isIndexingInFlight, router]);
+    let active = true;
+    const poll = () => {
+      void fetchRepoSyncStatusAction(data.repository.id).then((res) => {
+        if (!active || !res.ok) return;
+        setSyncProgress(res);
+        if (res.status === "completed") {
+          setQueued(false);
+          router.refresh();
+        } else if (res.status === "failed") {
+          setQueued(false);
+          setFeedback({
+            type: "error",
+            message: res.error || "Repository sync failed.",
+          });
+          router.refresh();
+        }
+      });
+    };
+    poll();
+    const timer = setInterval(poll, 1600);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isIndexingInFlight, data.repository.id, router]);
 
   const filteredPrs = useMemo(() => {
     const map = new Map<number, RepoPullRequestAnalyzed>();
@@ -245,6 +295,7 @@ export function RepositoryWorkspace({
   }, [data.branches, branchSearch]);
 
   const displayedCommits = remoteCommits ?? data.commits;
+  const displayedRuns = remoteRuns ?? data.workflowRuns;
 
   async function handleCommitBranchChange(nextBranch: string) {
     setCommitBranch(nextBranch);
@@ -263,8 +314,8 @@ export function RepositoryWorkspace({
     }
   }
 
-  async function handleLoadOlderCommits() {
-    const nextPage = remoteCommits === null ? 2 : commitPage + 1;
+  async function handleCommitPageChange(nextPage: number) {
+    if (nextPage < 1) return;
     setLoadingCommits(true);
     try {
       const res = await fetchRepoCommitsAction(
@@ -276,15 +327,50 @@ export function RepositoryWorkspace({
         setFeedback({ type: "error", message: res.error });
         return;
       }
-      setRemoteCommits((prev) => {
-        const base = prev ?? data.commits;
-        const seen = new Set(base.map((c) => c.sha));
-        return [...base, ...res.commits.filter((c) => !seen.has(c.sha))];
-      });
+      setRemoteCommits(res.commits);
       setCommitPage(nextPage);
       setHasMoreCommits(res.hasMore);
     } finally {
       setLoadingCommits(false);
+    }
+  }
+
+  async function handleWorkflowRunsPageChange(nextPage: number) {
+    if (nextPage < 1) return;
+    setLoadingRuns(true);
+    try {
+      const res = await fetchRepoWorkflowRunsAction(data.repository.id, nextPage, 15);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setRemoteRuns(res.workflowRuns);
+      setRunsPage(nextPage);
+      setHasMoreRuns(res.hasMore);
+    } finally {
+      setLoadingRuns(false);
+    }
+  }
+
+  async function handleFetchRepoReleases(page = 1, append = false) {
+    setLoadingGhReleases(true);
+    try {
+      const res = await fetchGitHubReleasesAction(data.repository.id, page);
+      if (!res.success || !res.data) {
+        setFeedback({
+          type: "error",
+          message: res.error ?? "Failed to fetch GitHub releases",
+        });
+        return;
+      }
+      const fetched = res.data.releases;
+      setGhReleases((prev) =>
+        append && prev ? [...prev, ...fetched] : fetched,
+      );
+      setGhReleasesPage(page);
+      setGhReleasesHasMore(res.data.hasMore);
+    } finally {
+      setLoadingGhReleases(false);
     }
   }
 
@@ -298,30 +384,26 @@ export function RepositoryWorkspace({
       }
       setRemoteCommits(null);
       setCommitPage(1);
+      setRemoteRuns(null);
+      setRunsPage(1);
+      setGhReleases(null);
       if (res.indexingQueued) {
         setQueued(true);
-        setTimeout(() => setQueued(false), 5000);
+        setSyncProgress({
+          status: "syncing",
+          stage: 3,
+          totalStages: 4,
+          stageLabel: "Scanning file tree & extracting code/tests...",
+          detail: null,
+          processedFiles: 0,
+          totalFiles: 0,
+          discoveredTests: 0,
+          error: null,
+        });
       }
       setFeedback({
         type: "success",
-        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) — file tree and test discovery updated.`,
-      });
-    });
-  }
-
-  function handleDeepIndex() {
-    setFeedback(null);
-    startTransition(async () => {
-      const res = await deepIndexGitHubRepoAction(data.repository.id);
-      if (!res.ok) {
-        setFeedback({ type: "error", message: res.error });
-        return;
-      }
-      setQueued(true);
-      setTimeout(() => setQueued(false), 5000);
-      setFeedback({
-        type: "success",
-        message: `Deep indexing queued for ${res.fullName} (AST symbols, doc sections, and AI embeddings).`,
+        message: `Sync started for ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs). Updating files, tests, and search index...`,
       });
     });
   }
@@ -691,11 +773,46 @@ export function RepositoryWorkspace({
               ) : (
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
               )}
-              {isIndexingInFlight ? "Indexing..." : isPending ? "Syncing..." : "Sync"}
+              {isIndexingInFlight || isPending ? "Syncing..." : "Sync"}
             </Button>
           )}
         </div>
       </div>
+
+      {isIndexingInFlight && (
+        <div className="space-y-2 rounded-lg border border-brand/30 bg-brand-muted/30 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-text" />
+              <span className="font-medium text-foreground">
+                Step {Math.max(1, syncProgress?.stage ?? 1)}/{syncProgress?.totalStages ?? 4} ·{" "}
+                {syncProgress?.stageLabel || "Syncing repository..."}
+              </span>
+            </div>
+            {syncProgress?.detail && (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {syncProgress.detail}
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-brand transition-all duration-300"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.max(
+                    15,
+                    Math.round(
+                      ((syncProgress?.stage ?? 1) / (syncProgress?.totalStages ?? 4)) * 100,
+                    ),
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Key Metrics */}
       <MetricStrip
@@ -716,6 +833,7 @@ export function RepositoryWorkspace({
           <TabsTrigger value="git">Commits &amp; Branches</TabsTrigger>
           <TabsTrigger value="testing">Testing</TabsTrigger>
           <TabsTrigger value="workflows">Workflows &amp; CI/CD</TabsTrigger>
+          <TabsTrigger value="releases">Releases</TabsTrigger>
           <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
           <TabsTrigger value="config">Configuration</TabsTrigger>
         </TabsList>
@@ -729,42 +847,16 @@ export function RepositoryWorkspace({
                 <h3 className="text-sm font-semibold text-foreground">
                   Search the Codebase
                 </h3>
-                <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
-                  {data.summary.embeddedChunksCount > 0
-                    ? `Deep Indexed (${data.summary.embeddedChunksCount} chunks)`
-                    : "Fast Sync (filenames & tests)"}
-                </Badge>
               </div>
-              <div className="flex items-center gap-2">
-                {canManageIntegrations && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={isPending || isIndexingInFlight}
-                    onClick={handleDeepIndex}
-                    className="h-7 text-[11px]"
-                  >
-                    {isIndexingInFlight ? (
-                      <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                    ) : (
-                      <Sparkles className="mr-1.5 h-3 w-3" />
-                    )}
-                    {data.summary.embeddedChunksCount > 0
-                      ? "Re-run Deep Index"
-                      : "Deep Index for AI Search"}
-                  </Button>
-                )}
-                {askResult && (
-                  <button
-                    type="button"
-                    onClick={() => setAskResult(null)}
-                    className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    Clear results
-                  </button>
-                )}
-              </div>
+              {askResult && (
+                <button
+                  type="button"
+                  onClick={() => setAskResult(null)}
+                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Clear results
+                </button>
+              )}
             </div>
 
             <form onSubmit={(e) => void handleAskCodebase(e)} className="flex gap-2">
@@ -975,32 +1067,15 @@ export function RepositoryWorkspace({
             </div>
 
             {(() => {
-              const items = data.symbols
-                .filter((s) =>
-                  symbolFilter === "KEY" ? s.kind === "ROUTE" || s.kind === "MODEL" : true,
-                )
-                .slice(0, 80);
+              const items = data.symbols.filter((s) =>
+                symbolFilter === "KEY" ? s.kind === "ROUTE" || s.kind === "MODEL" : true,
+              );
               return items.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                  <span>
-                    {data.symbols.length === 0
-                      ? "Fast Sync keeps source files on GitHub (click any file above to read live). Run Deep Index only if you want AST code items extracted."
-                      : "No matching code items under this filter."}
-                  </span>
-                  {data.symbols.length === 0 && canManageIntegrations && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isPending || isIndexingInFlight}
-                      onClick={handleDeepIndex}
-                      className="h-7 text-[11px]"
-                    >
-                      <Sparkles className="mr-1.5 h-3 w-3" />
-                      Deep Index for AI Search
-                    </Button>
-                  )}
-                </div>
+                <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                  {data.symbols.length === 0
+                    ? "No extracted code items yet. Click Sync above to scan files, code items, and tests."
+                    : "No matching code items under this filter."}
+                </p>
               ) : (
                 <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
                   {items.map((sym) => (
@@ -1468,7 +1543,7 @@ export function RepositoryWorkspace({
               />
             ) : (
               <>
-                <HairlineList>
+                <div className="max-h-96 divide-y divide-border/70 overflow-y-auto rounded-[10px] border border-border bg-card">
                   {displayedCommits.map((c) => (
                     <div key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <div className="min-w-0">
@@ -1482,21 +1557,35 @@ export function RepositoryWorkspace({
                       <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.sha.slice(0, 7)}</span>
                     </div>
                   ))}
-                </HairlineList>
-                {hasMoreCommits && (
-                  <div className="flex justify-center pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={loadingCommits}
-                      onClick={() => void handleLoadOlderCommits()}
-                    >
-                      {loadingCommits && (
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                      )}
-                      Load older commits
-                    </Button>
+                </div>
+                {(commitPage > 1 || hasMoreCommits) && (
+                  <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
+                    <span>Page {commitPage}</span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={loadingCommits || commitPage <= 1}
+                        onClick={() => void handleCommitPageChange(commitPage - 1)}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={loadingCommits || !hasMoreCommits}
+                        onClick={() => void handleCommitPageChange(commitPage + 1)}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        {loadingCommits && (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        )}
+                        Next
+                      </Button>
+                    </div>
                   </div>
                 )}
               </>
@@ -1743,7 +1832,7 @@ export function RepositoryWorkspace({
                           </Button>
                         )}
                         <Link
-                          href={`/qa?projectId=${projectId}&tab=discovered`}
+                          href={`/qa?projectId=${projectId}&repositoryId=${data.repository.id}&tab=discovered`}
                           className="text-[11px] font-medium text-brand-text hover:underline"
                         >
                           Open in QA Workspace →
@@ -1942,11 +2031,20 @@ export function RepositoryWorkspace({
             </div>
           )}
 
-          {data.workflowRuns.length > 0 && (
+          {displayedRuns.length > 0 && (
             <div className="space-y-2">
-              <h4 className="font-semibold text-foreground">Recent Runs ({data.workflowRuns.length})</h4>
-              <HairlineList>
-                {data.workflowRuns.map((run) => (
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold text-foreground">
+                  Recent Runs ({displayedRuns.length})
+                </h4>
+                {(runsPage > 1 || hasMoreRuns) && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Page {runsPage}
+                  </span>
+                )}
+              </div>
+              <div className="max-h-96 divide-y divide-border/70 overflow-y-auto rounded-[10px] border border-border bg-card">
+                {displayedRuns.map((run) => (
                   <div key={run.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0">
                       <a href={run.htmlUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline">
@@ -1954,6 +2052,7 @@ export function RepositoryWorkspace({
                       </a>
                       <p className="text-[11px] text-muted-foreground">
                         {run.branch ?? "branch"} · {run.conclusion ?? run.status}
+                        {run.startedAt ? ` · ${formatRelativeTime(run.startedAt)}` : ""}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -1979,7 +2078,35 @@ export function RepositoryWorkspace({
                     </div>
                   </div>
                 ))}
-              </HairlineList>
+              </div>
+              {(runsPage > 1 || hasMoreRuns) && (
+                <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
+                  <span>Page {runsPage}</span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingRuns || runsPage <= 1}
+                      onClick={() => void handleWorkflowRunsPageChange(runsPage - 1)}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingRuns || !hasMoreRuns}
+                      onClick={() => void handleWorkflowRunsPageChange(runsPage + 1)}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      {loadingRuns && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {selectedRunResults && (
                 <CiRunResultsPanel
@@ -2012,6 +2139,161 @@ export function RepositoryWorkspace({
               )}
             </div>
           )}
+        </TabsContent>
+
+        {/* 8. RELEASES (IN-WORKSPACE) */}
+        <TabsContent value="releases" className="space-y-5 text-xs">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-semibold text-foreground">
+                Synced Releases ({data.releases?.length ?? 0})
+              </h4>
+              <Link
+                href={`/releases?projectId=${projectId}`}
+                className="text-[11px] font-medium text-brand-text hover:underline"
+              >
+                Manage All Releases →
+              </Link>
+            </div>
+            {!data.releases || data.releases.length === 0 ? (
+              <EmptySection
+                icon={Rocket}
+                title="No synced releases yet"
+                description="Click Sync above to import published GitHub releases, or create a release on the Releases page."
+              />
+            ) : (
+              <HairlineList>
+                {data.releases.map((rel) => (
+                  <div
+                    key={rel.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/releases/${rel.id}`}
+                          className="font-semibold text-foreground hover:underline"
+                        >
+                          {rel.name}
+                        </Link>
+                        <Badge variant="secondary" className="font-mono text-[10px]">
+                          v{rel.version}
+                        </Badge>
+                        <Badge variant="outline" className="text-[10px]">
+                          {rel.environment}
+                        </Badge>
+                        <Badge variant="outline" className="text-[10px]">
+                          {rel.status}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {rel.targetTag ? `Tag ${rel.targetTag}` : rel.sourceBranch ?? "main"}
+                        {rel.publishedAt
+                          ? ` · published ${formatRelativeTime(rel.publishedAt)}`
+                          : ` · created ${formatRelativeTime(rel.createdAt)}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" asChild>
+                        <Link href={`/releases/${rel.id}`}>View Notes</Link>
+                      </Button>
+                      {rel.deploymentUrl && (
+                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground" asChild>
+                          <a href={rel.deploymentUrl} target="_blank" rel="noreferrer" title="Open on GitHub">
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </HairlineList>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-semibold text-foreground">Live GitHub Releases</h4>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loadingGhReleases}
+                onClick={() => void handleFetchRepoReleases(1, false)}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                {loadingGhReleases ? (
+                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="mr-1.5 h-3 w-3" />
+                )}
+                {ghReleases === null ? "Fetch from GitHub" : "Refresh"}
+              </Button>
+            </div>
+            {ghReleases === null ? (
+              <p className="rounded-md border border-dashed border-border px-3.5 py-3 text-xs text-muted-foreground">
+                Fetch published GitHub releases &amp; tag changelogs directly inside this workspace.
+              </p>
+            ) : ghReleases.length === 0 ? (
+              <EmptySection
+                icon={Rocket}
+                title="No GitHub releases found"
+                description="This repository has no published GitHub releases yet."
+              />
+            ) : (
+              <>
+                <HairlineList>
+                  {ghReleases.map((rel) => (
+                    <div key={rel.id} className="space-y-1.5 px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={rel.htmlUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold text-foreground hover:underline"
+                          >
+                            {rel.name}
+                          </a>
+                          <Badge variant="secondary" className="font-mono text-[10px]">
+                            {rel.tagName}
+                          </Badge>
+                          {rel.prerelease && (
+                            <Badge variant="outline" className="text-[10px]">
+                              prerelease
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">
+                          {rel.author} · {formatRelativeTime(rel.publishedAt)}
+                        </span>
+                      </div>
+                      {rel.body && (
+                        <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded border border-border/60 bg-muted/20 p-2.5 font-sans text-[11px] leading-relaxed text-muted-foreground">
+                          {rel.body}
+                        </pre>
+                      )}
+                    </div>
+                  ))}
+                </HairlineList>
+                {ghReleasesHasMore && (
+                  <div className="flex justify-center pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingGhReleases}
+                      onClick={() => void handleFetchRepoReleases(ghReleasesPage + 1, true)}
+                      className="h-7 text-[11px]"
+                    >
+                      {loadingGhReleases && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
+                      Load more releases
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </TabsContent>
 
         {/* 8. DEPENDENCIES */}

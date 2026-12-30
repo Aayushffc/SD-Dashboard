@@ -669,6 +669,19 @@ export interface GitHubRepoWorkspaceData extends Omit<GitHubRepoIntelligence, 's
     version: number;
     updatedAt: string;
   }>;
+  releases?: Array<{
+    id: string;
+    name: string;
+    version: string;
+    environment: string;
+    status: string;
+    releaseType: string;
+    sourceBranch: string | null;
+    targetTag: string | null;
+    deploymentUrl: string | null;
+    publishedAt: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface AskCodebaseResponse {
