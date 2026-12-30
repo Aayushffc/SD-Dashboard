@@ -53,6 +53,7 @@ import {
 import {
   analyzeRepositoryPrAction,
   askRepositoryCodebaseAction,
+  deepIndexGitHubRepoAction,
   dispatchGitHubWorkflowAction,
   fetchGitHubRepoFileAction,
   fetchRepoCommitsAction,
@@ -303,7 +304,24 @@ export function RepositoryWorkspace({
       }
       setFeedback({
         type: "success",
-        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) and updated repository index.`,
+        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) — file tree and test discovery updated.`,
+      });
+    });
+  }
+
+  function handleDeepIndex() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await deepIndexGitHubRepoAction(data.repository.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setQueued(true);
+      setTimeout(() => setQueued(false), 5000);
+      setFeedback({
+        type: "success",
+        message: `Deep indexing queued for ${res.fullName} (AST symbols, doc sections, and AI embeddings).`,
       });
     });
   }
@@ -673,7 +691,7 @@ export function RepositoryWorkspace({
               ) : (
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
               )}
-              {isIndexingInFlight ? "Syncing & Indexing..." : isPending ? "Syncing..." : "Sync"}
+              {isIndexingInFlight ? "Indexing..." : isPending ? "Syncing..." : "Sync"}
             </Button>
           )}
         </div>
@@ -711,16 +729,42 @@ export function RepositoryWorkspace({
                 <h3 className="text-sm font-semibold text-foreground">
                   Search the Codebase
                 </h3>
+                <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+                  {data.summary.embeddedChunksCount > 0
+                    ? `Deep Indexed (${data.summary.embeddedChunksCount} chunks)`
+                    : "Fast Sync (filenames & tests)"}
+                </Badge>
               </div>
-              {askResult && (
-                <button
-                  type="button"
-                  onClick={() => setAskResult(null)}
-                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
-                >
-                  Clear results
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {canManageIntegrations && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending || isIndexingInFlight}
+                    onClick={handleDeepIndex}
+                    className="h-7 text-[11px]"
+                  >
+                    {isIndexingInFlight ? (
+                      <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 h-3 w-3" />
+                    )}
+                    {data.summary.embeddedChunksCount > 0
+                      ? "Re-run Deep Index"
+                      : "Deep Index for AI Search"}
+                  </Button>
+                )}
+                {askResult && (
+                  <button
+                    type="button"
+                    onClick={() => setAskResult(null)}
+                    className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Clear results
+                  </button>
+                )}
+              </div>
             </div>
 
             <form onSubmit={(e) => void handleAskCodebase(e)} className="flex gap-2">
@@ -937,9 +981,26 @@ export function RepositoryWorkspace({
                 )
                 .slice(0, 80);
               return items.length === 0 ? (
-                <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                  No matching code items under this filter.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                  <span>
+                    {data.symbols.length === 0
+                      ? "Fast Sync keeps source files on GitHub (click any file above to read live). Run Deep Index only if you want AST code items extracted."
+                      : "No matching code items under this filter."}
+                  </span>
+                  {data.symbols.length === 0 && canManageIntegrations && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending || isIndexingInFlight}
+                      onClick={handleDeepIndex}
+                      className="h-7 text-[11px]"
+                    >
+                      <Sparkles className="mr-1.5 h-3 w-3" />
+                      Deep Index for AI Search
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
                   {items.map((sym) => (

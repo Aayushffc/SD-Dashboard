@@ -370,20 +370,14 @@ export function QaWorkspace({
           {
             label: "Discovered Tests",
             value: projectMetrics.totalDiscovered,
-            hint: `${projectMetrics.skippedCount} skipped · ${projectMetrics.focusedCount} focused`,
           },
           {
             label: "CI Pass Rate",
             value: `${projectMetrics.passRate}%`,
-            hint:
-              projectMetrics.executedAssertions > 0
-                ? `${projectMetrics.passedAssertions}/${projectMetrics.executedAssertions} assertions`
-                : `${projectMetrics.totalRuns} workflow run(s)`,
           },
           {
             label: "CI Runs",
             value: projectMetrics.totalRuns,
-            hint: `${projectMetrics.failingRuns} failing`,
           },
         ]}
       />

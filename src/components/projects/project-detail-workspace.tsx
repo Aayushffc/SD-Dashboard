@@ -1024,7 +1024,7 @@ export function ProjectDetailWorkspace({
               {repoSearchHits && (
                 repoSearchHits.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    No indexed matches found yet. Open a repository above and click <strong>Update Index</strong> first.
+                    No indexed matches found yet. Open a repository above and click <strong>Deep Index for AI Search</strong> first.
                   </p>
                 ) : (
                   <HairlineList>

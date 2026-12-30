@@ -258,6 +258,33 @@ export async function syncGitHubRepoAction(
   }
 }
 
+export async function deepIndexGitHubRepoAction(repositoryId: string) {
+  try {
+    const session = await requirePermission("integration:write");
+    const res = await apiPost<{
+      repositoryId: string;
+      fullName: string;
+      mode: string;
+      deep?: boolean;
+      indexingStatus: string;
+      queued?: boolean;
+    }>(
+      `/github/repos/${repositoryId}/index`,
+      { mode: "full", background: true, deep: true },
+      session.accessToken
+    );
+
+    revalidatePath("/projects", "layout");
+    revalidatePath("/github");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to start deep repository index",
+    };
+  }
+}
+
 export async function fetchRepoPullRequestsAction(
   repositoryId: string,
   page = 1,

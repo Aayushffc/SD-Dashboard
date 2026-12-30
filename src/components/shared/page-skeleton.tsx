@@ -52,10 +52,7 @@ function MetricStripSkeleton({ count = 4 }: { count?: number }) {
       {Array.from({ length: count }).map((_, idx) => (
         <div key={idx} className="space-y-2.5 px-5 py-4">
           <Shimmer className="h-3 w-20" />
-          <div className="flex items-baseline justify-between gap-2">
-            <Shimmer className="h-6 w-12" />
-            <Shimmer className="h-3 w-16" />
-          </div>
+          <Shimmer className="h-6 w-12" />
         </div>
       ))}
     </div>
