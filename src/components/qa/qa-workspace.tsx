@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, ExternalLink, FlaskConical, Loader2, Play, RefreshCw, ScanSearch, Sparkles } from "lucide-react";
+import { Check, Copy, ExternalLink, FlaskConical, Info, Loader2, Play, RefreshCw, ScanSearch, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,11 +43,13 @@ export function QaWorkspace({
   data,
   canWriteQa,
   initialProjectId,
+  initialRepoId,
   initialTab,
 }: {
   data: QaWorkspaceResponse;
   canWriteQa: boolean;
   initialProjectId?: string;
+  initialRepoId?: string;
   initialTab?: string;
 }) {
   const router = useRouter();
@@ -73,9 +75,11 @@ export function QaWorkspace({
     [activeProject],
   );
 
-  const [selectedRepoId, setSelectedRepoId] = useState(
-    projectRepos[0]?.id ?? "",
-  );
+  const defaultRepoId =
+    (initialRepoId && projectRepos.some((r) => r.id === initialRepoId)
+      ? initialRepoId
+      : projectRepos[0]?.id) ?? "";
+  const [selectedRepoId, setSelectedRepoId] = useState(defaultRepoId);
   const activeRepo = useMemo(
     () => projectRepos.find((r) => r.id === selectedRepoId) ?? projectRepos[0] ?? null,
     [projectRepos, selectedRepoId],
@@ -111,33 +115,37 @@ export function QaWorkspace({
 
   const scopedRuns = useMemo(
     () =>
-      data.runs.filter((r) =>
-        activeProject ? r.project?.id === activeProject.id : true,
-      ),
-    [data.runs, activeProject],
+      data.runs.filter((r) => {
+        if (activeProject && r.project?.id !== activeProject.id) return false;
+        if (!activeRepo) return false;
+        return r.repository?.id === activeRepo.id;
+      }),
+    [data.runs, activeProject, activeRepo],
   );
 
   const ingestedGhRunIds = useMemo(
-    () => new Set(data.runs.map((r) => r.githubRunId).filter(Boolean)),
-    [data.runs],
+    () => new Set(scopedRuns.map((r) => r.githubRunId).filter(Boolean)),
+    [scopedRuns],
   );
 
   const unIngestedWorkflowRuns = useMemo(
     () =>
       data.recentWorkflowRuns.filter((wf) => {
         if (activeProject && wf.repository.projectId !== activeProject.id) return false;
+        if (!activeRepo || wf.repositoryId !== activeRepo.id) return false;
         return !ingestedGhRunIds.has(wf.githubRunId);
       }),
-    [data.recentWorkflowRuns, activeProject, ingestedGhRunIds],
+    [data.recentWorkflowRuns, activeProject, activeRepo, ingestedGhRunIds],
   );
 
   const scopedDiscoveredTests = useMemo(
     () =>
       data.discoveredTests.filter((t) => {
         if (activeProject && t.projectId !== activeProject.id) return false;
+        if (!activeRepo || t.repositoryId !== activeRepo.id) return false;
         return true;
       }),
-    [data.discoveredTests, activeProject],
+    [data.discoveredTests, activeProject, activeRepo],
   );
 
   const projectMetrics = useMemo(() => {
@@ -186,10 +194,15 @@ export function QaWorkspace({
 
   function handleSelectRepo(repoId: string) {
     setSelectedRepoId(repoId);
+    setExpandedRunId(null);
+    setAiResult(null);
     const nextRepo = projectRepos.find((r) => r.id === repoId);
     if (nextRepo) {
       setCiBranch(nextRepo.defaultBranch);
       setCiWorkflowId(nextRepo.testProfile?.ciWorkflows[0] ?? "");
+    } else {
+      setCiBranch("main");
+      setCiWorkflowId("");
     }
   }
 
@@ -653,6 +666,26 @@ export function QaWorkspace({
 
         {/* 3. AI TEST GAPS */}
         <TabsContent value="ai-plan" className="space-y-5 text-xs">
+          <div className="flex items-start gap-2.5 rounded-[10px] border border-border/80 bg-muted/25 px-4 py-3 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
+            <div className="space-y-1">
+              <p className="font-medium text-foreground">
+                How Automated Test Gap Analysis works
+              </p>
+              <p className="leading-relaxed">
+                Compares{" "}
+                <span className="font-mono text-foreground">
+                  {activeRepo ? activeRepo.fullName : activeProject?.name}
+                </span>
+                &apos;s{" "}
+                <span className="font-medium text-foreground">
+                  {projectMetrics.totalDiscovered} discovered test(s)
+                </span>{" "}
+                and detected test framework against indexed API routes, controllers, services, and an optional Azure Boards ticket to pinpoint missing edge cases, RBAC/validation checks, and generate copy-ready test suites.
+              </p>
+            </div>
+          </div>
+
           <form
             onSubmit={handleGenerateAiPlan}
             className="space-y-3 rounded-[10px] border border-border bg-card p-4"
@@ -715,6 +748,21 @@ export function QaWorkspace({
                   Evaluated against {aiResult.discoveredCount} indexed test(s)
                 </span>
               </div>
+              {aiResult.contextFiles.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    Inspected repository context:
+                  </span>
+                  {aiResult.contextFiles.map((file) => (
+                    <span
+                      key={file}
+                      className="rounded border border-border/70 bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                    >
+                      {file}
+                    </span>
+                  ))}
+                </div>
+              )}
               <HairlineList>
                 {aiResult.suggestions.map((sug, idx) => (
                   <div key={idx} className="space-y-2.5 p-4">

@@ -95,10 +95,12 @@ export function MarkdownDocPreviewBox({
   path,
   content,
   onClose,
+  className,
 }: {
   path: string;
   content: string;
   onClose: () => void;
+  className?: string;
 }) {
   const isMarkdown = /\.(md|mdx|markdown)$/i.test(path);
   const [mode, setMode] = useState<"rendered" | "raw">(isMarkdown ? "rendered" : "raw");
@@ -111,7 +113,12 @@ export function MarkdownDocPreviewBox({
   }
 
   return (
-    <div className="space-y-2.5 rounded-md border border-border bg-muted/20 p-3.5 text-xs">
+    <div
+      className={cn(
+        "flex flex-col gap-2.5 rounded-md border border-border bg-muted/20 p-3.5 text-xs",
+        className,
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
         <span className="min-w-0 truncate font-mono font-medium text-foreground">
           {path}
@@ -172,11 +179,11 @@ export function MarkdownDocPreviewBox({
       </div>
 
       {isMarkdown && mode === "rendered" ? (
-        <div className="max-h-96 overflow-y-auto rounded-md border border-border/60 bg-card p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/60 bg-card p-4">
           <MarkdownRenderer content={content} />
         </div>
       ) : (
-        <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-card p-3 font-mono text-[11px] leading-relaxed text-foreground">
+        <pre className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-card p-3 font-mono text-[11px] leading-relaxed text-foreground">
           {content}
         </pre>
       )}
@@ -345,7 +352,7 @@ export function RepoFileTreeViewer({
       <div className="grid gap-3 lg:grid-cols-12">
         <div
           className={cn(
-            "max-h-96 divide-y divide-border/50 overflow-y-auto rounded-md border border-border",
+            "h-[520px] divide-y divide-border/50 overflow-y-auto rounded-md border border-border",
             activeFile ? "lg:col-span-5" : "lg:col-span-12",
           )}
         >
@@ -359,11 +366,12 @@ export function RepoFileTreeViewer({
         </div>
 
         {activeFile && (
-          <div className="lg:col-span-7">
+          <div className="h-[520px] lg:col-span-7">
             <MarkdownDocPreviewBox
               path={activeFile.path}
               content={activeFile.content}
               onClose={() => setActiveFile(null)}
+              className="h-full"
             />
           </div>
         )}

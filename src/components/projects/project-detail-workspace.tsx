@@ -72,7 +72,6 @@ import {
   fetchAvailableGitHubReposAction,
   fetchAzureSyncStatusAction,
   fetchAzureWorkItemDetailAction,
-  fetchRepoPullRequestsAction,
   getAzureOAuthUrlAction,
   rerunGitHubWorkflowRunAction,
   searchProjectRepoContextAction,
@@ -180,25 +179,6 @@ export function ProjectDetailWorkspace({
   const [selectedGhAccountId, setSelectedGhAccountId] = useState("ALL");
   const [loadingAvailable, setLoadingAvailable] = useState(false);
   const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
-  const [visiblePrCount, setVisiblePrCount] = useState(10);
-  const [extraPrPage, setExtraPrPage] = useState(1);
-  const [loadingMorePrs, setLoadingMorePrs] = useState(false);
-  const [hasMoreRemotePrs, setHasMoreRemotePrs] = useState(project.repositories.length > 0);
-  const [extraPrs, setExtraPrs] = useState<
-    Array<{
-      id: string;
-      prNumber: number;
-      title: string;
-      state: string;
-      author: string | null;
-      sourceBranch: string | null;
-      targetBranch: string | null;
-      htmlUrl: string;
-      changedFilesCount?: number | null;
-      updatedAt: string | Date;
-      repoFullName: string;
-    }>
-  >([]);
 
   // Repository Semantic Search state
   const [repoSearchQuery, setRepoSearchQuery] = useState("");
@@ -368,18 +348,12 @@ export function ProjectDetailWorkspace({
         });
       }
     }
-    for (const pr of extraPrs) {
-      const key = `${pr.repoFullName}#${pr.prNumber}`;
-      if (!merged.has(key)) {
-        merged.set(key, pr);
-      }
-    }
     return Array.from(merged.values()).sort(
       (a, b) =>
         b.prNumber - a.prNumber ||
         new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
-  }, [project.repositories, extraPrs]);
+  }, [project.repositories]);
 
   const azTypes = useMemo(
     () => Array.from(new Set(project.azureWorkItems.map((w) => w.workItemType))).sort(),
@@ -439,39 +413,6 @@ export function ProjectDetailWorkspace({
       }
     } finally {
       setLoadingWorkItem(false);
-    }
-  }
-
-  async function handleLoadMorePrs() {
-    if (allPrs.length > visiblePrCount) {
-      setVisiblePrCount((prev) => prev + 15);
-      return;
-    }
-    if (project.repositories.length === 0) return;
-    const nextPage = extraPrPage + 1;
-    setLoadingMorePrs(true);
-    try {
-      const results = await Promise.all(
-        project.repositories.map((r) => fetchRepoPullRequestsAction(r.id, nextPage, "all")),
-      );
-      const nextItems: typeof extraPrs = [];
-      let anyMore = false;
-      for (const r of results) {
-        if (r.ok) {
-          if (r.hasMore) anyMore = true;
-          for (const pr of r.pullRequests) {
-            nextItems.push({ ...pr, repoFullName: r.fullName });
-          }
-        }
-      }
-      if (nextItems.length > 0) {
-        setExtraPrs((prev) => [...prev, ...nextItems]);
-        setVisiblePrCount((prev) => prev + nextItems.length);
-      }
-      setExtraPrPage(nextPage);
-      setHasMoreRemotePrs(anyMore);
-    } finally {
-      setLoadingMorePrs(false);
     }
   }
 
@@ -1024,7 +965,7 @@ export function ProjectDetailWorkspace({
               {repoSearchHits && (
                 repoSearchHits.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    No indexed matches found yet. Open a repository above and click <strong>Deep Index for AI Search</strong> first.
+                    No indexed matches found yet. Open a repository above and click <strong>Sync</strong> first.
                   </p>
                 ) : (
                   <HairlineList>
@@ -1076,11 +1017,11 @@ export function ProjectDetailWorkspace({
                   Latest Project Pull Requests
                 </h4>
                 <span className="text-[11px] text-muted-foreground">
-                  Showing {Math.min(visiblePrCount, allPrs.length)} of {allPrs.length} (newest first)
+                  Showing {Math.min(10, allPrs.length)} newest
                 </span>
               </div>
               <HairlineList>
-                {allPrs.slice(0, visiblePrCount).map((pr) => (
+                {allPrs.slice(0, 10).map((pr) => (
                   <div
                     key={`${pr.repoFullName}-${pr.prNumber}`}
                     className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
@@ -1111,19 +1052,30 @@ export function ProjectDetailWorkspace({
                   </div>
                 ))}
               </HairlineList>
-              {(allPrs.length > visiblePrCount || hasMoreRemotePrs) && (
-                <div className="flex justify-center pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={loadingMorePrs}
-                    onClick={() => void handleLoadMorePrs()}
-                    className="h-8 text-xs"
-                  >
-                    {loadingMorePrs && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                    Load more PRs
-                  </Button>
+              {project.repositories.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {project.repositories.length === 1 ? (
+                    <Button type="button" size="sm" variant="outline" className="h-8 text-xs" asChild>
+                      <Link href={`/projects/${project.id}/repos/${project.repositories[0].id}?tab=prs`}>
+                        View all in Repository Workspace
+                      </Link>
+                    </Button>
+                  ) : (
+                    project.repositories.map((repo) => (
+                      <Button
+                        key={repo.id}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        asChild
+                      >
+                        <Link href={`/projects/${project.id}/repos/${repo.id}?tab=prs`}>
+                          All PRs · {repo.fullName.split("/")[1] || repo.fullName}
+                        </Link>
+                      </Button>
+                    ))
+                  )}
                 </div>
               )}
             </div>

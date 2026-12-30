@@ -468,3 +468,25 @@ export async function fetchGitHubReleasesAction(
     return { success: false, error: toMessage(err) };
   }
 }
+
+export async function syncGitHubReleasesToDashboardAction(repoId: string): Promise<
+  ReleaseActionResult<{
+    repositoryId: string;
+    fullName: string;
+    syncedCount: number;
+  }>
+> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiPost<{
+      repositoryId: string;
+      fullName: string;
+      syncedCount: number;
+    }>(`/releases/repositories/${repoId}/sync-github`, {}, session.accessToken);
+    revalidatePath("/releases");
+    revalidatePath("/projects");
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}

@@ -260,29 +260,30 @@ export async function syncGitHubRepoAction(
   }
 }
 
-export async function deepIndexGitHubRepoAction(repositoryId: string) {
+export async function fetchRepoSyncStatusAction(repositoryId: string) {
   try {
-    const session = await requirePermission("integration:write");
-    const res = await apiPost<{
-      repositoryId: string;
-      fullName: string;
-      mode: string;
-      deep?: boolean;
-      indexingStatus: string;
-      queued?: boolean;
+    const session = await requireAuthSession();
+    const res = await apiGet<{
+      status: "idle" | "syncing" | "completed" | "failed";
+      stage: number;
+      totalStages: number;
+      stageLabel: string;
+      detail: string | null;
+      processedFiles: number;
+      totalFiles: number;
+      discoveredTests: number;
+      error: string | null;
+      startedAt: string | null;
+      completedAt: string | null;
     }>(
-      `/github/repos/${repositoryId}/index`,
-      { mode: "full", background: true, deep: true },
-      session.accessToken
+      `/github/repos/${encodeURIComponent(repositoryId)}/sync-status`,
+      session.accessToken,
     );
-
-    revalidatePath("/projects", "layout");
-    revalidatePath("/github");
     return { ok: true as const, ...res };
   } catch (err) {
     return {
       ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to start deep repository index",
+      error: err instanceof Error ? err.message : "Failed to fetch repository sync status",
     };
   }
 }
@@ -361,6 +362,50 @@ export async function fetchRepoCommitsAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to load commits",
+    };
+  }
+}
+
+export async function fetchRepoWorkflowRunsAction(
+  repositoryId: string,
+  page = 1,
+  perPage = 15,
+) {
+  try {
+    const session = await requireAuthSession();
+    const qs = new URLSearchParams({
+      page: String(page),
+      perPage: String(perPage),
+    });
+    const res = await apiGet<{
+      repositoryId: string;
+      fullName: string;
+      page: number;
+      perPage: number;
+      hasMore: boolean;
+      workflowRuns: Array<{
+        id: string;
+        repositoryId: string;
+        githubRunId: string;
+        name: string;
+        branch: string | null;
+        commitSha: string | null;
+        event: string | null;
+        status: string;
+        conclusion: string | null;
+        htmlUrl: string;
+        runNumber: number | null;
+        startedAt: string | null;
+      }>;
+    }>(
+      `/github/repos/${repositoryId}/runs?${qs.toString()}`,
+      session.accessToken,
+    );
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load workflow runs",
     };
   }
 }
@@ -764,6 +809,9 @@ export async function generateAiTicketsAction(input: {
   includeCodeContext?: boolean;
   includeDocsContext?: boolean;
   includeAzureContext?: boolean;
+  includeEpic?: boolean;
+  includeFeature?: boolean;
+  includeUserStory?: boolean;
   ticketGranularity?: "balanced" | "detailed" | "high_level";
   attachedFiles?: AiAttachedFileInput[];
 }) {
