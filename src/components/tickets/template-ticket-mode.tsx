@@ -59,6 +59,7 @@ export function TemplateTicketMode({
   const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
   const [requirementType, setRequirementType] = useState<RequirementTypeKey>("FUNCTIONAL");
   const [priority, setPriority] = useState(2);
+  const [requirementCode, setRequirementCode] = useState("");
 
   const initialProj = projects[0] ?? null;
   const [selectedProjectId, setSelectedProjectId] = useState(initialProj?.id ?? "");
@@ -99,6 +100,7 @@ export function TemplateTicketMode({
         requirementType,
         priority,
         acceptanceCriteria,
+        requirementCode: requirementCode.trim() || undefined,
         projectId: selectedProjectId,
         azureConnectionId: selectedAzureId === "NONE" ? null : selectedAzureId,
       });
@@ -164,7 +166,7 @@ export function TemplateTicketMode({
                   Acceptance Criteria (optional)
                 </Label>
                 <span className="text-[11px] text-muted-foreground">
-                  One per line; auto-derived when left blank
+                  One per line · applied to Epic, Feature &amp; Story
                 </span>
               </div>
               <Textarea
@@ -206,23 +208,9 @@ export function TemplateTicketMode({
         {/* Right: Template Configuration Rail */}
         <div className="space-y-5 lg:col-span-4">
           <div className="space-y-3 border-b border-border/70 pb-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Template Options
-              </h3>
-              {canEdit && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEditorOpen(true)}
-                  className="-mr-1.5 h-7 gap-1.5 rounded-lg px-2 text-[11px] font-medium text-brand-text hover:bg-brand/10 hover:text-brand-text"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Edit template
-                </Button>
-              )}
-            </div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Template Options
+            </h3>
 
             <div className="min-w-0 space-y-1.5">
               <Label className="text-xs text-muted-foreground">Requirement Type</Label>
@@ -241,6 +229,48 @@ export function TemplateTicketMode({
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setEditorOpen(true)}
+                className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-all hover:border-brand/35 hover:bg-brand/5"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand-text">
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-medium text-foreground">
+                      Customize{" "}
+                      {REQUIREMENT_TYPES.find((t) => t.value === requirementType)?.label} blueprint
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      Edit tasks, variables & effort
+                    </span>
+                  </span>
+                </span>
+                <span className="shrink-0 text-[11px] font-medium text-brand-text opacity-80 transition-opacity group-hover:opacity-100">
+                  Edit
+                </span>
+              </button>
+            )}
+
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="template-requirement-code" className="text-xs text-muted-foreground">
+                Requirement Code (optional)
+              </Label>
+              <Input
+                id="template-requirement-code"
+                value={requirementCode}
+                onChange={(e) => setRequirementCode(e.target.value)}
+                placeholder="e.g. REQ-101"
+                className="h-9 bg-card font-mono text-xs"
+              />
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                Short reference used in ticket tags and {"{{code}}"} (defaults to REQ).
+              </p>
             </div>
 
             <div className="min-w-0 space-y-1.5">

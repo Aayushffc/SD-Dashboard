@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
+  Braces,
   Loader2,
   Plus,
   RotateCcw,
@@ -53,6 +52,21 @@ const REQUIREMENT_TYPES: { value: RequirementTypeKey; label: string }[] = [
   { value: "INFRASTRUCTURE", label: "Infrastructure" },
   { value: "INTEGRATION", label: "Integration" },
   { value: "UX_UI", label: "UX / UI" },
+];
+
+const LAYER_META: Record<TicketTaskLayer, { label: string; triggerClass: string }> = {
+  BE: { label: "Backend", triggerClass: "border-status-info/20 bg-status-info/10 text-status-info" },
+  FE: { label: "Frontend", triggerClass: "border-brand/20 bg-brand/10 text-brand-text" },
+  QA: {
+    label: "QA / Testing",
+    triggerClass: "border-status-success/20 bg-status-success/10 text-status-success",
+  },
+};
+
+const VARIABLE_HINTS: { token: string; label: string }[] = [
+  { token: "{{title}}", label: "Title" },
+  { token: "{{description}}", label: "Description / scope" },
+  { token: "{{code}}", label: "Code (REQ-101 or REQ)" },
 ];
 
 interface TaskDraft {
@@ -214,6 +228,7 @@ export function TicketTemplateEditor({
     const timer = window.setTimeout(() => setFlashTask(null), 1600);
     return () => window.clearTimeout(timer);
   }, [flashTask]);
+
   const activeDirty = activeTemplate ? !sameDrafts(activeDraft, activeTemplate.tasks) : false;
   const validationMessage = validationMessageFor(activeDraft);
   const pending = saving || resetting;
@@ -237,7 +252,7 @@ export function TicketTemplateEditor({
     updateActiveDraft((tasks) => [
       ...tasks,
       {
-        layer: "BE",
+        layer: "FE",
         titlePattern: "New task for {{title}}",
         descriptionPattern: "Describe this task for {{title}}.\n\nScope: {{description}}",
         effort: 2,
@@ -248,16 +263,6 @@ export function TicketTemplateEditor({
 
   function removeTask(index: number) {
     updateActiveDraft((tasks) => tasks.filter((_, i) => i !== index));
-  }
-
-  function moveTask(index: number, direction: -1 | 1) {
-    updateActiveDraft((tasks) => {
-      const target = index + direction;
-      if (target < 0 || target >= tasks.length) return tasks;
-      const next = [...tasks];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
   }
 
   async function handleSave() {
@@ -310,37 +315,28 @@ export function TicketTemplateEditor({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="inset-x-0 mx-auto flex h-[720px] max-h-[92vh] w-full translate-x-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
-        <DialogHeader className="relative shrink-0 overflow-hidden border-b border-border/60 bg-gradient-to-r from-brand/[0.05] via-transparent to-transparent px-6 py-4 pr-14">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-text">
-                <SlidersHorizontal className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <DialogTitle className="text-lg font-semibold tracking-tight">
-                  Ticket templates
-                </DialogTitle>
-                <DialogDescription className="text-xs">
-                  Edit the task blueprints used for deterministic generation.
-                </DialogDescription>
-              </div>
-            </div>
-            <div className="hidden items-center gap-1.5 lg:flex">
-              {["{{title}}", "{{description}}", "{{code}}"].map((placeholder) => (
-                <code
-                  key={placeholder}
-                  className="rounded-md border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                >
-                  {placeholder}
-                </code>
-              ))}
+      <DialogContent className="inset-x-0 mx-auto flex h-[740px] max-h-[92vh] w-full translate-x-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+        <DialogHeader className="relative shrink-0 overflow-hidden border-b border-border/60 bg-gradient-to-r from-brand/[0.06] via-transparent to-transparent px-6 py-4 pr-14">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-text ring-1 ring-brand/15">
+              <SlidersHorizontal className="h-[18px] w-[18px]" />
+            </span>
+            <div className="min-w-0">
+              <DialogTitle className="text-lg font-semibold tracking-tight">
+                Ticket templates
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Customize the tasks generated for each requirement type.
+              </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[200px_minmax(0,1fr)]">
-          <nav className="flex gap-1 overflow-x-auto border-b border-border/60 bg-muted/15 p-2 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)]">
+          <nav className="flex gap-1.5 overflow-x-auto border-b border-border/60 bg-muted/20 p-2.5 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r">
+            <p className="hidden px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground sm:block">
+              Requirement types
+            </p>
             {REQUIREMENT_TYPES.map((type) => {
               const template = templates.find((item) => item.requirementType === type.value);
               const draft = drafts[type.value];
@@ -352,21 +348,32 @@ export function TicketTemplateEditor({
                   type="button"
                   onClick={() => setActiveType(type.value)}
                   className={cn(
-                    "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition-colors sm:w-full",
+                    "flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-all sm:w-full",
                     active
-                      ? "bg-brand/10 font-semibold text-brand-text"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-border"
+                      : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                   )}
                 >
-                  <span className="truncate">{type.label}</span>
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full transition-colors",
+                      active ? "bg-brand" : "bg-border",
+                    )}
+                  />
+                  <span className="flex-1 truncate">{type.label}</span>
                   <span className="flex shrink-0 items-center gap-1.5">
-                    {dirty && <span className="h-1.5 w-1.5 rounded-full bg-status-warning" />}
+                    {dirty && (
+                      <span
+                        title="Unsaved changes"
+                        className="h-1.5 w-1.5 rounded-full bg-status-warning"
+                      />
+                    )}
                     {template?.isCustomized && (
                       <span
                         className={cn(
                           "rounded-full px-1.5 py-0.5 text-[10px] font-medium",
                           active
-                            ? "bg-brand/15 text-brand-text"
+                            ? "bg-brand/10 text-brand-text"
                             : "bg-muted text-muted-foreground",
                         )}
                       >
@@ -400,15 +407,20 @@ export function TicketTemplateEditor({
               </div>
             ) : activeTemplate ? (
               <>
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/60 px-6 py-3.5">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 pb-3 pt-5">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {activeTemplate.label} blueprint
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {activeDraft.length} task{activeDraft.length === 1 ? "" : "s"} · at least one
-                      Frontend task required
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                      Requirement blueprint
                     </p>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                        {activeTemplate.label}
+                      </h3>
+                      <span className="text-[11px] text-muted-foreground">
+                        {activeDraft.length} task{activeDraft.length === 1 ? "" : "s"} · Frontend
+                        required
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {activeTemplate.isCustomized && (
@@ -434,7 +446,7 @@ export function TicketTemplateEditor({
                       variant="outline"
                       onClick={addTask}
                       disabled={pending}
-                      className="h-8 rounded-lg text-xs"
+                      className="h-8 rounded-lg bg-card text-xs"
                     >
                       <Plus className="mr-1.5 h-3.5 w-3.5" />
                       Add task
@@ -442,16 +454,34 @@ export function TicketTemplateEditor({
                   </div>
                 </div>
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-5">
+                <div
+                  title="Variables are replaced with requirement values when tickets are generated."
+                  className="mx-6 mb-4 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border/60 bg-muted/25 px-3.5 py-2.5 text-[11px] text-muted-foreground"
+                >
+                  <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <Braces className="h-3.5 w-3.5 text-brand-text" />
+                    Variables
+                  </span>
+                  {VARIABLE_HINTS.map((variable) => (
+                    <span key={variable.token} className="inline-flex items-center gap-1.5">
+                      <code className="rounded-md border border-border/70 bg-background px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground shadow-sm">
+                        {variable.token}
+                      </code>
+                      {variable.label}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 pb-5">
                   {activeDraft.length === 0 ? (
                     <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/10 text-brand-text">
                         <Plus className="h-4 w-4" />
                       </span>
                       <div>
                         <p className="text-[13px] font-medium text-foreground">No tasks yet</p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                          Add at least one Frontend task to save this template.
+                          Add at least one Frontend task to save this blueprint.
                         </p>
                       </div>
                       <Button type="button" size="sm" variant="outline" onClick={addTask}>
@@ -465,13 +495,13 @@ export function TicketTemplateEditor({
                         key={index}
                         id={`ticket-task-card-${index}`}
                         className={cn(
-                          "space-y-3 rounded-2xl border bg-card p-4 transition-all",
+                          "space-y-3 rounded-2xl border bg-card p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all",
                           flashTask?.type === activeType && flashTask.index === index
                             ? "border-brand/50 bg-brand/[0.03] ring-2 ring-brand/20"
-                            : "border-border",
+                            : "border-border hover:border-foreground/15",
                         )}
                       >
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-[11px] font-semibold text-muted-foreground">
                             {index + 1}
                           </span>
@@ -481,75 +511,60 @@ export function TicketTemplateEditor({
                               updateTask(index, { layer: value as TicketTaskLayer })
                             }
                           >
-                            <SelectTrigger className="h-8 w-[128px] rounded-lg bg-background text-xs">
+                            <SelectTrigger
+                              className={cn(
+                                "h-8 w-[132px] rounded-lg text-xs font-semibold",
+                                LAYER_META[task.layer].triggerClass,
+                              )}
+                            >
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="BE">Backend</SelectItem>
-                              <SelectItem value="FE">Frontend</SelectItem>
-                              <SelectItem value="QA">QA / Testing</SelectItem>
+                              <SelectItem value="BE">{LAYER_META.BE.label}</SelectItem>
+                              <SelectItem value="FE">{LAYER_META.FE.label}</SelectItem>
+                              <SelectItem value="QA">{LAYER_META.QA.label}</SelectItem>
                             </SelectContent>
                           </Select>
 
                           <div className="ml-auto flex items-center gap-1.5">
-                            <Label
-                              htmlFor={`ticket-task-effort-${index}`}
-                              className="text-[11px] text-muted-foreground"
+                            <div
+                              title="Estimated effort points stored on the generated task ticket"
+                              className="flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-background"
                             >
-                              Effort
-                            </Label>
-                            <Input
-                              id={`ticket-task-effort-${index}`}
-                              type="number"
-                              min={1}
-                              max={40}
-                              value={task.effort}
-                              onChange={(e) =>
-                                updateTask(index, {
-                                  effort: Math.max(
-                                    1,
-                                    Math.min(40, Number(e.target.value) || 1),
-                                  ),
-                                })
-                              }
-                              className="h-8 w-16 rounded-lg bg-background px-2 text-center text-xs"
-                            />
-                            <Button
-                              type="button"
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="Move task up"
-                              disabled={index === 0}
-                              onClick={() => moveTask(index, -1)}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="Move task down"
-                              disabled={index === activeDraft.length - 1}
-                              onClick={() => moveTask(index, 1)}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </Button>
+                              <span className="px-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                Pts
+                              </span>
+                              <input
+                                aria-label="Effort points"
+                                type="number"
+                                min={1}
+                                max={40}
+                                value={task.effort}
+                                onChange={(e) =>
+                                  updateTask(index, {
+                                    effort: Math.max(
+                                      1,
+                                      Math.min(40, Number(e.target.value) || 1),
+                                    ),
+                                  })
+                                }
+                                className="h-full w-11 border-l border-border/70 bg-transparent px-1 text-center text-xs font-semibold text-foreground outline-none [appearance:textfield] focus:bg-muted/40 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                              />
+                            </div>
                             <Button
                               type="button"
                               size="icon-sm"
                               variant="ghost"
                               aria-label="Remove task"
                               onClick={() => removeTask(index)}
-                              className="text-muted-foreground hover:text-destructive"
+                              className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]">
+                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px]">
                           <div className="min-w-0 space-y-1.5">
                             <Label
                               htmlFor={`ticket-task-title-${index}`}
@@ -599,11 +614,23 @@ export function TicketTemplateEditor({
                               updateTask(index, { descriptionPattern: e.target.value })
                             }
                             placeholder="e.g. Implement the UI for {{title}}.\n\nScope: {{description}}"
-                            className="min-h-[68px] rounded-lg bg-background text-xs leading-relaxed"
+                            className="min-h-[64px] rounded-lg bg-background text-xs leading-relaxed"
                           />
                         </div>
                       </div>
                     ))
+                  )}
+
+                  {activeDraft.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={addTask}
+                      disabled={pending}
+                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add another task
+                    </button>
                   )}
                 </div>
               </>
@@ -621,13 +648,19 @@ export function TicketTemplateEditor({
                 {validationMessage}
               </span>
             ) : activeDirty ? (
-              <span className="flex items-center gap-1.5 text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-status-warning/10 px-2.5 py-1 text-[11px] font-medium text-status-warning">
                 <span className="h-1.5 w-1.5 rounded-full bg-status-warning" />
                 Unsaved changes
               </span>
+            ) : activeTemplate?.isCustomized ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-status-success/10 px-2.5 py-1 text-[11px] font-medium text-status-success">
+                <span className="h-1.5 w-1.5 rounded-full bg-status-success" />
+                Saved custom template
+              </span>
             ) : (
-              <span className="text-muted-foreground">
-                {activeTemplate?.isCustomized ? "Saved custom template" : "Using built-in defaults"}
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" />
+                Using built-in defaults
               </span>
             )}
           </div>
@@ -645,7 +678,7 @@ export function TicketTemplateEditor({
               type="button"
               disabled={!canSave}
               onClick={() => void handleSave()}
-              className="h-9 rounded-xl px-4 text-[13px]"
+              className="h-9 rounded-xl px-4 text-[13px] shadow-sm"
             >
               {saving ? (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
