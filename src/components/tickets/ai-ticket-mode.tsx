@@ -59,6 +59,9 @@ export function AiTicketMode({
   const [includeCodeContext, setIncludeCodeContext] = useState(true);
   const [includeDocsContext, setIncludeDocsContext] = useState(true);
   const [includeAzureContext, setIncludeAzureContext] = useState(true);
+  const [includeEpic, setIncludeEpic] = useState(true);
+  const [includeFeature, setIncludeFeature] = useState(true);
+  const [includeUserStory, setIncludeUserStory] = useState(true);
   const [granularity, setGranularity] = useState<"balanced" | "detailed" | "high_level">(
     "balanced"
   );
@@ -107,6 +110,9 @@ export function AiTicketMode({
         includeCodeContext: includeCodeContext && selectedRepoIds.length > 0,
         includeDocsContext,
         includeAzureContext: includeAzureContext && selectedAzureId !== "NONE",
+        includeEpic,
+        includeFeature,
+        includeUserStory,
         ticketGranularity: granularity,
         attachedFiles: ticketFiles.map((f) => ({
           name: f.name,
@@ -234,6 +240,52 @@ export function AiTicketMode({
                 />
                 <span>Avoid duplicate Azure tickets</span>
               </label>
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <Label className="text-xs text-muted-foreground">Hierarchy Levels</Label>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {[
+                  {
+                    label: "Epic",
+                    checked: includeEpic,
+                    toggle: () => setIncludeEpic((v) => !v),
+                  },
+                  {
+                    label: "Feature",
+                    checked: includeFeature,
+                    toggle: () => setIncludeFeature((v) => !v),
+                  },
+                  {
+                    label: "User Story",
+                    checked: includeUserStory,
+                    toggle: () => setIncludeUserStory((v) => !v),
+                  },
+                ].map((tier) => (
+                  <label
+                    key={tier.label}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 transition-colors ${
+                      tier.checked
+                        ? "border-brand/40 bg-brand-subtle text-brand-text"
+                        : "border-border bg-card text-muted-foreground"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={tier.checked}
+                      onChange={tier.toggle}
+                      className="h-3 w-3 accent-brand"
+                    />
+                    <span>{tier.label}</span>
+                  </label>
+                ))}
+                <span className="inline-flex items-center rounded-md border border-brand/40 bg-brand-subtle px-2 py-1 font-medium text-brand-text">
+                  Tasks
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Generates Epic → Feature → User Story → Tasks unless toggled off or excluded in your prompt.
+              </p>
             </div>
 
             <div className="min-w-0 space-y-1.5 pt-1">

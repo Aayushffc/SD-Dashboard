@@ -809,6 +809,9 @@ export async function generateAiTicketsAction(input: {
   includeCodeContext?: boolean;
   includeDocsContext?: boolean;
   includeAzureContext?: boolean;
+  includeEpic?: boolean;
+  includeFeature?: boolean;
+  includeUserStory?: boolean;
   ticketGranularity?: "balanced" | "detailed" | "high_level";
   attachedFiles?: AiAttachedFileInput[];
 }) {
