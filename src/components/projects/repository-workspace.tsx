@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -54,9 +53,12 @@ import {
 import {
   analyzeRepositoryPrAction,
   askRepositoryCodebaseAction,
+  deepIndexGitHubRepoAction,
   dispatchGitHubWorkflowAction,
   fetchGitHubRepoFileAction,
+  fetchRepoCommitsAction,
   fetchRepoDocForEditAction,
+  fetchRepoPullRequestsAction,
   importGitHubRepoDocsAction,
   proposeRepoDocPrAction,
   registerGitHubWebhookAction,
@@ -74,6 +76,7 @@ import type {
   AskCodebaseResponse,
   GitHubRepoWorkspaceData,
   GitHubWorkflowDef,
+  RepoPullRequestAnalyzed,
 } from "@/lib/services/operations";
 import type { QaTestRunItem } from "@/lib/services/qa";
 
@@ -141,6 +144,10 @@ export function RepositoryWorkspace({
   // Pull Requests & Analysis
   const [prFilter, setPrFilter] = useState<"ALL" | "open" | "merged" | "closed">("ALL");
   const [analyzingPrNum, setAnalyzingPrNum] = useState<number | null>(null);
+  const [extraPrPage, setExtraPrPage] = useState(1);
+  const [loadingMorePrs, setLoadingMorePrs] = useState(false);
+  const [hasMoreRemotePrs, setHasMoreRemotePrs] = useState(true);
+  const [extraPrs, setExtraPrs] = useState<typeof data.pullRequests>([]);
 
   // Workflows & Testing dispatch + CI results
   const [dispatchWf, setDispatchWf] = useState<GitHubWorkflowDef | null>(null);
@@ -152,6 +159,22 @@ export function RepositoryWorkspace({
 
   // Dependencies filter
   const [depQuery, setDepQuery] = useState("");
+
+  // Commits & Branches exploration state
+  const [commitBranch, setCommitBranch] = useState(data.repository.defaultBranch);
+  const [remoteCommits, setRemoteCommits] = useState<Array<{
+    id: string;
+    sha: string;
+    message: string;
+    author: string | null;
+    branch: string | null;
+    htmlUrl: string;
+    committedAt: string | null;
+  }> | null>(null);
+  const [commitPage, setCommitPage] = useState(1);
+  const [loadingCommits, setLoadingCommits] = useState(false);
+  const [hasMoreCommits, setHasMoreCommits] = useState(data.commits.length >= 25);
+  const [branchSearch, setBranchSearch] = useState("");
 
   // Sync / Config state
   const [queued, setQueued] = useState(false);
@@ -168,13 +191,18 @@ export function RepositoryWorkspace({
     return () => clearInterval(timer);
   }, [isIndexingInFlight, router]);
 
-  const filteredPrs = useMemo(
-    () =>
-      data.pullRequests.filter((pr) =>
+  const filteredPrs = useMemo(() => {
+    const map = new Map<number, RepoPullRequestAnalyzed>();
+    for (const pr of data.pullRequests) map.set(pr.prNumber, pr);
+    for (const pr of extraPrs) {
+      if (!map.has(pr.prNumber)) map.set(pr.prNumber, pr);
+    }
+    return Array.from(map.values())
+      .filter((pr) =>
         prFilter === "ALL" ? true : pr.state.toLowerCase() === prFilter,
-      ),
-    [data.pullRequests, prFilter],
-  );
+      )
+      .sort((a, b) => b.prNumber - a.prNumber);
+  }, [data.pullRequests, extraPrs, prFilter]);
 
   const filteredDeps = useMemo(() => {
     const q = depQuery.trim().toLowerCase();
@@ -210,6 +238,56 @@ export function RepositoryWorkspace({
     }
   }
 
+  const filteredBranches = useMemo(() => {
+    const q = branchSearch.trim().toLowerCase();
+    if (!q) return data.branches;
+    return data.branches.filter((b) => b.name.toLowerCase().includes(q));
+  }, [data.branches, branchSearch]);
+
+  const displayedCommits = remoteCommits ?? data.commits;
+
+  async function handleCommitBranchChange(nextBranch: string) {
+    setCommitBranch(nextBranch);
+    setLoadingCommits(true);
+    try {
+      const res = await fetchRepoCommitsAction(data.repository.id, 1, nextBranch);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setRemoteCommits(res.commits);
+      setCommitPage(1);
+      setHasMoreCommits(res.hasMore);
+    } finally {
+      setLoadingCommits(false);
+    }
+  }
+
+  async function handleLoadOlderCommits() {
+    const nextPage = remoteCommits === null ? 2 : commitPage + 1;
+    setLoadingCommits(true);
+    try {
+      const res = await fetchRepoCommitsAction(
+        data.repository.id,
+        nextPage,
+        commitBranch,
+      );
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setRemoteCommits((prev) => {
+        const base = prev ?? data.commits;
+        const seen = new Set(base.map((c) => c.sha));
+        return [...base, ...res.commits.filter((c) => !seen.has(c.sha))];
+      });
+      setCommitPage(nextPage);
+      setHasMoreCommits(res.hasMore);
+    } finally {
+      setLoadingCommits(false);
+    }
+  }
+
   function handleSync() {
     setFeedback(null);
     startTransition(async () => {
@@ -218,13 +296,32 @@ export function RepositoryWorkspace({
         setFeedback({ type: "error", message: res.error });
         return;
       }
+      setRemoteCommits(null);
+      setCommitPage(1);
       if (res.indexingQueued) {
         setQueued(true);
         setTimeout(() => setQueued(false), 5000);
       }
       setFeedback({
         type: "success",
-        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) and updated repository index.`,
+        message: `Synced ${res.fullName} (${res.runsCount} runs, ${res.prsCount} PRs) — file tree and test discovery updated.`,
+      });
+    });
+  }
+
+  function handleDeepIndex() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await deepIndexGitHubRepoAction(data.repository.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setQueued(true);
+      setTimeout(() => setQueued(false), 5000);
+      setFeedback({
+        type: "success",
+        message: `Deep indexing queued for ${res.fullName} (AST symbols, doc sections, and AI embeddings).`,
       });
     });
   }
@@ -323,6 +420,60 @@ export function RepositoryWorkspace({
         message: `Imported ${res.importedCount} Markdown document(s) into EngOps Hub.`,
       });
     });
+  }
+
+  function handleImportAllDocs() {
+    startTransition(async () => {
+      const res = await importGitHubRepoDocsAction(data.repository.id);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      setSelectedDocPaths([]);
+      setFeedback({
+        type: "success",
+        message: `Imported all ${res.importedCount} Markdown document(s) into EngOps Hub.`,
+      });
+    });
+  }
+
+  async function handleLoadMorePrs() {
+    const nextPage = extraPrPage + 1;
+    setLoadingMorePrs(true);
+    try {
+      const apiState =
+        prFilter === "open" ? "open" : prFilter === "closed" || prFilter === "merged" ? "closed" : "all";
+      const res = await fetchRepoPullRequestsAction(data.repository.id, nextPage, apiState);
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error });
+        return;
+      }
+      const normalized: RepoPullRequestAnalyzed[] = res.pullRequests.map((p) => ({
+        id: p.id,
+        repositoryId: res.repositoryId,
+        prNumber: p.prNumber,
+        title: p.title,
+        state: p.state,
+        author: p.author,
+        sourceBranch: p.sourceBranch,
+        targetBranch: p.targetBranch,
+        htmlUrl: p.htmlUrl,
+        riskLevel: null,
+        analysisSummary: null,
+        affectedModules: [],
+        existingTests: [],
+        recommendedTests: [],
+        relatedDocs: [],
+        changedFiles: [],
+        changedFilesCount: undefined,
+        updatedAt: p.updatedAt,
+      }));
+      setExtraPrs((prev) => [...prev, ...normalized]);
+      setExtraPrPage(nextPage);
+      setHasMoreRemotePrs(res.hasMore);
+    } finally {
+      setLoadingMorePrs(false);
+    }
   }
 
   async function handleRegisterWebhook() {
@@ -540,7 +691,7 @@ export function RepositoryWorkspace({
               ) : (
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
               )}
-              {isIndexingInFlight ? "Syncing & Indexing..." : isPending ? "Syncing..." : "Sync"}
+              {isIndexingInFlight ? "Indexing..." : isPending ? "Syncing..." : "Sync"}
             </Button>
           )}
         </div>
@@ -578,16 +729,42 @@ export function RepositoryWorkspace({
                 <h3 className="text-sm font-semibold text-foreground">
                   Search the Codebase
                 </h3>
+                <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+                  {data.summary.embeddedChunksCount > 0
+                    ? `Deep Indexed (${data.summary.embeddedChunksCount} chunks)`
+                    : "Fast Sync (filenames & tests)"}
+                </Badge>
               </div>
-              {askResult && (
-                <button
-                  type="button"
-                  onClick={() => setAskResult(null)}
-                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
-                >
-                  Clear results
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {canManageIntegrations && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending || isIndexingInFlight}
+                    onClick={handleDeepIndex}
+                    className="h-7 text-[11px]"
+                  >
+                    {isIndexingInFlight ? (
+                      <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 h-3 w-3" />
+                    )}
+                    {data.summary.embeddedChunksCount > 0
+                      ? "Re-run Deep Index"
+                      : "Deep Index for AI Search"}
+                  </Button>
+                )}
+                {askResult && (
+                  <button
+                    type="button"
+                    onClick={() => setAskResult(null)}
+                    className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Clear results
+                  </button>
+                )}
+              </div>
             </div>
 
             <form onSubmit={(e) => void handleAskCodebase(e)} className="flex gap-2">
@@ -804,9 +981,26 @@ export function RepositoryWorkspace({
                 )
                 .slice(0, 80);
               return items.length === 0 ? (
-                <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                  No matching code items under this filter.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                  <span>
+                    {data.symbols.length === 0
+                      ? "Fast Sync keeps source files on GitHub (click any file above to read live). Run Deep Index only if you want AST code items extracted."
+                      : "No matching code items under this filter."}
+                  </span>
+                  {data.symbols.length === 0 && canManageIntegrations && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending || isIndexingInFlight}
+                      onClick={handleDeepIndex}
+                      className="h-7 text-[11px]"
+                    >
+                      <Sparkles className="mr-1.5 h-3 w-3" />
+                      Deep Index for AI Search
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
                   {items.map((sym) => (
@@ -830,14 +1024,6 @@ export function RepositoryWorkspace({
 
         {/* 3. DOCUMENTATION (EDIT VIA PR) */}
         <TabsContent value="docs" className="space-y-5">
-          {(data.summary.outdatedDocsCount > 0 || data.summary.brokenLinksCount > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {data.summary.outdatedDocsCount} outdated doc section(s) · {data.summary.brokenLinksCount} broken internal link(s)
-              </span>
-            </div>
-          )}
 
           {editingDocPath && (
             <form
@@ -940,15 +1126,29 @@ export function RepositoryWorkspace({
               <span className="font-semibold text-foreground">
                 Repository Markdown Files ({data.docFiles.length})
               </span>
-              {canManageIntegrations && selectedDocPaths.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={handleImportSelectedDocs}
-                >
-                  Import Selected to Hub Docs ({selectedDocPaths.length})
-                </Button>
+              {canManageIntegrations && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedDocPaths.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={handleImportSelectedDocs}
+                    >
+                      Import Selected ({selectedDocPaths.length})
+                    </Button>
+                  )}
+                  {data.docFiles.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={handleImportAllDocs}
+                    >
+                      Import All Docs ({data.docFiles.length})
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1130,7 +1330,10 @@ export function RepositoryWorkspace({
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {pr.author ? `@${pr.author} · ` : ""}
-                        {pr.sourceBranch} → {pr.targetBranch} · {pr.changedFilesCount} changed file(s)
+                        {pr.sourceBranch} → {pr.targetBranch}
+                        {(pr.changedFilesCount ?? 0) > 0
+                          ? ` · ${pr.changedFilesCount} changed file(s)`
+                          : ""}
                       </p>
                     </div>
                     {canManageIntegrations && (
@@ -1209,66 +1412,139 @@ export function RepositoryWorkspace({
                   )}
                 </div>
               ))}
+              {hasMoreRemotePrs && (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingMorePrs}
+                    onClick={() => void handleLoadMorePrs()}
+                    className="h-8 text-xs"
+                  >
+                    {loadingMorePrs && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    Load more PRs
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </TabsContent>
 
         {/* 5. COMMITS & BRANCHES */}
         <TabsContent value="git" className="space-y-5 text-xs">
-          <div className="space-y-2">
-            <h4 className="font-semibold text-foreground">
-              Recent Commits ({data.commits.length})
-            </h4>
-            {data.commits.length === 0 ? (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-semibold text-foreground">
+                Commits ({displayedCommits.length})
+              </h4>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground">Branch:</span>
+                <Select
+                  value={commitBranch}
+                  onValueChange={(val) => void handleCommitBranchChange(val)}
+                >
+                  <SelectTrigger className="h-7 w-44 text-[11px] [&>span]:truncate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(data.branches.length > 0
+                      ? data.branches.map((b) => b.name)
+                      : [data.repository.defaultBranch]
+                    ).map((branchName) => (
+                      <SelectItem key={branchName} value={branchName}>
+                        {branchName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {displayedCommits.length === 0 ? (
               <EmptySection
                 icon={GitCommitHorizontal}
                 title="No commits synced yet"
-                description="Click Sync above to fetch commit history."
+                description="Click Sync above or select a branch to fetch commit history."
               />
             ) : (
-              <HairlineList>
-                {data.commits.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <div className="min-w-0">
-                      <a href={c.htmlUrl} target="_blank" rel="noreferrer" className="block truncate font-medium hover:underline">
-                        {c.message.split("\n")[0]}
-                      </a>
-                      <p className="text-[11px] text-muted-foreground">
-                        {c.author ?? "Unknown"} {c.branch ? `on ${c.branch}` : ""} {c.committedAt ? `· ${formatRelativeTime(c.committedAt)}` : ""}
-                      </p>
+              <>
+                <HairlineList>
+                  {displayedCommits.map((c) => (
+                    <div key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <a href={c.htmlUrl} target="_blank" rel="noreferrer" className="block truncate font-medium hover:underline">
+                          {c.message.split("\n")[0]}
+                        </a>
+                        <p className="text-[11px] text-muted-foreground">
+                          {c.author ?? "Unknown"} {c.branch ? `on ${c.branch}` : ""} {c.committedAt ? `· ${formatRelativeTime(c.committedAt)}` : ""}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.sha.slice(0, 7)}</span>
                     </div>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.sha.slice(0, 7)}</span>
+                  ))}
+                </HairlineList>
+                {hasMoreCommits && (
+                  <div className="flex justify-center pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingCommits}
+                      onClick={() => void handleLoadOlderCommits()}
+                    >
+                      {loadingCommits && (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      )}
+                      Load older commits
+                    </Button>
                   </div>
-                ))}
-              </HairlineList>
+                )}
+              </>
             )}
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-2">
-              <h4 className="font-semibold text-foreground">
-                Branches ({data.branches.length})
-              </h4>
-              {data.branches.length === 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold text-foreground">
+                  Branches ({data.branches.length})
+                </h4>
+                {data.branches.length > 5 && (
+                  <div className="relative w-44">
+                    <Search className="pointer-events-none absolute left-2 top-1.5 h-3 w-3 text-muted-foreground" />
+                    <Input
+                      value={branchSearch}
+                      onChange={(e) => setBranchSearch(e.target.value)}
+                      placeholder="Filter branches..."
+                      className="h-6.5 pl-6 text-[11px]"
+                    />
+                  </div>
+                )}
+              </div>
+              {filteredBranches.length === 0 ? (
                 <EmptySection
                   icon={GitBranch}
-                  title="No branches synced"
-                  description="Click Sync above to fetch repository branches."
+                  title={data.branches.length === 0 ? "No branches synced" : "No matching branches"}
+                  description={
+                    data.branches.length === 0
+                      ? "Click Sync above to fetch repository branches."
+                      : "Try a different branch name filter."
+                  }
                 />
               ) : (
-                <HairlineList>
-                  {data.branches.map((b) => (
+                <div className="max-h-72 divide-y divide-border/70 overflow-y-auto rounded-[10px] border border-border bg-card">
+                  {filteredBranches.map((b) => (
                     <div key={b.id} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
                         <GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         <span className="truncate font-mono font-medium text-foreground">{b.name}</span>
                         {b.isDefault && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                             default
                           </span>
                         )}
                         {b.isProtected && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             protected
                           </span>
                         )}
@@ -1278,14 +1554,16 @@ export function RepositoryWorkspace({
                       </span>
                     </div>
                   ))}
-                </HairlineList>
+                </div>
               )}
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-semibold text-foreground">
-                Tags ({data.tags.length})
-              </h4>
+              <div className="flex h-6.5 items-center justify-between gap-2">
+                <h4 className="font-semibold text-foreground">
+                  Tags ({data.tags.length})
+                </h4>
+              </div>
               {data.tags.length === 0 ? (
                 <EmptySection
                   icon={Tag}
@@ -1293,7 +1571,7 @@ export function RepositoryWorkspace({
                   description="Git tags from this repository will appear here when created."
                 />
               ) : (
-                <HairlineList>
+                <div className="max-h-72 divide-y divide-border/70 overflow-y-auto rounded-[10px] border border-border bg-card">
                   {data.tags.map((t) => (
                     <div key={t.id} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
@@ -1305,7 +1583,7 @@ export function RepositoryWorkspace({
                       </span>
                     </div>
                   ))}
-                </HairlineList>
+                </div>
               )}
             </div>
           </div>

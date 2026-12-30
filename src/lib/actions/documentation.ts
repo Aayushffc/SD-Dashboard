@@ -111,26 +111,6 @@ export async function restoreDocumentRevisionAction(
   }
 }
 
-export async function updateWorkspaceSettingsAction(input: {
-  workspaceName: string;
-  currentPhase: string;
-  description?: string | null;
-  defaultTimezone?: string;
-}) {
-  try {
-    const session = await requirePermission("settings:manage");
-    await apiPatch("/settings", input, session.accessToken);
-    revalidatePath("/settings");
-    revalidatePath("/dashboard");
-    return { ok: true as const };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to update settings",
-    };
-  }
-}
-
 export async function updateEmailProviderSettingsAction(input: {
   activeEmailProvider?: "NONE" | "SMTP" | "RESEND";
   smtpEnabled?: boolean;

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiGet, apiPatch, apiPost } from "@/lib/api-client";
+import { apiGet, apiPost } from "@/lib/api-client";
 import { requireAuthSession, requirePermission } from "@/lib/session";
 import type {
   AiTestGapSuggestion,
@@ -9,39 +9,6 @@ import type {
   QaTestRunItem,
   QaTestType,
 } from "@/lib/services/qa";
-
-export async function updateQaTestProfileAction(
-  repositoryId: string,
-  input: {
-    languages?: string[];
-    frameworks?: string[];
-    packageManager?: string | null;
-    runtimeVersions?: string | null;
-    testCommands?: Record<string, string>;
-    requiredServices?: string[];
-    setupInstructions?: string | null;
-    cleanupInstructions?: string | null;
-    knownLimitations?: string | null;
-    isVerified?: boolean;
-  },
-) {
-  try {
-    const session = await requirePermission("qa:write");
-    const profile = await apiPatch<{ id: string; isVerified: boolean }>(
-      `/qa/profiles/${repositoryId}`,
-      input,
-      session.accessToken,
-    );
-    revalidatePath("/qa");
-    revalidatePath("/projects");
-    return { ok: true as const, profile };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to update repository test profile",
-    };
-  }
-}
 
 export async function generateAiTestPlanAction(input: {
   projectId: string;
@@ -214,31 +181,6 @@ export async function createIssueFromCiResultAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to create tracker issue",
-    };
-  }
-}
-
-export async function updateReleaseQaSignOffAction(
-  releaseId: string,
-  input: {
-    qaSignOffStatus: "NOT_REQUESTED" | "PENDING" | "PASSED" | "FAILED";
-    qaSummary?: string | null;
-  },
-) {
-  try {
-    const session = await requirePermission("qa:approve");
-    const release = await apiPatch<{ id: string; qaSignOffStatus: string }>(
-      `/qa/releases/${releaseId}/sign-off`,
-      input,
-      session.accessToken,
-    );
-    revalidatePath("/qa");
-    revalidatePath("/releases");
-    return { ok: true as const, release };
-  } catch (err) {
-    return {
-      ok: false as const,
-      error: err instanceof Error ? err.message : "Failed to update release QA sign-off",
     };
   }
 }

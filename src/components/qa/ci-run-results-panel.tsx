@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { qaStatusBadgeClass } from "@/components/qa/qa-status-styles";
 import type { QaTestRunItem } from "@/lib/services/qa";
 
 interface CiRunResultsPanelProps {
@@ -222,13 +223,7 @@ export function CiRunResultsPanel({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
                         variant="outline"
-                        className={
-                          r.status === "PASSED"
-                            ? "border-status-success/40 bg-status-success/10 text-[10px] text-status-success"
-                            : r.status === "FAILED" || r.status === "BLOCKED"
-                              ? "border-destructive/40 bg-destructive/10 text-[10px] text-destructive"
-                              : "text-[10px] text-muted-foreground"
-                        }
+                        className={`text-[10px] ${qaStatusBadgeClass(r.status)}`}
                       >
                         {r.status}
                       </Badge>

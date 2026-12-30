@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { DbSetupNotice } from "@/components/shared/db-setup-notice";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
 import { PageHeader } from "@/components/shared/page-header";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ActivitySkeleton } from "@/components/shared/page-skeleton";
 import { formatRelativeTime } from "@/lib/constants";
 import { isAdmin } from "@/lib/rbac";
 import { getActivityLogsData } from "@/lib/services/dashboard";
@@ -96,7 +96,7 @@ async function ActivityContent() {
 
 export default function ActivityPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ActivitySkeleton />}>
       <ActivityContent />
     </Suspense>
   );

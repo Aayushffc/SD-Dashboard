@@ -10,6 +10,7 @@ import {
   getAzureDevOpsOAuthStatus,
   getGitHubOAuthStatus,
   getProjectDetailData,
+  type GitHubConnectedAccount,
 } from "@/lib/services/operations";
 import { requireAuthSession } from "@/lib/session";
 import { canEditWorkspace, hasPermission } from "@/lib/rbac";
@@ -29,6 +30,7 @@ async function ProjectDetailContent({
 
   let detail: Awaited<ReturnType<typeof getProjectDetailData>> | null = null;
   let hasGitHubAuth = false;
+  let githubAccounts: GitHubConnectedAccount[] = [];
   let azureOAuth: Awaited<ReturnType<typeof getAzureDevOpsOAuthStatus>>["oauthStatus"] | null = null;
   let azureDefaults: { defaultOrganization: string; hasEnvPat: boolean } = {
     defaultOrganization: "",
@@ -46,6 +48,7 @@ async function ProjectDetailContent({
     hasGitHubAuth = Boolean(
       ghRes?.oauthStatus?.connected || ghRes?.oauthStatus?.patConfigured,
     );
+    githubAccounts = ghRes?.oauthStatus?.accounts ?? [];
     azureOAuth = azRes?.oauthStatus ?? null;
     if (azRes) {
       azureDefaults = {
@@ -83,6 +86,7 @@ async function ProjectDetailContent({
           project={detail.project}
           users={detail.users}
           hasGitHubAuth={hasGitHubAuth}
+          githubAccounts={githubAccounts}
           azureOAuth={azureOAuth}
           azureDefaults={azureDefaults}
           initialNotice={

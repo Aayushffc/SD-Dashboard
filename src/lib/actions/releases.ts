@@ -4,11 +4,13 @@ import { revalidatePath } from "next/cache";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
 import { requireAuthSession } from "@/lib/session";
 import type {
+  GitHubReleasesResponse,
   LatestMergedPrResponse,
   ProjectReleaseEnvironment,
   ProjectReleaseStatus,
   ProjectReleaseType,
   ReleaseChangeCategory,
+  ReleaseDetailRecord,
   ReleaseNoteAudience,
   ReleaseNoteVisibility,
   ReleaseSummaryItem,
@@ -53,6 +55,9 @@ export async function createReleaseFromPrAction(input: {
   repositoryId: string;
   branch: string;
   prNumber?: number | null;
+  prNumbers?: number[];
+  commitShas?: string[];
+  generateNotesNow?: boolean;
   version?: string | null;
   name?: string | null;
   environment?: ProjectReleaseEnvironment | null;
@@ -60,6 +65,29 @@ export async function createReleaseFromPrAction(input: {
   try {
     const session = await requireAuthSession();
     const data = await apiPost<{ id: string }>("/releases/from-pr", input, session.accessToken);
+    revalidatePath("/releases");
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function collectPrsIntoReleaseAction(
+  releaseId: string,
+  input: {
+    branch?: string;
+    prNumbers: number[];
+    commitShas: string[];
+  },
+): Promise<ReleaseActionResult<{ addedCount: number }>> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiPost<{ addedCount: number }>(
+      `/releases/${releaseId}/collect-prs`,
+      input,
+      session.accessToken,
+    );
+    revalidatePath(`/releases/${releaseId}`);
     revalidatePath("/releases");
     return { success: true, data };
   } catch (err) {
@@ -190,10 +218,14 @@ export async function generateReleaseNotesAction(
     templateId?: string | null;
     customInstructions?: string | null;
   },
-): Promise<ReleaseActionResult> {
+): Promise<ReleaseActionResult<ReleaseDetailRecord>> {
   try {
     const session = await requireAuthSession();
-    const data = await apiPost(`/releases/${releaseId}/generate-notes`, input, session.accessToken);
+    const data = await apiPost<ReleaseDetailRecord>(
+      `/releases/${releaseId}/generate-notes`,
+      input,
+      session.accessToken,
+    );
     revalidatePath(`/releases/${releaseId}`);
     revalidatePath("/releases");
     return { success: true, data };
@@ -366,6 +398,7 @@ export async function updateRepoAutomationAction(
     autoReleaseBranches: string[];
     autoPublishToGitHub?: boolean;
     autoReleaseNotify?: boolean;
+    autoReleaseDestinationIds?: string[];
   },
 ): Promise<ReleaseActionResult<{ webhookNotice?: string | null }>> {
   try {
@@ -401,15 +434,33 @@ export async function fetchLatestMergedPrAction(
   repoId: string,
   branch?: string | null,
   prNumber?: number | null,
+  page = 1,
 ): Promise<ReleaseActionResult<LatestMergedPrResponse>> {
   try {
     const session = await requireAuthSession();
     const qs = new URLSearchParams();
     if (branch) qs.set("branch", branch);
     if (prNumber) qs.set("prNumber", String(prNumber));
+    if (page > 1) qs.set("page", String(page));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     const data = await apiGet<LatestMergedPrResponse>(
       `/releases/repositories/${repoId}/latest-pr${suffix}`,
+      session.accessToken,
+    );
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function fetchGitHubReleasesAction(
+  repoId: string,
+  page = 1,
+): Promise<ReleaseActionResult<GitHubReleasesResponse>> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiGet<GitHubReleasesResponse>(
+      `/releases/repositories/${repoId}/github-releases?page=${page}`,
       session.accessToken,
     );
     return { success: true, data };

@@ -60,6 +60,8 @@ export interface AutomationRuleRecord {
   eventType: AutomationEventType;
   isActive: boolean;
   conditions: {
+    repositoryId?: string;
+    azureConnectionId?: string;
     branch?: string;
     environment?: string;
     severity?: string;
@@ -88,6 +90,17 @@ export interface SchedulerProjectRef {
   id: string;
   code: string;
   name: string;
+  repositories?: Array<{
+    id: string;
+    fullName: string;
+    defaultBranch: string;
+    branches?: Array<{ name: string; isDefault: boolean }>;
+  }>;
+  azureConnection?: {
+    id: string;
+    organization: string;
+    azureProject: string;
+  } | null;
 }
 
 export interface ContentTemplateRecord {

@@ -36,10 +36,12 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptySection } from "@/components/shared/hairline-list";
+import { TechStackBadges, TechStackInput } from "@/components/shared/tech-stack-input";
 import {
   AzureBoardPicker,
   type AzureBoardAuthSource,
 } from "@/components/projects/azure-board-picker";
+import { GitHubRepoBrowser } from "@/components/projects/github-repo-browser";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
@@ -137,6 +139,8 @@ export function ProjectsWorkspace({
   // Step 2: Connect GitHub repos (0..N)
   const [repoInput, setRepoInput] = useState("");
   const [availableRepos, setAvailableRepos] = useState<AccessibleGitHubRepo[]>([]);
+  const [selectedGhAccountId, setSelectedGhAccountId] = useState("ALL");
+  const [repoAccountMap, setRepoAccountMap] = useState<Record<string, string>>({});
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [queuedRepos, setQueuedRepos] = useState<string[]>([]);
   const [connectedRepos, setConnectedRepos] = useState<
@@ -197,6 +201,8 @@ export function ProjectsWorkspace({
     setTechStack("");
     setOwnerId("NONE");
     setRepoInput("");
+    setSelectedGhAccountId("ALL");
+    setRepoAccountMap({});
     setQueuedRepos([]);
     setConnectedRepos([]);
     const defaultSource: AzureBoardAuthSource = azureOAuth?.connected ? "oauth" : "env-pat";
@@ -258,6 +264,7 @@ export function ProjectsWorkspace({
         await connectAndSyncGitHubRepoAction({
           repoInput: repo,
           projectId: proj.id,
+          accountId: repoAccountMap[repo] ?? null,
           importReadmeToDocs: false,
         });
       }
@@ -288,10 +295,12 @@ export function ProjectsWorkspace({
     });
   }
 
-  async function loadMyGitHubRepos() {
+  async function loadMyGitHubRepos(accountIdOverride?: string) {
     setLoadingRepos(true);
     setWizardError(null);
-    const res = await fetchAvailableGitHubReposAction();
+    const targetAccount =
+      accountIdOverride ?? (selectedGhAccountId === "ALL" ? undefined : selectedGhAccountId);
+    const res = await fetchAvailableGitHubReposAction(targetAccount);
     setLoadingRepos(false);
     if (!res.ok) {
       setWizardError(res.error);
@@ -300,12 +309,15 @@ export function ProjectsWorkspace({
     setAvailableRepos(res.repos);
   }
 
-  function handleAddRepoInWizard(repoValue?: string) {
+  function handleAddRepoInWizard(repoValue?: string, accountId?: string | null) {
     const target = (repoValue ?? repoInput).trim();
     if (!target) return;
     setWizardError(null);
 
     if (!createdProject) {
+      if (accountId) {
+        setRepoAccountMap((prev) => ({ ...prev, [target]: accountId }));
+      }
       setQueuedRepos((prev) => (prev.includes(target) ? prev : [...prev, target]));
       setRepoInput("");
       return;
@@ -315,6 +327,7 @@ export function ProjectsWorkspace({
       const res = await connectAndSyncGitHubRepoAction({
         repoInput: target,
         projectId: createdProject.id,
+        accountId: accountId ?? repoAccountMap[target] ?? null,
         importReadmeToDocs: false,
       });
       if (!res.ok) {
@@ -610,8 +623,8 @@ export function ProjectsWorkspace({
                     {PROJECT_STATUS_LABELS[proj.status]}
                   </span>
                   {proj.techStack && (
-                    <span className="hidden font-mono text-[11px] text-muted-foreground sm:inline-block">
-                      · {proj.techStack}
+                    <span className="hidden sm:inline-flex">
+                      <TechStackBadges value={proj.techStack} max={4} />
                     </span>
                   )}
                 </div>
@@ -768,7 +781,7 @@ export function ProjectsWorkspace({
             {/* Right Full-Height Content Area */}
             <div
               key={wizardStep}
-              className="flex flex-1 flex-col justify-between overflow-y-auto p-6 sm:p-8 animate-in fade-in duration-200"
+              className="flex min-w-0 flex-1 flex-col justify-between overflow-y-auto p-6 sm:p-8 animate-in fade-in duration-200"
             >
               <div className="flex flex-1 flex-col space-y-5">
                 {wizardError && (
@@ -805,8 +818,8 @@ export function ProjectsWorkspace({
                       </div>
                     </div>
 
-                    <div className="grid gap-4 sm:grid-cols-3">
-                      <div className="space-y-1.5">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="min-w-0 space-y-1.5">
                         <Label>Status</Label>
                         <Select value={status} onValueChange={(v) => setStatus(v as ProjectStatus)}>
                           <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -821,7 +834,7 @@ export function ProjectsWorkspace({
                           </SelectContent>
                         </Select>
                       </div>
-                      <div className="space-y-1.5">
+                      <div className="min-w-0 space-y-1.5">
                         <Label>Owner</Label>
                         <Select value={ownerId} onValueChange={setOwnerId}>
                           <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -837,14 +850,11 @@ export function ProjectsWorkspace({
                           </SelectContent>
                         </Select>
                       </div>
-                      <div className="space-y-1.5">
-                        <Label>Tech Stack</Label>
-                        <Input
-                          value={techStack}
-                          onChange={(e) => setTechStack(e.target.value)}
-                          placeholder="Next.js, NestJS, Prisma"
-                        />
-                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-1.5">
+                      <Label>Tech Stack</Label>
+                      <TechStackInput value={techStack} onChange={setTechStack} />
                     </div>
 
                     <div className="flex flex-1 flex-col space-y-1.5">
@@ -885,62 +895,31 @@ export function ProjectsWorkspace({
                     </div>
 
                     {(githubOAuth?.connected || githubOAuth?.patConfigured) && (
-                      <div className="flex flex-1 flex-col space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-medium text-muted-foreground">
-                            Browse Accessible GitHub Repositories
-                          </span>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={loadingRepos}
-                            onClick={loadMyGitHubRepos}
-                          >
-                            {loadingRepos && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                            Load Repositories
-                          </Button>
-                        </div>
-                        {availableRepos.length > 0 && (() => {
-                          const existingSet = new Set([
-                            ...projects.flatMap((p) =>
-                              p.repositories.map((pr) => pr.fullName.toLowerCase()),
-                            ),
-                            ...queuedRepos.map((q) => q.toLowerCase()),
-                            ...connectedRepos.map((c) => c.fullName.toLowerCase()),
-                          ]);
-                          const unlinked = availableRepos.filter(
-                            (r) => !existingSet.has(r.fullName.toLowerCase()),
-                          );
-                          if (unlinked.length === 0) {
-                            return (
-                              <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                                All accessible repositories are already connected or staged.
-                              </p>
-                            );
+                      <div className="flex min-w-0 flex-1 flex-col space-y-2">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          Browse Accessible GitHub Repositories
+                        </span>
+                        <GitHubRepoBrowser
+                          accounts={githubOAuth?.accounts ?? []}
+                          selectedAccountId={selectedGhAccountId}
+                          onAccountChange={setSelectedGhAccountId}
+                          repos={availableRepos}
+                          existingRepoNames={
+                            new Set([
+                              ...projects.flatMap((p) =>
+                                p.repositories.map((pr) => pr.fullName.toLowerCase()),
+                              ),
+                              ...queuedRepos.map((q) => q.toLowerCase()),
+                              ...connectedRepos.map((c) => c.fullName.toLowerCase()),
+                            ])
                           }
-                          return (
-                            <div className="max-h-48 flex-1 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
-                              {unlinked.slice(0, 30).map((r) => (
-                                <div
-                                  key={r.id}
-                                  className="flex items-center justify-between px-3 py-2 text-xs"
-                                >
-                                  <span className="truncate font-mono">{r.fullName}</span>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={isPending}
-                                    onClick={() => handleAddRepoInWizard(r.fullName)}
-                                  >
-                                    Add
-                                  </Button>
-                                </div>
-                              ))}
-                            </div>
-                          );
-                        })()}
+                          loading={loadingRepos}
+                          onLoad={loadMyGitHubRepos}
+                          onPick={(r) => handleAddRepoInWizard(r.fullName, r.accountId)}
+                          actionLabel="Add"
+                          disabled={isPending}
+                          emptyExistingMessage="All accessible repositories are already connected or staged."
+                        />
                       </div>
                     )}
 
@@ -1096,20 +1075,24 @@ export function ProjectsWorkspace({
                       </div>
                     ) : (
                       <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
+                        <div className="min-w-0 space-y-1.5">
                           <Label>Recipient Emails (To, comma separated)</Label>
-                          <Input
+                          <Textarea
+                            rows={2}
                             value={channelEmails}
                             onChange={(e) => setChannelEmails(e.target.value)}
                             placeholder="client@acme.com, pm@company.com"
+                            className="break-all text-xs"
                           />
                         </div>
-                        <div className="space-y-1.5">
+                        <div className="min-w-0 space-y-1.5">
                           <Label>CC Emails (optional)</Label>
-                          <Input
+                          <Textarea
+                            rows={2}
                             value={channelCcEmails}
                             onChange={(e) => setChannelCcEmails(e.target.value)}
                             placeholder="lead@company.com"
+                            className="break-all text-xs"
                           />
                         </div>
                       </div>
@@ -1131,11 +1114,11 @@ export function ProjectsWorkspace({
                     {(queuedChannels.length > 0 || addedChannels.length > 0) && (
                       <div className="space-y-1.5 rounded-md border border-border p-3 text-xs">
                         {queuedChannels.map((c, idx) => (
-                          <div key={`${c.name}-${idx}`} className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-2">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                              <span className="font-medium">{c.name}</span>
-                              <span className="text-muted-foreground">({c.channelType})</span>
+                          <div key={`${c.name}-${idx}`} className="flex min-w-0 items-center justify-between gap-2">
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                              <span className="truncate font-medium">{c.name}</span>
+                              <span className="shrink-0 text-muted-foreground">({c.channelType})</span>
                             </span>
                             <button
                               type="button"

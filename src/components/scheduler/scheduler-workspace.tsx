@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   ArrowLeft,
@@ -11,6 +12,8 @@ import {
   Clock,
   Copy,
   FileText,
+  FolderKanban,
+  GitBranch,
   Info,
   Mail,
   MessageSquare,
@@ -73,17 +76,21 @@ import {
   toggleDestinationActiveAction,
   triggerAdHocDeliveryAction,
   triggerAutomationEventAction,
+  updateAutomationRuleAction,
   updateTemplateAction,
 } from "@/lib/actions/scheduler";
 import type {
   AutomationEventType,
+  AutomationRuleRecord,
   ContentTemplateRecord,
   DeliveryChannelType,
   DeliveryContentType,
+  DeliveryDestinationRecord,
   DeliveryExecutionRecord,
   DeliveryStatus,
   ScheduleFrequency,
   ScheduleStatus,
+  SchedulerProjectRef,
   SchedulerWorkspaceData,
 } from "@/lib/services/scheduler";
 
@@ -138,6 +145,130 @@ const COMPOSER_STEPS = [
   { id: 2, label: "Send to" },
   { id: 3, label: "When" },
 ] as const;
+
+const RULE_STEPS = [
+  { id: 1, label: "Trigger" },
+  { id: 2, label: "Message" },
+  { id: 3, label: "Send to" },
+] as const;
+
+const CONNECTED_RULE_EVENTS: AutomationEventType[] = [
+  "PR_MERGED",
+  "RELEASE_CREATED",
+  "DEPLOYMENT_SUCCEEDED",
+  "DEPLOYMENT_FAILED",
+  "QA_COMPLETED",
+  "TICKET_READY_FOR_QA",
+];
+
+const GITHUB_AUTOMATION_EVENTS = new Set<AutomationEventType>([
+  "PR_MERGED",
+  "RELEASE_CREATED",
+  "DEPLOYMENT_SUCCEEDED",
+  "DEPLOYMENT_FAILED",
+  "QA_COMPLETED",
+  "SECURITY_SCAN_COMPLETED",
+]);
+
+const DEPLOYMENT_AUTOMATION_EVENTS = new Set<AutomationEventType>([
+  "DEPLOYMENT_SUCCEEDED",
+  "DEPLOYMENT_FAILED",
+]);
+
+const FAILURE_FILTER_EVENTS = new Set<AutomationEventType>([
+  "QA_COMPLETED",
+  "SECURITY_SCAN_COMPLETED",
+]);
+
+const AZURE_AUTOMATION_EVENTS = new Set<AutomationEventType>([
+  "TICKET_READY_FOR_QA",
+  "REQUIREMENT_APPROVED",
+  "TASK_OVERDUE",
+]);
+
+const ENVIRONMENT_OPTIONS = ["production", "staging", "development"] as const;
+
+function getProjectBranchOptions(
+  project: SchedulerProjectRef | null | undefined,
+  repoId: string,
+): Array<{ name: string; isDefault: boolean }> {
+  const repos = project?.repositories ?? [];
+  if (repos.length === 0) return [];
+  const targetRepos =
+    repoId !== "ALL" ? repos.filter((r) => r.id === repoId) : repos;
+  const seen = new Map<string, boolean>();
+  for (const repo of targetRepos) {
+    const branches =
+      repo.branches && repo.branches.length > 0
+        ? repo.branches
+        : [{ name: repo.defaultBranch, isDefault: true }];
+    for (const b of branches) {
+      if (!seen.has(b.name) || b.isDefault) {
+        seen.set(b.name, Boolean(b.isDefault || seen.get(b.name)));
+      }
+    }
+  }
+  return Array.from(seen.entries())
+    .map(([name, isDefault]) => ({ name, isDefault }))
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+}
+
+function getDefaultStatusForEvent(event: AutomationEventType): string {
+  if (event === "DEPLOYMENT_FAILED") return "failed";
+  if (FAILURE_FILTER_EVENTS.has(event)) return "failed";
+  return "succeeded";
+}
+
+function getRuleDefaultsForEvent(event: AutomationEventType): {
+  contentType: DeliveryContentType;
+  subject: string;
+  body: string;
+} {
+  switch (event) {
+    case "PR_MERGED":
+      return {
+        contentType: "RELEASE_NOTES",
+        subject: "[{{ProjectName}}] PR Merged to {{branch}} ({{Repository}})",
+        body: "PR **{{prTitle}}** was merged into `{{branch}}` on **{{Repository}}**.\n\nSummary:\n{{summary}}",
+      };
+    case "RELEASE_CREATED":
+      return {
+        contentType: "RELEASE_NOTES",
+        subject: "[{{ProjectName}}] Release {{Version}} Published ({{Repository}})",
+        body: "Release **{{Version}}** is now out for **{{Repository}}** (`{{branch}}`).\n\n{{summary}}",
+      };
+    case "DEPLOYMENT_FAILED":
+      return {
+        contentType: "DEPLOYMENT_NOTIFICATION",
+        subject: "[{{ProjectName}}] Deployment Failed on {{branch}} ({{Repository}})",
+        body: "Deployment workflow failed on **{{Repository}}** (`{{branch}}`).\n\nDetails:\n{{summary}}",
+      };
+    case "DEPLOYMENT_SUCCEEDED":
+      return {
+        contentType: "DEPLOYMENT_NOTIFICATION",
+        subject: "[{{ProjectName}}] Deployment Succeeded on {{branch}} ({{Repository}})",
+        body: "Deployment succeeded for **{{Repository}}** (`{{branch}}`).\n\n{{summary}}",
+      };
+    case "QA_COMPLETED":
+      return {
+        contentType: "QA_REPORT",
+        subject: "[{{ProjectName}}] QA Run {{status}} on {{branch}} ({{Repository}})",
+        body: "Automated QA completed on **{{Repository}}** (`{{branch}}`).\n\nSummary:\n{{summary}}",
+      };
+    case "TICKET_READY_FOR_QA":
+      return {
+        contentType: "QA_REPORT",
+        subject: "[{{ProjectName}}] Items Ready for QA ({{AzureBoard}})",
+        body: "Azure Boards update for **{{AzureBoard}}**:\n\n{{summary}}",
+      };
+    default:
+      return {
+        contentType: "ANNOUNCEMENT",
+        subject: "[{{ProjectName}}] Engineering Event Notification",
+        body: "Event triggered for **{{ProjectName}}**.\n\n{{summary}}",
+      };
+  }
+}
 
 const HOW_IT_WORKS_STEPS = [
   {
@@ -242,6 +373,196 @@ function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
   );
 }
 
+function DestinationPickerGrid({
+  selectedProjectId,
+  selectedProjectName,
+  activeDestinations,
+  selectedIds,
+  onToggle,
+  onSelectAll,
+  onClearAll,
+  onAddDestination,
+  canEdit,
+}: {
+  selectedProjectId: string | null;
+  selectedProjectName?: string;
+  activeDestinations: DeliveryDestinationRecord[];
+  selectedIds: string[];
+  onToggle: (id: string) => void;
+  onSelectAll: (ids: string[]) => void;
+  onClearAll: () => void;
+  onAddDestination: () => void;
+  canEdit: boolean;
+}) {
+  const projectChannels = selectedProjectId
+    ? activeDestinations.filter((d) => d.projectId === selectedProjectId)
+    : [];
+  const companyWideChannels = selectedProjectId
+    ? activeDestinations.filter((d) => !d.projectId)
+    : activeDestinations;
+  const visibleDestinations = [...projectChannels, ...companyWideChannels];
+  const allSelected =
+    visibleDestinations.length > 0 &&
+    visibleDestinations.every((d) => selectedIds.includes(d.id));
+
+  function renderCard(dest: DeliveryDestinationRecord) {
+    const selected = selectedIds.includes(dest.id);
+    const channelLabel =
+      dest.channelType === "EMAIL"
+        ? "Email"
+        : dest.channelType === "MICROSOFT_TEAMS"
+          ? "Microsoft Teams"
+          : "Dashboard Log";
+    const scopeLabel = dest.project
+      ? dest.project.code
+      : "Company-wide";
+    const channelTint =
+      dest.channelType === "EMAIL"
+        ? "bg-status-info/10"
+        : dest.channelType === "MICROSOFT_TEAMS"
+          ? "bg-brand/10"
+          : "bg-status-success/10";
+
+    return (
+      <button
+        key={dest.id}
+        type="button"
+        onClick={() => onToggle(dest.id)}
+        aria-pressed={selected}
+        className={`group flex min-h-[62px] cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${
+          selected
+            ? "border-brand bg-brand/5 shadow-sm ring-1 ring-brand/20"
+            : "border-border bg-card hover:border-foreground/20 hover:bg-muted/30 hover:shadow-sm"
+        }`}
+      >
+        <span
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${channelTint}`}
+        >
+          <ChannelIcon channel={dest.channelType} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-foreground">
+            {dest.name}
+          </span>
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+            {channelLabel} · {scopeLabel}
+          </span>
+        </span>
+        <span
+          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+            selected
+              ? "border-brand bg-brand text-brand-foreground"
+              : "border-border bg-background text-transparent group-hover:border-foreground/30"
+          }`}
+        >
+          <Check className="h-3 w-3" />
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Label className="text-[13px] font-medium text-foreground">Destinations</Label>
+          {selectedIds.length > 0 && (
+            <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[11px] font-medium text-brand-text">
+              {selectedIds.length} selected
+            </span>
+          )}
+        </div>
+        {visibleDestinations.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              allSelected
+                ? onClearAll()
+                : onSelectAll(visibleDestinations.map((d) => d.id))
+            }
+            className="cursor-pointer text-xs font-medium text-brand-text hover:underline"
+          >
+            {allSelected ? "Clear all" : "Select all"}
+          </button>
+        )}
+      </div>
+
+      {selectedProjectId ? (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {selectedProjectName ? `${selectedProjectName} channels` : "Project channels"}
+              </span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {projectChannels.map(renderCard)}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={onAddDestination}
+                  className="flex min-h-[62px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background px-3.5 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add project channel
+                </button>
+              )}
+            </div>
+          </div>
+
+          {companyWideChannels.length > 0 && (
+            <div className="space-y-2">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Company-wide &amp; Internal Log
+              </span>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {companyWideChannels.map(renderCard)}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : visibleDestinations.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-10 text-center">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <Plus className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-[13px] font-medium text-foreground">No destinations yet</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add an email list, Teams channel, or dashboard log.
+            </p>
+          </div>
+          {canEdit && (
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-1 h-9 rounded-xl px-4"
+              onClick={onAddDestination}
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              Add destination
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {visibleDestinations.map(renderCard)}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onAddDestination}
+              className="flex min-h-[62px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background px-3.5 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text"
+            >
+              <Plus className="h-4 w-4" />
+              Add destination
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SchedulerWorkspace({
   initialData,
   canEdit,
@@ -293,34 +614,49 @@ export function SchedulerWorkspace({
   const [tplSubject, setTplSubject] = useState("");
   const [tplBody, setTplBody] = useState("");
 
-  // Automation Rule modal
+  // Automation Rule 3-step Wizard (mirrors New Delivery + project hierarchy)
+  const defaultRuleProjectId = initialData.projects[0]?.id ?? "";
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
-  const [showRuleConditions, setShowRuleConditions] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleStep, setRuleStep] = useState<1 | 2 | 3>(1);
   const [ruleName, setRuleName] = useState("");
+  const [ruleProjectId, setRuleProjectId] = useState(defaultRuleProjectId);
   const [ruleEvent, setRuleEvent] = useState<AutomationEventType>("PR_MERGED");
-  const [ruleContentType, setRuleContentType] = useState<DeliveryContentType>("RELEASE_NOTES");
-  const [ruleSubject, setRuleSubject] = useState("[{{ProjectName}}] PR Merged to {{branch}}");
-  const [ruleBody, setRuleBody] = useState(
-    "PR **{{prTitle}}** was merged into `{{branch}}`.\n\nSummary: {{summary}}",
-  );
-  const [ruleProjectId, setRuleProjectId] = useState("NONE");
+  const [ruleRepoId, setRuleRepoId] = useState("ALL");
   const [ruleBranchCond, setRuleBranchCond] = useState("");
   const [ruleEnvCond, setRuleEnvCond] = useState("");
-  const [ruleSeverityCond, setRuleSeverityCond] = useState("");
   const [ruleOnlyFailure, setRuleOnlyFailure] = useState(false);
+  const [ruleContentType, setRuleContentType] = useState<DeliveryContentType>("RELEASE_NOTES");
+  const [ruleSubject, setRuleSubject] = useState("[{{ProjectName}}] PR Merged to {{branch}} ({{Repository}})");
+  const [ruleBody, setRuleBody] = useState(
+    "PR **{{prTitle}}** was merged into `{{branch}}` on **{{Repository}}**.\n\nSummary:\n{{summary}}",
+  );
   const [ruleRequireApproval, setRuleRequireApproval] = useState(false);
   const [ruleDestinationIds, setRuleDestinationIds] = useState<string[]>(() =>
-    initialData.destinations.filter((d) => d.isDefault && d.isActive).map((d) => d.id),
+    defaultRuleProjectId
+      ? initialData.destinations
+          .filter(
+            (d) =>
+              d.isActive &&
+              (d.projectId === defaultRuleProjectId ||
+                (!d.projectId && (d.isDefault || d.channelType === "DASHBOARD"))),
+          )
+          .map((d) => d.id)
+      : [],
   );
 
   // Event simulator modal
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [simEventType, setSimEventType] = useState<AutomationEventType>("PR_MERGED");
-  const [simProjectId, setSimProjectId] = useState("NONE");
-  const [simBranch, setSimBranch] = useState("main");
+  const [simProjectId, setSimProjectId] = useState(defaultRuleProjectId);
+  const [simRepoId, setSimRepoId] = useState(
+    initialData.projects[0]?.repositories?.[0]?.id ?? "ALL",
+  );
+  const [simBranch, setSimBranch] = useState(
+    initialData.projects[0]?.repositories?.[0]?.defaultBranch ?? "main",
+  );
   const [simEnvironment, setSimEnvironment] = useState("production");
-  const [simSeverity, setSimSeverity] = useState("high");
-  const [simStatus, setSimStatus] = useState("failed");
+  const [simStatus, setSimStatus] = useState("succeeded");
   const [simSummary, setSimSummary] = useState("Automated event notification test.");
 
   // Destination modal
@@ -342,19 +678,133 @@ export function SchedulerWorkspace({
     [initialData.destinations],
   );
 
-  const visibleDestinations = useMemo(() => {
-    if (projectId === "NONE") return activeDestinations;
-    return activeDestinations.filter((d) => d.projectId === projectId);
-  }, [activeDestinations, projectId]);
+  const selectedRuleProject = useMemo(
+    () => initialData.projects.find((p) => p.id === ruleProjectId) ?? null,
+    [initialData.projects, ruleProjectId],
+  );
 
-  const projectGroupedDestinations = useMemo(() => {
-    const projectChannels =
-      projectId !== "NONE" ? activeDestinations.filter((d) => d.projectId === projectId) : [];
-    const otherChannels = activeDestinations.filter(
-      (d) => projectId === "NONE" || d.projectId !== projectId,
+  const selectedRuleRepos = useMemo(
+    () => selectedRuleProject?.repositories ?? [],
+    [selectedRuleProject],
+  );
+
+  const ruleBranchOptions = useMemo(
+    () => getProjectBranchOptions(selectedRuleProject, ruleRepoId),
+    [selectedRuleProject, ruleRepoId],
+  );
+
+  const simProject = useMemo(
+    () => initialData.projects.find((p) => p.id === simProjectId) ?? null,
+    [initialData.projects, simProjectId],
+  );
+
+  const simProjectRepos = useMemo(
+    () => simProject?.repositories ?? [],
+    [simProject],
+  );
+
+  const simBranchOptions = useMemo(
+    () => getProjectBranchOptions(simProject, simRepoId),
+    [simProject, simRepoId],
+  );
+
+  const simRuleMatchPreview = useMemo(() => {
+    const resolvedStatus = FAILURE_FILTER_EVENTS.has(simEventType)
+      ? simStatus
+      : getDefaultStatusForEvent(simEventType);
+    const sameEventAndProject = initialData.automationRules.filter(
+      (r) => r.eventType === simEventType && (!r.project?.id || r.project.id === simProjectId),
     );
-    return { projectChannels, otherChannels };
-  }, [activeDestinations, projectId]);
+    const matched: AutomationRuleRecord[] = [];
+    const skipped: Array<{ name: string; reason: string }> = [];
+
+    for (const rule of sameEventAndProject) {
+      if (!rule.isActive) {
+        skipped.push({ name: rule.name, reason: "Rule is paused" });
+        continue;
+      }
+      const cond = rule.conditions ?? {};
+      if (
+        GITHUB_AUTOMATION_EVENTS.has(simEventType) &&
+        typeof cond.repositoryId === "string" &&
+        cond.repositoryId.trim() &&
+        simRepoId !== cond.repositoryId.trim()
+      ) {
+        const repoName =
+          simProjectRepos.find((rp) => rp.id === cond.repositoryId)?.fullName ?? "another repo";
+        skipped.push({ name: rule.name, reason: `Scoped to ${repoName}` });
+        continue;
+      }
+      if (
+        AZURE_AUTOMATION_EVENTS.has(simEventType) &&
+        typeof cond.azureConnectionId === "string" &&
+        cond.azureConnectionId.trim() &&
+        simProject?.azureConnection?.id !== cond.azureConnectionId.trim()
+      ) {
+        skipped.push({ name: rule.name, reason: "Azure Board not connected on this project" });
+        continue;
+      }
+      if (
+        GITHUB_AUTOMATION_EVENTS.has(simEventType) &&
+        typeof cond.branch === "string" &&
+        cond.branch.trim() &&
+        simBranch !== "ALL" &&
+        simBranch.toLowerCase() !== cond.branch.trim().toLowerCase()
+      ) {
+        skipped.push({ name: rule.name, reason: `Expects branch "${cond.branch}"` });
+        continue;
+      }
+      if (
+        GITHUB_AUTOMATION_EVENTS.has(simEventType) &&
+        typeof cond.branch === "string" &&
+        cond.branch.trim() &&
+        simBranch === "ALL"
+      ) {
+        skipped.push({ name: rule.name, reason: `Expects branch "${cond.branch}"` });
+        continue;
+      }
+      if (
+        DEPLOYMENT_AUTOMATION_EVENTS.has(simEventType) &&
+        typeof cond.environment === "string" &&
+        cond.environment.trim() &&
+        simEnvironment !== "ALL" &&
+        simEnvironment.toLowerCase() !== cond.environment.trim().toLowerCase()
+      ) {
+        skipped.push({ name: rule.name, reason: `Expects "${cond.environment}" environment` });
+        continue;
+      }
+      if (
+        FAILURE_FILTER_EVENTS.has(simEventType) &&
+        cond.onlyOnFailure === true &&
+        ["passed", "succeeded", "success"].includes(resolvedStatus.toLowerCase())
+      ) {
+        skipped.push({ name: rule.name, reason: "Only triggers on failure" });
+        continue;
+      }
+      if (rule.destinations.filter((d) => d.destination.isActive).length === 0) {
+        skipped.push({ name: rule.name, reason: "No active destination channels" });
+        continue;
+      }
+      matched.push(rule);
+    }
+
+    return { matched, skipped, resolvedStatus };
+  }, [
+    initialData.automationRules,
+    simEventType,
+    simProjectId,
+    simProject,
+    simProjectRepos,
+    simRepoId,
+    simBranch,
+    simEnvironment,
+    simStatus,
+  ]);
+
+  const selectedComposerProjectName = useMemo(
+    () => initialData.projects.find((p) => p.id === projectId)?.name,
+    [initialData.projects, projectId],
+  );
 
   const destinationsByProjectGroup = useMemo(() => {
     const groups = new Map<string, { label: string; items: typeof initialData.destinations }>();
@@ -423,7 +873,13 @@ export function SchedulerWorkspace({
     setProjectId(nextProjectId);
     if (nextProjectId !== "NONE") {
       setSelectedDestinationIds(
-        activeDestinations.filter((d) => d.projectId === nextProjectId).map((d) => d.id),
+        activeDestinations
+          .filter(
+            (d) =>
+              d.projectId === nextProjectId ||
+              (!d.projectId && (d.isDefault || d.channelType === "DASHBOARD")),
+          )
+          .map((d) => d.id),
       );
       const proj = initialData.projects.find((p) => p.id === nextProjectId);
       if (proj) {
@@ -640,74 +1096,303 @@ export function SchedulerWorkspace({
     });
   }
 
-  function handleCreateRule() {
-    if (!ruleName.trim() || !ruleSubject.trim() || !ruleBody.trim()) {
-      notify.error("Rule name, subject, and body are required.");
+  function openRuleWizard(existingRule?: AutomationRuleRecord) {
+    setRuleStep(1);
+    if (existingRule) {
+      setEditingRuleId(existingRule.id);
+      setRuleName(existingRule.name);
+      const pid = existingRule.project?.id ?? defaultRuleProjectId;
+      setRuleProjectId(pid);
+      setRuleEvent(existingRule.eventType);
+      const cond = existingRule.conditions ?? {};
+      setRuleRepoId(typeof cond.repositoryId === "string" ? cond.repositoryId : "ALL");
+      setRuleBranchCond(typeof cond.branch === "string" ? cond.branch : "ALL");
+      setRuleEnvCond(typeof cond.environment === "string" ? cond.environment : "ALL");
+      setRuleOnlyFailure(
+        FAILURE_FILTER_EVENTS.has(existingRule.eventType) && Boolean(cond.onlyOnFailure),
+      );
+      setRuleContentType(existingRule.contentType);
+      setRuleSubject(existingRule.subjectTemplate);
+      setRuleBody(existingRule.bodyTemplate);
+      setRuleRequireApproval(existingRule.requireApproval);
+      setRuleDestinationIds(existingRule.destinations.map((d) => d.destination.id));
+    } else {
+      const pid = defaultRuleProjectId;
+      const defaults = getRuleDefaultsForEvent("PR_MERGED");
+      setEditingRuleId(null);
+      setRuleName("");
+      setRuleProjectId(pid);
+      setRuleEvent("PR_MERGED");
+      const firstRepo = initialData.projects.find((p) => p.id === pid)?.repositories?.[0];
+      setRuleRepoId(firstRepo?.id ?? "ALL");
+      setRuleBranchCond("ALL");
+      setRuleEnvCond("ALL");
+      setRuleOnlyFailure(false);
+      setRuleContentType(defaults.contentType);
+      setRuleSubject(defaults.subject);
+      setRuleBody(defaults.body);
+      setRuleRequireApproval(false);
+      setRuleDestinationIds(
+        activeDestinations
+          .filter(
+            (d) =>
+              d.projectId === pid ||
+              (!d.projectId && (d.isDefault || d.channelType === "DASHBOARD")),
+          )
+          .map((d) => d.id),
+      );
+    }
+    setRuleModalOpen(true);
+  }
+
+  function handleRuleProjectChange(nextProjectId: string) {
+    setRuleProjectId(nextProjectId);
+    const proj = initialData.projects.find((p) => p.id === nextProjectId);
+    const nextRepoId = proj?.repositories?.[0]?.id ?? "ALL";
+    setRuleRepoId(nextRepoId);
+    setRuleBranchCond("ALL");
+    setRuleDestinationIds(
+      activeDestinations
+        .filter(
+          (d) =>
+            d.projectId === nextProjectId ||
+            (!d.projectId && (d.isDefault || d.channelType === "DASHBOARD")),
+        )
+        .map((d) => d.id),
+    );
+  }
+
+  function handleRuleRepoChange(nextRepoId: string) {
+    setRuleRepoId(nextRepoId);
+    const nextBranches = getProjectBranchOptions(selectedRuleProject, nextRepoId);
+    if (
+      ruleBranchCond &&
+      ruleBranchCond !== "ALL" &&
+      !nextBranches.some((b) => b.name === ruleBranchCond)
+    ) {
+      setRuleBranchCond("ALL");
+    }
+  }
+
+  function handleRuleEventChange(nextEvent: AutomationEventType) {
+    setRuleEvent(nextEvent);
+    if (!GITHUB_AUTOMATION_EVENTS.has(nextEvent)) {
+      setRuleBranchCond("ALL");
+    }
+    if (!DEPLOYMENT_AUTOMATION_EVENTS.has(nextEvent)) {
+      setRuleEnvCond("ALL");
+    }
+    if (!FAILURE_FILTER_EVENTS.has(nextEvent)) {
+      setRuleOnlyFailure(false);
+    }
+    if (!editingRuleId) {
+      const defaults = getRuleDefaultsForEvent(nextEvent);
+      setRuleContentType(defaults.contentType);
+      setRuleSubject(defaults.subject);
+      setRuleBody(defaults.body);
+    }
+  }
+
+  function handleRuleStepNext() {
+    if (ruleStep === 1) {
+      if (!ruleProjectId) {
+        notify.error("Select a project for this automation rule.");
+        return;
+      }
+      if (!ruleName.trim()) {
+        notify.error("Enter a rule name.");
+        return;
+      }
+      setRuleStep(2);
+      return;
+    }
+    if (ruleStep === 2) {
+      if (!ruleSubject.trim() || !ruleBody.trim()) {
+        notify.error("Subject and notification message are required.");
+        return;
+      }
+      setRuleStep(3);
+    }
+  }
+
+  function handleSaveRule() {
+    if (!ruleProjectId || !ruleName.trim() || !ruleSubject.trim() || !ruleBody.trim()) {
+      notify.error("Project, rule name, subject, and message are required.");
       return;
     }
     if (ruleDestinationIds.length === 0) {
-      notify.error("Select at least one destination.");
+      notify.error("Select at least one destination channel.");
       return;
     }
+
+    const isGithubEvent = GITHUB_AUTOMATION_EVENTS.has(ruleEvent);
+    const isDeploymentEvent = DEPLOYMENT_AUTOMATION_EVENTS.has(ruleEvent);
+    const supportsFailureToggle = FAILURE_FILTER_EVENTS.has(ruleEvent);
+    const isAzureEvent = AZURE_AUTOMATION_EVENTS.has(ruleEvent);
+    const azureConnId =
+      isAzureEvent && selectedRuleProject?.azureConnection?.id
+        ? selectedRuleProject.azureConnection.id
+        : undefined;
+
+    const cleanBranch = ruleBranchCond && ruleBranchCond !== "ALL" ? ruleBranchCond.trim() : "";
+    const cleanEnv = ruleEnvCond && ruleEnvCond !== "ALL" ? ruleEnvCond.trim() : "";
+
+    const conditions = {
+      ...(isGithubEvent && ruleRepoId !== "ALL" ? { repositoryId: ruleRepoId } : {}),
+      ...(azureConnId ? { azureConnectionId: azureConnId } : {}),
+      ...(isGithubEvent && cleanBranch ? { branch: cleanBranch } : {}),
+      ...(isDeploymentEvent && cleanEnv ? { environment: cleanEnv } : {}),
+      ...(supportsFailureToggle && ruleOnlyFailure ? { onlyOnFailure: true } : {}),
+    };
+
+    const payload = {
+      name: ruleName.trim(),
+      eventType: ruleEvent,
+      isActive: true,
+      conditions: Object.keys(conditions).length > 0 ? conditions : null,
+      contentType: ruleContentType,
+      subjectTemplate: ruleSubject.trim(),
+      bodyTemplate: ruleBody.trim(),
+      projectId: ruleProjectId,
+      destinationIds: ruleDestinationIds,
+      requireApproval: ruleRequireApproval,
+    };
+
     startTransition(async () => {
-      const res = await createAutomationRuleAction({
-        name: ruleName.trim(),
-        eventType: ruleEvent,
-        isActive: true,
-        conditions: showRuleConditions
-          ? {
-              ...(ruleBranchCond.trim() ? { branch: ruleBranchCond.trim() } : {}),
-              ...(ruleEnvCond.trim() ? { environment: ruleEnvCond.trim() } : {}),
-              ...(ruleSeverityCond.trim() ? { severity: ruleSeverityCond.trim() } : {}),
-              ...(ruleOnlyFailure ? { onlyOnFailure: true } : {}),
-            }
-          : null,
-        contentType: ruleContentType,
-        subjectTemplate: ruleSubject.trim(),
-        bodyTemplate: ruleBody.trim(),
-        projectId: ruleProjectId === "NONE" ? null : ruleProjectId,
-        destinationIds: ruleDestinationIds,
-        requireApproval: ruleRequireApproval,
-      });
+      const res = editingRuleId
+        ? await updateAutomationRuleAction(editingRuleId, payload)
+        : await createAutomationRuleAction(payload);
       if (!res.success) {
-        notify.error(res.error ?? "Failed to create automation rule");
+        notify.error(res.error ?? "Failed to save automation rule");
         return;
       }
-      notify.success("Automation rule created.");
+      notify.success(editingRuleId ? "Automation rule updated." : "Automation rule created.");
       setRuleModalOpen(false);
-      setRuleName("");
     });
   }
 
+  function openEventTester(rule?: AutomationRuleRecord) {
+    if (rule) {
+      const pid = rule.project?.id ?? defaultRuleProjectId;
+      const proj = initialData.projects.find((p) => p.id === pid);
+      const cond = rule.conditions ?? {};
+      const rId =
+        typeof cond.repositoryId === "string"
+          ? cond.repositoryId
+          : (proj?.repositories?.[0]?.id ?? "ALL");
+      const branchOpts = getProjectBranchOptions(proj, rId);
+      const defaultBranch =
+        typeof cond.branch === "string" && cond.branch
+          ? cond.branch
+          : (branchOpts[0]?.name ?? "main");
+
+      setSimEventType(rule.eventType);
+      setSimProjectId(pid);
+      setSimRepoId(rId);
+      setSimBranch(defaultBranch);
+      setSimEnvironment(
+        typeof cond.environment === "string" && cond.environment
+          ? cond.environment
+          : "production",
+      );
+      setSimStatus(
+        cond.onlyOnFailure || rule.eventType === "DEPLOYMENT_FAILED"
+          ? "failed"
+          : getDefaultStatusForEvent(rule.eventType),
+      );
+      setSimSummary(`Test run for rule "${rule.name}".`);
+    } else {
+      const pid = defaultRuleProjectId;
+      const proj = initialData.projects.find((p) => p.id === pid);
+      const firstRepo = proj?.repositories?.[0];
+      setSimEventType("PR_MERGED");
+      setSimProjectId(pid);
+      setSimRepoId(firstRepo?.id ?? "ALL");
+      setSimBranch(firstRepo?.defaultBranch ?? "main");
+      setSimEnvironment("production");
+      setSimStatus("succeeded");
+      setSimSummary("Sample engineering event verification.");
+    }
+    setEventModalOpen(true);
+  }
+
+  function handleSimProjectChange(pid: string) {
+    setSimProjectId(pid);
+    const proj = initialData.projects.find((p) => p.id === pid);
+    const firstRepo = proj?.repositories?.[0];
+    setSimRepoId(firstRepo?.id ?? "ALL");
+    const branches = getProjectBranchOptions(proj, firstRepo?.id ?? "ALL");
+    setSimBranch(branches[0]?.name ?? "main");
+  }
+
+  function handleSimRepoChange(rId: string) {
+    setSimRepoId(rId);
+    const branches = getProjectBranchOptions(simProject, rId);
+    if (branches.length > 0 && !branches.some((b) => b.name === simBranch)) {
+      setSimBranch(branches[0].name);
+    }
+  }
+
+  function handleSimEventChange(nextEvent: AutomationEventType) {
+    setSimEventType(nextEvent);
+    setSimStatus(getDefaultStatusForEvent(nextEvent));
+  }
+
   function handleSimulateEvent() {
+    if (!simProjectId) {
+      notify.error("Select a project to test rules against.");
+      return;
+    }
     startTransition(async () => {
       const proj = initialData.projects.find((p) => p.id === simProjectId);
+      const repo = simProjectRepos.find((r) => r.id === simRepoId);
+      const resolvedBranch =
+        simBranch && simBranch !== "ALL"
+          ? simBranch.trim()
+          : (repo?.defaultBranch ?? simBranchOptions[0]?.name ?? "main");
+      const resolvedStatus = FAILURE_FILTER_EVENTS.has(simEventType)
+        ? simStatus
+        : getDefaultStatusForEvent(simEventType);
+
       const res = await triggerAutomationEventAction({
         eventType: simEventType,
-        projectId: simProjectId === "NONE" ? null : simProjectId,
+        projectId: simProjectId,
         context: {
           ProjectName: proj?.name ?? "ENG-OPS",
-          branch: simBranch.trim() || "main",
-          environment: simEnvironment.trim() || "production",
-          severity: simSeverity.trim() || "high",
-          status: simStatus.trim() || "failed",
+          ...(GITHUB_AUTOMATION_EVENTS.has(simEventType) && repo
+            ? { repositoryId: repo.id, Repository: repo.fullName }
+            : {}),
+          ...(AZURE_AUTOMATION_EVENTS.has(simEventType) && proj?.azureConnection
+            ? {
+                azureConnectionId: proj.azureConnection.id,
+                AzureBoard: `${proj.azureConnection.organization}/${proj.azureConnection.azureProject}`,
+              }
+            : {}),
+          ...(GITHUB_AUTOMATION_EVENTS.has(simEventType)
+            ? { branch: resolvedBranch, Branch: resolvedBranch }
+            : {}),
+          ...(DEPLOYMENT_AUTOMATION_EVENTS.has(simEventType)
+            ? { environment: simEnvironment === "ALL" ? "production" : simEnvironment }
+            : {}),
+          status: resolvedStatus,
           prTitle: "Automated Engineering Update",
-          summary: simSummary.trim() || "Triggered via event evaluator",
+          Version: "v1.0.0-test",
+          summary: simSummary.trim() || "Triggered via automation test runner",
           error: simSummary.trim() || "Check logs for details",
         },
       });
       if (!res.success) {
-        notify.error(res.error ?? "Failed to evaluate event");
+        notify.error(res.error ?? "Failed to test event");
         return;
       }
       const matched = res.data?.matchedRules ?? 0;
-      notify.success(
-        matched > 0
-          ? `Event evaluated: ${matched} rule(s) matched and dispatched.`
-          : "Event evaluated: no active rules matched the conditions.",
-      );
-      setEventModalOpen(false);
-      if (matched > 0) setActiveTab("deliveries");
+      if (matched > 0) {
+        notify.success(`Triggered ${matched} automation rule(s). Track delivery in Delivery History.`);
+        setEventModalOpen(false);
+        setActiveTab("deliveries");
+      } else {
+        notify.error("No active automation rules matched these conditions.");
+      }
     });
   }
 
@@ -1142,11 +1827,11 @@ export function SchedulerWorkspace({
             </p>
             {canEdit && (
               <div className="flex shrink-0 items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => setEventModalOpen(true)}>
+                <Button variant="outline" size="sm" onClick={() => openEventTester()}>
                   <Zap className="mr-1.5 h-3.5 w-3.5" />
                   Test Event
                 </Button>
-                <Button size="sm" onClick={() => setRuleModalOpen(true)}>
+                <Button size="sm" onClick={() => openRuleWizard()}>
                   <Plus className="mr-1.5 h-3.5 w-3.5" />
                   New Rule
                 </Button>
@@ -1162,7 +1847,16 @@ export function SchedulerWorkspace({
             />
           ) : (
             <HairlineList>
-              {initialData.automationRules.map((rule) => (
+              {initialData.automationRules.map((rule) => {
+                const cond = rule.conditions ?? {};
+                const matchedProject = initialData.projects.find((p) => p.id === rule.project?.id);
+                const matchedRepo =
+                  typeof cond.repositoryId === "string"
+                    ? matchedProject?.repositories?.find((r) => r.id === cond.repositoryId)
+                    : null;
+                const hasAzureCond = typeof cond.azureConnectionId === "string";
+
+                return (
                 <div
                   key={rule.id}
                   className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -1181,6 +1875,32 @@ export function SchedulerWorkspace({
                           {rule.project.code}
                         </Badge>
                       )}
+                      {matchedRepo && (
+                        <Badge variant="outline" className="gap-1 font-mono text-[10.5px]">
+                          <GitBranch className="h-3 w-3" />
+                          {matchedRepo.fullName}
+                        </Badge>
+                      )}
+                      {hasAzureCond && matchedProject?.azureConnection && (
+                        <Badge variant="outline" className="text-[10.5px]">
+                          Azure: {matchedProject.azureConnection.azureProject}
+                        </Badge>
+                      )}
+                      {typeof cond.branch === "string" && cond.branch && (
+                        <Badge variant="outline" className="font-mono text-[10.5px]">
+                          branch: {cond.branch}
+                        </Badge>
+                      )}
+                      {typeof cond.environment === "string" && cond.environment && (
+                        <Badge variant="outline" className="text-[10.5px]">
+                          env: {cond.environment}
+                        </Badge>
+                      )}
+                      {FAILURE_FILTER_EVENTS.has(rule.eventType) && cond.onlyOnFailure === true && (
+                        <Badge variant="secondary" className="text-[10.5px]">
+                          Failures only
+                        </Badge>
+                      )}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">{rule.subjectTemplate}</p>
                     <p className="text-xs text-muted-foreground">
@@ -1190,6 +1910,25 @@ export function SchedulerWorkspace({
                   </div>
                   {canEdit && (
                     <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() => openEventTester(rule)}
+                        title="Test this rule"
+                      >
+                        <Play className="mr-1 h-3.5 w-3.5" />
+                        Test
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() => openRuleWizard(rule)}
+                        title="Edit rule"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1217,7 +1956,8 @@ export function SchedulerWorkspace({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </HairlineList>
           )}
         </div>
@@ -1445,20 +2185,22 @@ export function SchedulerWorkspace({
                   {group.items.map((dest) => (
                     <div
                       key={dest.id}
-                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex min-w-0 flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
                           <ChannelIcon channel={dest.channelType} />
-                          <span className="text-sm font-medium text-foreground">{dest.name}</span>
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {dest.name}
+                          </span>
                           <Badge
                             variant={dest.isActive ? "outline" : "secondary"}
-                            className="text-[11px]"
+                            className="shrink-0 text-[11px]"
                           >
                             {dest.isActive ? "Active" : "Disabled"}
                           </Badge>
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p className="break-all text-xs leading-relaxed text-muted-foreground line-clamp-2">
                           {dest.channelType === "EMAIL"
                             ? dest.emailRecipients.join(", ")
                             : dest.channelType === "MICROSOFT_TEAMS"
@@ -1678,126 +2420,18 @@ export function SchedulerWorkspace({
             )}
 
             {composerStep === 2 && (
-              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-4 duration-200">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Label className="text-[13px] font-medium text-foreground">Destinations</Label>
-                    {selectedDestinationIds.length > 0 && (
-                      <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[11px] font-medium text-brand-text">
-                        {selectedDestinationIds.length} selected
-                      </span>
-                    )}
-                  </div>
-                  {projectId !== "NONE" &&
-                    projectGroupedDestinations.projectChannels.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedDestinationIds(
-                            projectGroupedDestinations.projectChannels.map((d) => d.id),
-                          )
-                        }
-                        className="cursor-pointer text-xs font-medium text-brand-text hover:underline"
-                      >
-                        Select all
-                      </button>
-                    )}
-                </div>
-
-                {visibleDestinations.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-12 text-center">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                      <Plus className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <p className="text-[13px] font-medium text-foreground">
-                        {activeDestinations.length === 0
-                          ? "No destinations yet"
-                          : "No destinations for this project"}
-                      </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {activeDestinations.length === 0
-                          ? "Add an email list, Teams channel, or dashboard log."
-                          : "Add one for this project or switch to Company-wide."}
-                      </p>
-                    </div>
-                    {canEdit && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="mt-1 h-9 rounded-xl px-4"
-                        onClick={() => openDestinationModal(projectId)}
-                      >
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        Add destination
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {visibleDestinations.map((dest) => {
-                      const selected = selectedDestinationIds.includes(dest.id);
-                      const channelLabel =
-                        dest.channelType === "EMAIL"
-                          ? "Email"
-                          : dest.channelType === "MICROSOFT_TEAMS"
-                            ? "Microsoft Teams"
-                            : "Dashboard";
-                      const channelTint =
-                        dest.channelType === "EMAIL"
-                          ? "bg-status-info/10"
-                          : dest.channelType === "MICROSOFT_TEAMS"
-                            ? "bg-brand/10"
-                            : "bg-status-success/10";
-                      return (
-                        <button
-                          key={dest.id}
-                          type="button"
-                          onClick={() => toggleDestination(dest.id)}
-                          aria-pressed={selected}
-                          className={`group flex min-h-[66px] cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left transition-all ${
-                            selected
-                              ? "border-brand bg-brand/5 shadow-sm ring-1 ring-brand/20"
-                              : "border-border bg-card hover:border-foreground/20 hover:bg-muted/30 hover:shadow-sm"
-                          }`}
-                        >
-                          <span
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${channelTint}`}
-                          >
-                            <ChannelIcon channel={dest.channelType} />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-medium text-foreground">
-                              {dest.name}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                              {channelLabel}
-                            </span>
-                          </span>
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                              selected
-                                ? "border-brand bg-brand text-brand-foreground"
-                                : "border-border bg-background text-transparent group-hover:border-foreground/30"
-                            }`}
-                          >
-                            <Check className="h-3 w-3" />
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => openDestinationModal(projectId)}
-                        className="flex min-h-[66px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border bg-background px-3.5 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-brand/40 hover:bg-brand/5 hover:text-brand-text"
-                      >
-                        <Plus className="h-4 w-4" />
-                        Add destination
-                      </button>
-                    )}
-                  </div>
-                )}
+              <div className="animate-in fade-in-0 slide-in-from-right-1 duration-200">
+                <DestinationPickerGrid
+                  selectedProjectId={projectId === "NONE" ? null : projectId}
+                  selectedProjectName={selectedComposerProjectName}
+                  activeDestinations={activeDestinations}
+                  selectedIds={selectedDestinationIds}
+                  onToggle={toggleDestination}
+                  onSelectAll={setSelectedDestinationIds}
+                  onClearAll={() => setSelectedDestinationIds([])}
+                  onAddDestination={() => openDestinationModal(projectId)}
+                  canEdit={canEdit}
+                />
               </div>
             )}
 
@@ -2103,72 +2737,432 @@ export function SchedulerWorkspace({
         </DialogContent>
       </Dialog>
 
-      {/* CREATE AUTOMATION RULE MODAL */}
+      {/* 3-STEP AUTOMATION RULE WIZARD (MIRRORS NEW DELIVERY) */}
       <Dialog open={ruleModalOpen} onOpenChange={setRuleModalOpen}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:max-w-xl">
+        <DialogContent className="inset-x-0 mx-auto flex max-h-[90vh] w-full translate-x-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="relative shrink-0 overflow-hidden border-b border-border/60 bg-gradient-to-r from-brand/[0.05] via-transparent to-transparent px-6 py-4">
+            <div className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pr-8">
+              <div className="min-w-0 space-y-0.5">
+                <DialogTitle className="text-lg font-semibold tracking-tight">
+                  {editingRuleId ? "Edit automation rule" : "New automation rule"}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {ruleStep === 1
+                    ? "Choose a project, trigger event, and matching source."
+                    : ruleStep === 2
+                      ? "Set the content type, subject, and notification message."
+                      : "Pick project or company-wide channels to notify."}
+                </DialogDescription>
+              </div>
+              <ol className="flex items-center gap-4">
+                {RULE_STEPS.map((step) => {
+                  const done = ruleStep > step.id;
+                  const active = ruleStep === step.id;
+                  return (
+                    <li key={step.id} className="flex items-center gap-1.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold transition-all ${
+                          active
+                            ? "bg-brand text-brand-foreground shadow-sm ring-[3px] ring-brand/15"
+                            : done
+                              ? "bg-brand/10 text-brand-text ring-1 ring-brand/15"
+                              : "border border-border bg-card text-muted-foreground/70"
+                        }`}
+                      >
+                        {done ? <Check className="h-3.5 w-3.5" /> : step.id}
+                      </span>
+                      <span
+                        className={`text-[11px] ${
+                          active
+                            ? "font-semibold text-foreground"
+                            : done
+                              ? "font-medium text-foreground/75"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            {ruleStep === 1 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-4 duration-200">
+                {initialData.projects.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-10 text-center">
+                    <FolderKanban className="h-6 w-6 text-muted-foreground" />
+                    <p className="text-xs text-muted-foreground">
+                      Create a Project first so automation rules can connect to your repositories and boards.
+                    </p>
+                    <Button size="sm" asChild>
+                      <Link href="/projects">Open Projects</Link>
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <Label className="text-[13px] font-medium text-foreground">Project</Label>
+                        <Select value={ruleProjectId} onValueChange={handleRuleProjectChange}>
+                          <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                            <SelectValue placeholder="Choose project" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {initialData.projects.map((p) => (
+                              <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
+                                {p.name} ({p.code})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="min-w-0 space-y-1.5">
+                        <Label className="text-[13px] font-medium text-foreground">Rule name</Label>
+                        <Input
+                          value={ruleName}
+                          onChange={(e) => setRuleName(e.target.value)}
+                          placeholder="e.g., Main Branch Merge Alert"
+                          className="h-9 rounded-xl bg-card px-3"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-1.5">
+                      <Label className="text-[13px] font-medium text-foreground">Trigger event</Label>
+                      <Select
+                        value={ruleEvent}
+                        onValueChange={(v) => handleRuleEventChange(v as AutomationEventType)}
+                      >
+                        <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CONNECTED_RULE_EVENTS.map((val) => (
+                            <SelectItem key={val} value={val}>
+                              {EVENT_TYPE_LABELS[val]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {GITHUB_AUTOMATION_EVENTS.has(ruleEvent) && (
+                      <div className="space-y-3 rounded-2xl border border-border/70 bg-muted/20 p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            Connected GitHub Repository
+                          </span>
+                          {selectedRuleProject && selectedRuleRepos.length === 0 && (
+                            <Link
+                              href={`/projects/${selectedRuleProject.id}`}
+                              className="text-xs font-medium text-brand-text hover:underline"
+                            >
+                              Connect repository →
+                            </Link>
+                          )}
+                        </div>
+
+                        {selectedRuleRepos.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            No GitHub repositories linked to {selectedRuleProject?.name ?? "this project"} yet.
+                          </p>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="min-w-0 space-y-1.5">
+                              <Label className="text-xs text-muted-foreground">Repository</Label>
+                              <Select value={ruleRepoId} onValueChange={handleRuleRepoChange}>
+                                <SelectTrigger className="w-full min-w-0 rounded-xl bg-card font-mono text-xs data-[size=default]:h-9 [&>span]:truncate">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="ALL">All repositories in project</SelectItem>
+                                  {selectedRuleRepos.map((repo) => (
+                                    <SelectItem key={repo.id} value={repo.id}>
+                                      {repo.fullName}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label className="text-xs text-muted-foreground">Branch</Label>
+                              <Select
+                                value={ruleBranchCond || "ALL"}
+                                onValueChange={(v) => setRuleBranchCond(v)}
+                              >
+                                <SelectTrigger className="w-full min-w-0 rounded-xl bg-card font-mono text-xs data-[size=default]:h-9 [&>span]:truncate">
+                                  <SelectValue placeholder="All branches" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="ALL">All branches</SelectItem>
+                                  {ruleBranchOptions.map((b) => (
+                                    <SelectItem key={b.name} value={b.name}>
+                                      {b.name}
+                                      {b.isDefault ? " (default)" : ""}
+                                    </SelectItem>
+                                  ))}
+                                  {ruleBranchCond &&
+                                    ruleBranchCond !== "ALL" &&
+                                    !ruleBranchOptions.some((b) => b.name === ruleBranchCond) && (
+                                      <SelectItem value={ruleBranchCond}>
+                                        {ruleBranchCond}
+                                      </SelectItem>
+                                    )}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {AZURE_AUTOMATION_EVENTS.has(ruleEvent) && (
+                      <div className="space-y-1.5 rounded-2xl border border-border/70 bg-muted/20 p-4 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground">
+                            Connected Azure Boards Project
+                          </span>
+                          {selectedRuleProject && !selectedRuleProject.azureConnection && (
+                            <Link
+                              href={`/projects/${selectedRuleProject.id}`}
+                              className="font-medium text-brand-text hover:underline"
+                            >
+                              Connect Azure Board →
+                            </Link>
+                          )}
+                        </div>
+                        {selectedRuleProject?.azureConnection ? (
+                          <p className="text-muted-foreground">
+                            Listening to{" "}
+                            <span className="font-mono font-medium text-foreground">
+                              {selectedRuleProject.azureConnection.organization} /{" "}
+                              {selectedRuleProject.azureConnection.azureProject}
+                            </span>{" "}
+                            for work items moving to Ready for QA.
+                          </p>
+                        ) : (
+                          <p className="text-muted-foreground">
+                            No Azure DevOps board connected to {selectedRuleProject?.name ?? "this project"} yet.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {DEPLOYMENT_AUTOMATION_EVENTS.has(ruleEvent) && (
+                      <div className="min-w-0 space-y-1.5">
+                        <Label className="text-xs text-muted-foreground">
+                          Environment filter (optional)
+                        </Label>
+                        <Select
+                          value={ruleEnvCond || "ALL"}
+                          onValueChange={(v) => setRuleEnvCond(v)}
+                        >
+                          <SelectTrigger className="w-full min-w-0 rounded-xl bg-card text-xs data-[size=default]:h-9">
+                            <SelectValue placeholder="Any environment" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="ALL">Any environment</SelectItem>
+                            {ENVIRONMENT_OPTIONS.map((env) => (
+                              <SelectItem key={env} value={env}>
+                                {env}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+
+                    {FAILURE_FILTER_EVENTS.has(ruleEvent) && (
+                      <button
+                        type="button"
+                        onClick={() => setRuleOnlyFailure((v) => !v)}
+                        className={`flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border px-3.5 text-xs transition-colors ${
+                          ruleOnlyFailure
+                            ? "border-destructive/40 bg-destructive/10 font-medium text-destructive"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <span>Only trigger when QA execution fails</span>
+                        <span>{ruleOnlyFailure ? "✓ Enabled" : "All outcomes"}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {ruleStep === 2 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-4 duration-200">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="text-[13px] font-medium text-foreground">Content type</Label>
+                    <Select
+                      value={ruleContentType}
+                      onValueChange={(v) => setRuleContentType(v as DeliveryContentType)}
+                    >
+                      <SelectTrigger className="w-full min-w-0 rounded-xl bg-card data-[size=default]:h-9 [&>span]:truncate">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
+                          <SelectItem key={val} value={val}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1.5">
+                    <Label className="text-[13px] font-medium text-foreground">Subject</Label>
+                    <Input
+                      value={ruleSubject}
+                      onChange={(e) => setRuleSubject(e.target.value)}
+                      className="h-9 rounded-xl bg-card px-3"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-[13px] font-medium text-foreground">Message</Label>
+                  <Textarea
+                    rows={7}
+                    value={ruleBody}
+                    onChange={(e) => setRuleBody(e.target.value)}
+                    className="min-h-[170px] rounded-xl bg-card px-3 py-2.5 leading-relaxed"
+                  />
+                </div>
+              </div>
+            )}
+
+            {ruleStep === 3 && (
+              <div className="animate-in fade-in-0 slide-in-from-right-1 space-y-4 duration-200">
+                <DestinationPickerGrid
+                  selectedProjectId={ruleProjectId || null}
+                  selectedProjectName={selectedRuleProject?.name}
+                  activeDestinations={activeDestinations}
+                  selectedIds={ruleDestinationIds}
+                  onToggle={(destId) =>
+                    setRuleDestinationIds((prev) =>
+                      prev.includes(destId)
+                        ? prev.filter((x) => x !== destId)
+                        : [...prev, destId],
+                    )
+                  }
+                  onSelectAll={setRuleDestinationIds}
+                  onClearAll={() => setRuleDestinationIds([])}
+                  onAddDestination={() => openDestinationModal(ruleProjectId)}
+                  canEdit={canEdit}
+                />
+
+                <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-border/70 bg-card px-4 py-3">
+                  <span className="flex items-center gap-2.5 text-[13px] text-foreground">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <ShieldCheck className="h-4 w-4" />
+                    </span>
+                    Require approval before sending
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={ruleRequireApproval}
+                    onChange={(e) => setRuleRequireApproval(e.target.checked)}
+                    className="h-4 w-4 accent-primary"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex shrink-0 flex-row items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 sm:justify-between">
+            <div>
+              {ruleStep > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setRuleStep((s) => (s > 1 ? ((s - 1) as 1 | 2) : 1))}
+                  className="h-9 rounded-xl px-3.5 text-[13px] text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="mr-1.5 h-4 w-4" />
+                  Back
+                </Button>
+              ) : (
+                <span className="pl-1 text-xs text-muted-foreground">Step 1 of 3</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setRuleModalOpen(false)}
+                className="h-9 rounded-xl px-3.5 text-[13px] text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </Button>
+              {ruleStep < 3 ? (
+                <Button
+                  type="button"
+                  onClick={handleRuleStepNext}
+                  className="h-9 rounded-xl px-4 text-[13px]"
+                >
+                  Continue
+                  <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={isPending}
+                  onClick={handleSaveRule}
+                  className="h-9 rounded-xl px-4 text-[13px]"
+                >
+                  {isPending ? "Saving..." : editingRuleId ? "Save Changes" : "Save Rule"}
+                </Button>
+              )}
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* TEST EVENT MODAL */}
+      <Dialog open={eventModalOpen} onOpenChange={setEventModalOpen}>
+        <DialogContent className="w-full sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>New Automation Rule</DialogTitle>
+            <DialogTitle>Test Automation Event</DialogTitle>
             <DialogDescription>
-              Notify selected destinations automatically when an engineering event occurs.
+              Simulate an event for a project and verify which rules trigger and deliver to your channels.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Rule Name</Label>
-                <Input
-                  value={ruleName}
-                  onChange={(e) => setRuleName(e.target.value)}
-                  placeholder="Main Branch Merge Alert"
-                />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Event</Label>
+              <div className="min-w-0 space-y-1.5">
+                <Label className="text-xs font-medium">Trigger event</Label>
                 <Select
-                  value={ruleEvent}
-                  onValueChange={(v) => setRuleEvent(v as AutomationEventType)}
+                  value={simEventType}
+                  onValueChange={(v) => handleSimEventChange(v as AutomationEventType)}
                 >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
+                  <SelectTrigger className="w-full min-w-0 rounded-xl [&>span]:truncate">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.entries(EVENT_TYPE_LABELS).map(([val, label]) => (
+                    {CONNECTED_RULE_EVENTS.map((val) => (
                       <SelectItem key={val} value={val}>
-                        {label}
+                        {EVENT_TYPE_LABELS[val]}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Content Type</Label>
-                <Select
-                  value={ruleContentType}
-                  onValueChange={(v) => setRuleContentType(v as DeliveryContentType)}
-                >
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
+              <div className="min-w-0 space-y-1.5">
+                <Label className="text-xs font-medium">Project</Label>
+                <Select value={simProjectId} onValueChange={handleSimProjectChange}>
+                  <SelectTrigger className="w-full min-w-0 rounded-xl [&>span]:truncate">
+                    <SelectValue placeholder="Choose project" />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.entries(CONTENT_TYPE_LABELS).map(([val, label]) => (
-                      <SelectItem key={val} value={val}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-muted-foreground">Project Scope</Label>
-                <Select value={ruleProjectId} onValueChange={setRuleProjectId}>
-                  <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">All Projects</SelectItem>
                     {initialData.projects.map((p) => (
                       <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
                         {p.name} ({p.code})
@@ -2179,185 +3173,148 @@ export function SchedulerWorkspace({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Subject</Label>
-              <Input value={ruleSubject} onChange={(e) => setRuleSubject(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Message</Label>
-              <Textarea rows={3} value={ruleBody} onChange={(e) => setRuleBody(e.target.value)} />
-            </div>
+            {GITHUB_AUTOMATION_EVENTS.has(simEventType) && simProjectRepos.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Repository</Label>
+                  <Select value={simRepoId} onValueChange={handleSimRepoChange}>
+                    <SelectTrigger className="w-full min-w-0 rounded-xl font-mono text-xs [&>span]:truncate">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {simProjectRepos.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.fullName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="min-w-0 space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Branch</Label>
+                  <Select value={simBranch} onValueChange={setSimBranch}>
+                    <SelectTrigger className="w-full min-w-0 rounded-xl font-mono text-xs [&>span]:truncate">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {simBranchOptions.map((b) => (
+                        <SelectItem key={b.name} value={b.name}>
+                          {b.name}
+                          {b.isDefault ? " (default)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+
+            {AZURE_AUTOMATION_EVENTS.has(simEventType) && (
+              <div className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                {simProject?.azureConnection ? (
+                  <>
+                    Azure Board:{" "}
+                    <span className="font-mono font-medium text-foreground">
+                      {simProject.azureConnection.organization} /{" "}
+                      {simProject.azureConnection.azureProject}
+                    </span>
+                  </>
+                ) : (
+                  "This project does not have a connected Azure Board yet."
+                )}
+              </div>
+            )}
+
+            {DEPLOYMENT_AUTOMATION_EVENTS.has(simEventType) && (
+              <div className="min-w-0 space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Environment</Label>
+                <Select value={simEnvironment} onValueChange={setSimEnvironment}>
+                  <SelectTrigger className="w-full min-w-0 rounded-xl text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ENVIRONMENT_OPTIONS.map((env) => (
+                      <SelectItem key={env} value={env}>
+                        {env}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {FAILURE_FILTER_EVENTS.has(simEventType) && (
+              <div className="min-w-0 space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Execution outcome</Label>
+                <Select value={simStatus} onValueChange={setSimStatus}>
+                  <SelectTrigger className="w-full min-w-0 rounded-xl text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="failed">Failed</SelectItem>
+                    <SelectItem value="passed">Passed</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Destinations</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {activeDestinations.map((dest) => {
-                  const selected = ruleDestinationIds.includes(dest.id);
-                  return (
-                    <button
-                      key={dest.id}
-                      type="button"
-                      onClick={() =>
-                        setRuleDestinationIds((prev) =>
-                          prev.includes(dest.id)
-                            ? prev.filter((x) => x !== dest.id)
-                            : [...prev, dest.id],
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
-                        selected
-                          ? "border-primary bg-primary/10 font-medium text-foreground"
-                          : "border-border text-muted-foreground"
-                      }`}
-                    >
-                      <ChannelIcon channel={dest.channelType} />
-                      <span>{dest.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <Label className="text-xs text-muted-foreground">Sample summary</Label>
+              <Input
+                value={simSummary}
+                onChange={(e) => setSimSummary(e.target.value)}
+                placeholder="Summary shown in the test notification"
+                className="h-9 rounded-xl"
+              />
             </div>
 
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowRuleConditions((v) => !v)}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                {showRuleConditions ? "− Hide conditions" : "+ Add conditions (branch, env, failure)"}
-              </button>
-              {showRuleConditions && (
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <Input
-                    value={ruleBranchCond}
-                    onChange={(e) => setRuleBranchCond(e.target.value)}
-                    placeholder="Branch (main)"
-                    className="h-8 text-xs"
-                  />
-                  <Input
-                    value={ruleEnvCond}
-                    onChange={(e) => setRuleEnvCond(e.target.value)}
-                    placeholder="Env (production)"
-                    className="h-8 text-xs"
-                  />
-                  <Input
-                    value={ruleSeverityCond}
-                    onChange={(e) => setRuleSeverityCond(e.target.value)}
-                    placeholder="Severity (high)"
-                    className="h-8 text-xs"
-                  />
-                  <label className="flex cursor-pointer items-center gap-2 text-xs sm:col-span-3">
-                    <input
-                      type="checkbox"
-                      checked={ruleOnlyFailure}
-                      onChange={(e) => setRuleOnlyFailure(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    Only trigger on failure status
-                  </label>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3 text-xs">
+              {simRuleMatchPreview.matched.length > 0 ? (
+                <div className="space-y-1.5">
+                  <p className="font-medium text-status-success">
+                    Ready: {simRuleMatchPreview.matched.length} active rule(s) will trigger
+                  </p>
+                  <ul className="space-y-1 text-muted-foreground">
+                    {simRuleMatchPreview.matched.map((r) => (
+                      <li key={r.id} className="truncate">
+                        • <span className="font-medium text-foreground">{r.name}</span> →{" "}
+                        {r.destinations.map((d) => d.destination.name).join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="font-medium text-status-warning">
+                    No active rules currently match these filters
+                  </p>
+                  {simRuleMatchPreview.skipped.length > 0 ? (
+                    <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+                      {simRuleMatchPreview.skipped.slice(0, 3).map((s) => (
+                        <li key={s.name}>
+                          • {s.name}: {s.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Create an active rule for this project and event first.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
-          </div>
-          <DialogFooter className="flex items-center justify-between sm:justify-between">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={ruleRequireApproval}
-                onChange={(e) => setRuleRequireApproval(e.target.checked)}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              Require approval
-            </label>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setRuleModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button disabled={isPending} onClick={handleCreateRule}>
-                Save Rule
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* TEST EVENT MODAL */}
-      <Dialog open={eventModalOpen} onOpenChange={setEventModalOpen}>
-        <DialogContent className="w-full sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Test Event Trigger</DialogTitle>
-            <DialogDescription>
-              Evaluate active rules against a sample event.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <Select
-              value={simEventType}
-              onValueChange={(v) => setSimEventType(v as AutomationEventType)}
-            >
-              <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(EVENT_TYPE_LABELS).map(([val, label]) => (
-                  <SelectItem key={val} value={val}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={simProjectId} onValueChange={setSimProjectId}>
-              <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="NONE">All / General</SelectItem>
-                {initialData.projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id} className="max-w-[300px] truncate">
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Input
-                value={simBranch}
-                onChange={(e) => setSimBranch(e.target.value)}
-                placeholder="branch"
-                className="h-8 text-xs"
-              />
-              <Input
-                value={simEnvironment}
-                onChange={(e) => setSimEnvironment(e.target.value)}
-                placeholder="environment"
-                className="h-8 text-xs"
-              />
-              <Input
-                value={simSeverity}
-                onChange={(e) => setSimSeverity(e.target.value)}
-                placeholder="severity"
-                className="h-8 text-xs"
-              />
-              <Input
-                value={simStatus}
-                onChange={(e) => setSimStatus(e.target.value)}
-                placeholder="status"
-                className="h-8 text-xs"
-              />
-            </div>
-            <Textarea
-              rows={2}
-              value={simSummary}
-              onChange={(e) => setSimSummary(e.target.value)}
-              placeholder="Summary"
-            />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEventModalOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={isPending} onClick={handleSimulateEvent}>
-              Trigger
+            <Button
+              disabled={isPending || !simProjectId || simRuleMatchPreview.matched.length === 0}
+              onClick={handleSimulateEvent}
+            >
+              <Play className="mr-1.5 h-3.5 w-3.5" />
+              Run Test
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2370,7 +3327,7 @@ export function SchedulerWorkspace({
             <DialogTitle>Add Destination</DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
               {[
                 {
@@ -2486,6 +3443,7 @@ export function SchedulerWorkspace({
                     value={destEmails}
                     onChange={(e) => setDestEmails(e.target.value)}
                     placeholder="client@acme.com, pm@company.com"
+                    className="min-w-0 break-all"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -2534,7 +3492,7 @@ export function SchedulerWorkspace({
                 </div>
                 <DialogDescription>{selectedExecution.subject}</DialogDescription>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4">
                 <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-3 text-xs">
                   {selectedExecution.renderedBody}
                 </pre>

@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { EmptySection } from "@/components/shared/hairline-list";
-import { formatRelativeTime } from "@/lib/constants";
+import { qaStatusBadgeClass } from "@/components/qa/qa-status-styles";
 import type { DiscoveredTestItem } from "@/lib/services/qa";
 
 interface DiscoveredTestsTreeProps {
@@ -61,16 +61,6 @@ function modifierBadgeClass(modifier: string): string {
     default:
       return "border-status-success/30 bg-status-success/10 text-status-success";
   }
-}
-
-function ciStatusBadgeClass(status: string): string {
-  if (status === "PASSED") {
-    return "border-status-success/40 bg-status-success/10 text-status-success";
-  }
-  if (status === "FAILED" || status === "BLOCKED") {
-    return "border-destructive/40 bg-destructive/10 text-destructive";
-  }
-  return "border-border bg-muted/40 text-muted-foreground";
 }
 
 function SuiteBranchView({
@@ -128,7 +118,7 @@ function SuiteBranchView({
                   {tc.latestResult && (
                     <Badge
                       variant="outline"
-                      className={`text-[10px] ${ciStatusBadgeClass(tc.latestResult.status)}`}
+                      className={`text-[10px] ${qaStatusBadgeClass(tc.latestResult.status)}`}
                     >
                       CI: {tc.latestResult.status}
                       {tc.latestResult.durationMs != null
@@ -312,7 +302,7 @@ export function DiscoveredTestsTree({ tests }: DiscoveredTestsTreeProps) {
                       {first.branch}
                     </span>
                     <span className="text-muted-foreground">
-                      · {fileTests.length} discovered · {formatRelativeTime(first.discoveredAt)}
+                      · {fileTests.length} discovered
                     </span>
                   </div>
                 </div>

@@ -26,3 +26,37 @@ export function canEditWorkspace(subject: PermissionSubject): boolean {
 export function isAdmin(subject: PermissionSubject): boolean {
   return hasPermission(subject, "settings:manage");
 }
+
+const PERMISSION_LABELS: Record<string, string> = {
+  "workspace:read": "View Workspace",
+  "module:write": "Create & Edit Projects",
+  "documentation:write": "Edit Documentation",
+  "integration:write": "Connect Tools & Run AI",
+  "qa:write": "Manage QA & Test Runs",
+  "release:write": "Create & Edit Releases",
+  "release:approve": "Publish & Delete Releases",
+  "scheduler:write": "Manage Schedules & Rules",
+  "scheduler:approve": "Approve & Cancel Deliveries",
+  "team:manage": "Manage Users & Roles",
+  "settings:manage": "Manage Workspace Settings",
+};
+
+const MODULE_LABELS: Record<string, string> = {
+  workspace: "Workspace Access",
+  projects: "Projects",
+  documentation: "Documentation",
+  integrations: "Integrations & AI",
+  qa: "Testing & QA",
+  releases: "Release Management",
+  scheduler: "Scheduling & Delivery",
+  users: "Team Access",
+  settings: "Workspace Settings",
+};
+
+export function getPermissionLabel(key: string): string {
+  return PERMISSION_LABELS[key] ?? key;
+}
+
+export function getPermissionModuleLabel(moduleName: string): string {
+  return MODULE_LABELS[moduleName.toLowerCase()] ?? moduleName;
+}

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Bell,
   BookOpen,
+  ExternalLink,
   GitBranch,
   GitPullRequest,
   Kanban,
@@ -50,15 +51,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptySection, HairlineList } from "@/components/shared/hairline-list";
+import { TechStackBadges, TechStackInput } from "@/components/shared/tech-stack-input";
 import { FloatingToast, type ToastMessage } from "@/components/shared/floating-toast";
 import { MetricStrip } from "@/components/shared/metric-strip";
 import {
   AzureBoardPicker,
   type AzureBoardAuthSource,
 } from "@/components/projects/azure-board-picker";
+import { GitHubRepoBrowser } from "@/components/projects/github-repo-browser";
 import { DocumentationWorkspace } from "@/components/documentation/documentation-workspace";
 import {
   type AccessibleGitHubRepo,
+  type AzureWorkItemDetail,
   connectAndSyncAzureDevOpsAction,
   connectAndSyncGitHubRepoAction,
   deleteAzureConnectionAction,
@@ -66,6 +70,9 @@ import {
   deleteProjectAction,
   discoverAzureProjectsAction,
   fetchAvailableGitHubReposAction,
+  fetchAzureSyncStatusAction,
+  fetchAzureWorkItemDetailAction,
+  fetchRepoPullRequestsAction,
   getAzureOAuthUrlAction,
   rerunGitHubWorkflowRunAction,
   searchProjectRepoContextAction,
@@ -80,6 +87,7 @@ import type { ProjectStatus } from "@/lib/domain-types";
 import type {
   AzureOAuthStatus,
   DiscoveredAzureProject,
+  GitHubConnectedAccount,
   ProjectDetailResponse,
   RepoSemanticSearchHit,
 } from "@/lib/services/operations";
@@ -89,6 +97,7 @@ interface ProjectDetailWorkspaceProps {
   project: ProjectDetailResponse["project"];
   users: { id: string; name: string }[];
   hasGitHubAuth: boolean;
+  githubAccounts?: GitHubConnectedAccount[];
   azureOAuth?: AzureOAuthStatus | null;
   azureDefaults: { defaultOrganization: string; hasEnvPat: boolean };
   initialNotice?: string | null;
@@ -101,10 +110,28 @@ interface ProjectDetailWorkspaceProps {
 
 const VALID_TABS = new Set(["overview", "repositories", "board", "releases", "channels", "documentation"]);
 
+function azureHtmlToText(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function ProjectDetailWorkspace({
   project,
   users,
   hasGitHubAuth,
+  githubAccounts = [],
   azureOAuth,
   azureDefaults,
   initialNotice,
@@ -150,8 +177,28 @@ export function ProjectDetailWorkspace({
   const [connectRepoOpen, setConnectRepoOpen] = useState(false);
   const [repoInput, setRepoInput] = useState("");
   const [availableRepos, setAvailableRepos] = useState<AccessibleGitHubRepo[]>([]);
+  const [selectedGhAccountId, setSelectedGhAccountId] = useState("ALL");
   const [loadingAvailable, setLoadingAvailable] = useState(false);
   const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
+  const [visiblePrCount, setVisiblePrCount] = useState(10);
+  const [extraPrPage, setExtraPrPage] = useState(1);
+  const [loadingMorePrs, setLoadingMorePrs] = useState(false);
+  const [hasMoreRemotePrs, setHasMoreRemotePrs] = useState(project.repositories.length > 0);
+  const [extraPrs, setExtraPrs] = useState<
+    Array<{
+      id: string;
+      prNumber: number;
+      title: string;
+      state: string;
+      author: string | null;
+      sourceBranch: string | null;
+      targetBranch: string | null;
+      htmlUrl: string;
+      changedFilesCount?: number | null;
+      updatedAt: string | Date;
+      repoFullName: string;
+    }>
+  >([]);
 
   // Repository Semantic Search state
   const [repoSearchQuery, setRepoSearchQuery] = useState("");
@@ -200,11 +247,75 @@ export function ProjectDetailWorkspace({
   const [connectingAzOAuth, setConnectingAzOAuth] = useState(false);
   const [azDiscoverError, setAzDiscoverError] = useState<string | null>(null);
   const [deletingAzureOpen, setDeletingAzureOpen] = useState(false);
+  const [azSyncStatus, setAzSyncStatus] = useState<{
+    status: "idle" | "syncing" | "completed" | "failed";
+    syncedCount: number;
+    totalCount: number;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!project.azureConnection) return;
+    let active = true;
+    void fetchAzureSyncStatusAction(project.id).then((res) => {
+      if (active && res.ok && res.status === "syncing") {
+        setAzSyncStatus({
+          status: "syncing",
+          syncedCount: res.syncedCount,
+          totalCount: res.totalCount,
+          error: null,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.id, project.azureConnection]);
+
+  useEffect(() => {
+    if (azSyncStatus?.status !== "syncing") return;
+    const timer = setInterval(() => {
+      void fetchAzureSyncStatusAction(project.id).then((res) => {
+        if (!res.ok) return;
+        if (res.status === "syncing") {
+          setAzSyncStatus({
+            status: "syncing",
+            syncedCount: res.syncedCount,
+            totalCount: res.totalCount,
+            error: null,
+          });
+          return;
+        }
+        if (res.status === "completed") {
+          setAzSyncStatus(null);
+          setFeedback({
+            type: "success",
+            message: `Synced ${res.syncedCount.toLocaleString()} work item(s) from Azure Boards.`,
+          });
+          router.refresh();
+        } else if (res.status === "failed") {
+          setAzSyncStatus(null);
+          setFeedback({
+            type: "error",
+            message: res.error || "Azure Boards background sync failed.",
+          });
+        } else {
+          setAzSyncStatus(null);
+        }
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [azSyncStatus?.status, project.id, router]);
 
   const [azViewMode, setAzViewMode] = useState<"table" | "board">("table");
   const [azSearch, setAzSearch] = useState("");
   const [azTypeFilter, setAzTypeFilter] = useState("ALL");
   const [azStateFilter, setAzStateFilter] = useState("ALL");
+  const [selectedWorkItem, setSelectedWorkItem] = useState<
+    ProjectDetailResponse["project"]["azureWorkItems"][number] | null
+  >(null);
+  const [workItemDetail, setWorkItemDetail] = useState<AzureWorkItemDetail | null>(null);
+  const [loadingWorkItem, setLoadingWorkItem] = useState(false);
 
   // Delivery Channel modal
   const [channelOpen, setChannelOpen] = useState(false);
@@ -232,22 +343,43 @@ export function ProjectDetailWorkspace({
     [project.repositories],
   );
 
-  const allPrs = useMemo(
-    () =>
-      project.repositories
-        .flatMap((repo) =>
-          repo.pullRequests.map((pr) => ({
-            ...pr,
-            repoFullName: repo.fullName,
-          })),
-        )
-        .sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() ||
-            b.prNumber - a.prNumber,
-        ),
-    [project.repositories],
-  );
+  const allPrs = useMemo(() => {
+    const merged = new Map<
+      string,
+      {
+        id: string;
+        prNumber: number;
+        title: string;
+        state: string;
+        author: string | null;
+        sourceBranch: string | null;
+        targetBranch: string | null;
+        htmlUrl: string;
+        changedFilesCount?: number | null;
+        updatedAt: string | Date;
+        repoFullName: string;
+      }
+    >();
+    for (const repo of project.repositories) {
+      for (const pr of repo.pullRequests) {
+        merged.set(`${repo.fullName}#${pr.prNumber}`, {
+          ...pr,
+          repoFullName: repo.fullName,
+        });
+      }
+    }
+    for (const pr of extraPrs) {
+      const key = `${pr.repoFullName}#${pr.prNumber}`;
+      if (!merged.has(key)) {
+        merged.set(key, pr);
+      }
+    }
+    return Array.from(merged.values()).sort(
+      (a, b) =>
+        b.prNumber - a.prNumber ||
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [project.repositories, extraPrs]);
 
   const azTypes = useMemo(
     () => Array.from(new Set(project.azureWorkItems.map((w) => w.workItemType))).sort(),
@@ -281,15 +413,66 @@ export function ProjectDetailWorkspace({
     return Array.from(cols.entries());
   }, [filteredWorkItems]);
 
-  async function handleLoadAvailableRepos() {
+  async function handleLoadAvailableRepos(accountIdOverride?: string) {
     setLoadingAvailable(true);
-    const res = await fetchAvailableGitHubReposAction();
+    const targetAccount =
+      accountIdOverride ?? (selectedGhAccountId === "ALL" ? undefined : selectedGhAccountId);
+    const res = await fetchAvailableGitHubReposAction(targetAccount);
     setLoadingAvailable(false);
     if (!res.ok) {
       setFeedback({ type: "error", message: res.error });
       return;
     }
     setAvailableRepos(res.repos);
+  }
+
+  async function handleOpenWorkItem(
+    wi: ProjectDetailResponse["project"]["azureWorkItems"][number],
+  ) {
+    setSelectedWorkItem(wi);
+    setWorkItemDetail(null);
+    setLoadingWorkItem(true);
+    try {
+      const res = await fetchAzureWorkItemDetailAction(wi.id);
+      if (res.ok) {
+        setWorkItemDetail(res.detail);
+      }
+    } finally {
+      setLoadingWorkItem(false);
+    }
+  }
+
+  async function handleLoadMorePrs() {
+    if (allPrs.length > visiblePrCount) {
+      setVisiblePrCount((prev) => prev + 15);
+      return;
+    }
+    if (project.repositories.length === 0) return;
+    const nextPage = extraPrPage + 1;
+    setLoadingMorePrs(true);
+    try {
+      const results = await Promise.all(
+        project.repositories.map((r) => fetchRepoPullRequestsAction(r.id, nextPage, "all")),
+      );
+      const nextItems: typeof extraPrs = [];
+      let anyMore = false;
+      for (const r of results) {
+        if (r.ok) {
+          if (r.hasMore) anyMore = true;
+          for (const pr of r.pullRequests) {
+            nextItems.push({ ...pr, repoFullName: r.fullName });
+          }
+        }
+      }
+      if (nextItems.length > 0) {
+        setExtraPrs((prev) => [...prev, ...nextItems]);
+        setVisiblePrCount((prev) => prev + nextItems.length);
+      }
+      setExtraPrPage(nextPage);
+      setHasMoreRemotePrs(anyMore);
+    } finally {
+      setLoadingMorePrs(false);
+    }
   }
 
   function handleSaveProjectEdit(e: React.FormEvent) {
@@ -324,7 +507,7 @@ export function ProjectDetailWorkspace({
     });
   }
 
-  function handleConnectRepo(targetRepo?: string) {
+  function handleConnectRepo(targetRepo?: string, accountId?: string | null) {
     const value = (targetRepo ?? repoInput).trim();
     if (!value) return;
     setFeedback(null);
@@ -332,6 +515,7 @@ export function ProjectDetailWorkspace({
       const res = await connectAndSyncGitHubRepoAction({
         repoInput: value,
         projectId: project.id,
+        accountId: accountId ?? null,
         importReadmeToDocs: false,
       });
       if (!res.ok) {
@@ -466,16 +650,32 @@ export function ProjectDetailWorkspace({
         organization: azOrg.trim(),
         azureProject: targetProject,
         authSource: azAuthSource,
+        background: true,
       });
       if (!res.ok) {
         setFeedback({ type: "error", message: res.error });
         return;
       }
       setAzureConnectOpen(false);
-      setFeedback({
-        type: "success",
-        message: `Synced ${res.syncedCount} work item(s) from ${azOrg.trim()}/${targetProject}.`,
-      });
+      if (res.queued) {
+        setAzSyncStatus({
+          status: "syncing",
+          syncedCount: res.syncedCount ?? 0,
+          totalCount: res.totalCount ?? 0,
+          error: null,
+        });
+        setFeedback({
+          type: "success",
+          message: `Syncing ${azOrg.trim()}/${targetProject} in the background. You can keep working while tickets load.`,
+        });
+      } else {
+        setFeedback({
+          type: "success",
+          message:
+            res.message ||
+            `Synced ${res.syncedCount} work item(s) from ${azOrg.trim()}/${targetProject}.`,
+        });
+      }
     });
   }
 
@@ -597,9 +797,13 @@ export function ProjectDetailWorkspace({
                   <span className="text-muted-foreground">Owner</span>
                   <span className="font-medium">{project.owner?.name ?? "Unassigned"}</span>
                 </div>
-                <div className="flex justify-between px-4 py-2.5">
-                  <span className="text-muted-foreground">Tech Stack</span>
-                  <span className="font-medium">{project.techStack || "Not specified"}</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="shrink-0 text-muted-foreground">Tech Stack</span>
+                  {project.techStack ? (
+                    <TechStackBadges value={project.techStack} />
+                  ) : (
+                    <span className="font-medium">Not specified</span>
+                  )}
                 </div>
                 <div className="flex justify-between px-4 py-2.5">
                   <span className="text-muted-foreground">Azure DevOps</span>
@@ -820,7 +1024,7 @@ export function ProjectDetailWorkspace({
               {repoSearchHits && (
                 repoSearchHits.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    No indexed matches found yet. Open a repository above and click <strong>Update Index</strong> first.
+                    No indexed matches found yet. Open a repository above and click <strong>Deep Index for AI Search</strong> first.
                   </p>
                 ) : (
                   <HairlineList>
@@ -872,13 +1076,13 @@ export function ProjectDetailWorkspace({
                   Latest Project Pull Requests
                 </h4>
                 <span className="text-[11px] text-muted-foreground">
-                  Top {Math.min(5, allPrs.length)} most recent
+                  Showing {Math.min(visiblePrCount, allPrs.length)} of {allPrs.length} (newest first)
                 </span>
               </div>
               <HairlineList>
-                {allPrs.slice(0, 5).map((pr) => (
+                {allPrs.slice(0, visiblePrCount).map((pr) => (
                   <div
-                    key={pr.id}
+                    key={`${pr.repoFullName}-${pr.prNumber}`}
                     className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
@@ -886,14 +1090,16 @@ export function ProjectDetailWorkspace({
                         href={pr.htmlUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 font-medium hover:underline"
+                        className="inline-flex max-w-full items-center gap-1.5 font-medium hover:underline"
                       >
-                        <GitPullRequest className="h-3.5 w-3.5 text-muted-foreground" />#
-                        {pr.prNumber} {pr.title}
+                        <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">
+                          #{pr.prNumber} {pr.title}
+                        </span>
                       </a>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="truncate text-[11px] text-muted-foreground">
                         {pr.repoFullName} · {pr.sourceBranch} → {pr.targetBranch}
-                        {typeof pr.changedFilesCount === "number"
+                        {typeof pr.changedFilesCount === "number" && pr.changedFilesCount > 0
                           ? ` · ${pr.changedFilesCount} files`
                           : ""}
                         {` · ${formatRelativeTime(pr.updatedAt)}`}
@@ -905,6 +1111,21 @@ export function ProjectDetailWorkspace({
                   </div>
                 ))}
               </HairlineList>
+              {(allPrs.length > visiblePrCount || hasMoreRemotePrs) && (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingMorePrs}
+                    onClick={() => void handleLoadMorePrs()}
+                    className="h-8 text-xs"
+                  >
+                    {loadingMorePrs && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    Load more PRs
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -981,13 +1202,21 @@ export function ProjectDetailWorkspace({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={isPending}
+                      disabled={isPending || azSyncStatus?.status === "syncing"}
                       onClick={() =>
                         handleConnectAzure(project.azureConnection?.azureProject)
                       }
                     >
-                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                      Sync Board
+                      <RefreshCw
+                        className={`mr-1.5 h-3.5 w-3.5 ${
+                          azSyncStatus?.status === "syncing" ? "animate-spin" : ""
+                        }`}
+                      />
+                      {azSyncStatus?.status === "syncing"
+                        ? azSyncStatus.totalCount > 0
+                          ? `Syncing (${azSyncStatus.syncedCount.toLocaleString()} / ${azSyncStatus.totalCount.toLocaleString()})`
+                          : "Syncing Board..."
+                        : "Sync Board"}
                     </Button>
                     <Button
                       size="sm"
@@ -1069,45 +1298,62 @@ export function ProjectDetailWorkspace({
                 </div>
               </div>
 
+              {azSyncStatus?.status === "syncing" && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-brand/30 bg-brand-muted/30 px-3.5 py-2.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-text" />
+                    <span className="font-medium text-foreground">
+                      Syncing work items in background…
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {azSyncStatus.totalCount > 0
+                      ? `${azSyncStatus.syncedCount.toLocaleString()} / ${azSyncStatus.totalCount.toLocaleString()}`
+                      : "Fetching IDs"}
+                  </span>
+                </div>
+              )}
+
+              <p className="text-[11px] text-muted-foreground">
+                Showing {filteredWorkItems.length} of {project.azureWorkItems.length} synced work item(s). Click any item to inspect full details.
+              </p>
+
               {azViewMode === "table" ? (
-                <div className="overflow-x-auto rounded-lg border border-border bg-card">
-                  <Table>
+                <div className="rounded-lg border border-border bg-card">
+                  <Table className="w-full table-fixed">
                     <TableHeader>
                       <TableRow>
                         <TableHead className="w-24">ID</TableHead>
-                        <TableHead>Title</TableHead>
-                        <TableHead>Type</TableHead>
-                        <TableHead>State</TableHead>
-                        <TableHead>Assignee</TableHead>
+                        <TableHead className="w-auto">Title</TableHead>
+                        <TableHead className="w-28">Type</TableHead>
+                        <TableHead className="w-32">State</TableHead>
+                        <TableHead className="w-36">Assignee</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {filteredWorkItems.map((wi) => (
-                        <TableRow key={wi.id}>
-                          <TableCell className="font-mono text-xs">
-                            {wi.url ? (
-                              <a
-                                href={wi.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="hover:underline"
-                              >
-                                AB#{wi.externalId}
-                              </a>
-                            ) : (
-                              `AB#${wi.externalId}`
-                            )}
+                        <TableRow
+                          key={wi.id}
+                          onClick={() => void handleOpenWorkItem(wi)}
+                          className="cursor-pointer transition-colors hover:bg-muted/40"
+                        >
+                          <TableCell className="truncate font-mono text-xs text-brand-text">
+                            AB#{wi.externalId}
                           </TableCell>
-                          <TableCell className="text-xs font-medium">{wi.title}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="max-w-0 text-xs font-medium">
+                            <p className="truncate" title={wi.title}>
+                              {wi.title}
+                            </p>
+                          </TableCell>
+                          <TableCell className="truncate text-xs text-muted-foreground">
                             {wi.workItemType}
                           </TableCell>
                           <TableCell>
-                            <Badge variant="outline" className="text-[11px]">
+                            <Badge variant="outline" className="max-w-full truncate text-[11px]">
                               {wi.state}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="truncate text-xs text-muted-foreground">
                             {wi.assignedTo ?? "Unassigned"}
                           </TableCell>
                         </TableRow>
@@ -1126,21 +1372,25 @@ export function ProjectDetailWorkspace({
                         <span>{state}</span>
                         <span className="text-muted-foreground">{items.length}</span>
                       </div>
-                      <div className="space-y-2">
-                        {items.slice(0, 25).map((wi) => (
-                          <div
+                      <div className="max-h-[460px] space-y-2 overflow-y-auto pr-0.5">
+                        {items.map((wi) => (
+                          <button
                             key={wi.id}
-                            className="space-y-1 rounded-md border border-border bg-card p-2.5 text-xs"
+                            type="button"
+                            onClick={() => void handleOpenWorkItem(wi)}
+                            className="w-full cursor-pointer space-y-1 rounded-md border border-border bg-card p-2.5 text-left text-xs transition-colors hover:border-brand/40 hover:bg-muted/30"
                           >
                             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                              <span className="font-mono">AB#{wi.externalId}</span>
+                              <span className="font-mono text-brand-text">AB#{wi.externalId}</span>
                               <span>{wi.workItemType}</span>
                             </div>
-                            <p className="font-medium leading-snug">{wi.title}</p>
+                            <p className="line-clamp-2 break-words font-medium leading-snug text-foreground">
+                              {wi.title}
+                            </p>
                             {wi.assignedTo && (
                               <p className="text-[11px] text-muted-foreground">{wi.assignedTo}</p>
                             )}
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -1236,17 +1486,17 @@ export function ProjectDetailWorkspace({
               {project.destinations.map((dest) => (
                 <div
                   key={dest.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                  className="flex min-w-0 items-start justify-between gap-3 px-4 py-3 text-xs sm:items-center"
                 >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="font-medium text-foreground">{dest.name}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="truncate font-medium text-foreground">{dest.name}</p>
+                    <p className="break-all text-[11px] leading-relaxed text-muted-foreground line-clamp-2">
                       {dest.channelType === "MICROSOFT_TEAMS"
                         ? dest.teamsWebhookUrl || "Microsoft Teams Webhook"
                         : dest.emailRecipients.join(", ") || "Email recipients"}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <Badge variant="outline" className="text-[10px]">
                       {dest.channelType}
                     </Badge>
@@ -1270,21 +1520,23 @@ export function ProjectDetailWorkspace({
 
       {/* Connect GitHub Repo Dialog */}
       <Dialog open={connectRepoOpen} onOpenChange={setConnectRepoOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto overflow-x-hidden sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Connect GitHub Repository</DialogTitle>
             <DialogDescription>
               Attach a GitHub repository directly to {project.name}.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="flex gap-2">
+          <div className="min-w-0 space-y-4">
+            <div className="flex min-w-0 gap-2">
               <Input
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
                 placeholder="owner/repo or https://github.com/owner/repo"
+                className="min-w-0 flex-1"
               />
               <Button
+                className="shrink-0"
                 disabled={isPending || !repoInput.trim()}
                 onClick={() => handleConnectRepo()}
               >
@@ -1293,53 +1545,21 @@ export function ProjectDetailWorkspace({
               </Button>
             </div>
             {hasGitHubAuth && (
-              <div className="space-y-2.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={loadingAvailable}
-                  onClick={handleLoadAvailableRepos}
-                >
-                  {loadingAvailable && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Browse Accessible Repositories
-                </Button>
-                {availableRepos.length > 0 && (() => {
-                  const connectedSet = new Set(
-                    project.repositories.map((pr) => pr.fullName.toLowerCase()),
-                  );
-                  const unlinked = availableRepos.filter(
-                    (r) => !connectedSet.has(r.fullName.toLowerCase()),
-                  );
-                  if (unlinked.length === 0) {
-                    return (
-                      <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                        All accessible repositories are already connected to this project.
-                      </p>
-                    );
-                  }
-                  return (
-                    <div className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
-                      {unlinked.map((r) => (
-                        <div
-                          key={r.id}
-                          className="flex items-center justify-between px-3 py-2 text-xs"
-                        >
-                          <span className="truncate font-mono">{r.fullName}</span>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={isPending}
-                            onClick={() => handleConnectRepo(r.fullName)}
-                          >
-                            Connect
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
+              <GitHubRepoBrowser
+                accounts={githubAccounts}
+                selectedAccountId={selectedGhAccountId}
+                onAccountChange={setSelectedGhAccountId}
+                repos={availableRepos}
+                existingRepoNames={
+                  new Set(project.repositories.map((pr) => pr.fullName.toLowerCase()))
+                }
+                loading={loadingAvailable}
+                onLoad={handleLoadAvailableRepos}
+                onPick={(r) => handleConnectRepo(r.fullName, r.accountId)}
+                actionLabel="Connect"
+                disabled={isPending}
+                emptyExistingMessage="All accessible repositories are already connected to this project."
+              />
             )}
           </div>
         </DialogContent>
@@ -1390,6 +1610,185 @@ export function ProjectDetailWorkspace({
               </Button>
             </DialogFooter>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* In-App Azure Board Work Item Detail Dialog */}
+      <Dialog
+        open={Boolean(selectedWorkItem)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedWorkItem(null);
+            setWorkItemDetail(null);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] w-full overflow-y-auto overflow-x-hidden sm:max-w-2xl">
+          {selectedWorkItem && (() => {
+            const wi = workItemDetail;
+            const descText = azureHtmlToText(wi?.descriptionHtml);
+            const acText = azureHtmlToText(wi?.acceptanceCriteriaHtml);
+            const reproText = azureHtmlToText(wi?.reproStepsHtml);
+            const itemUrl = wi?.url ?? selectedWorkItem.url;
+            return (
+              <>
+                <DialogHeader>
+                  <div className="flex flex-wrap items-center gap-2 pr-6">
+                    <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                      AB#{selectedWorkItem.externalId}
+                    </span>
+                    <Badge variant="outline" className="text-[11px]">
+                      {wi?.workItemType ?? selectedWorkItem.workItemType}
+                    </Badge>
+                    <Badge variant="secondary" className="text-[11px]">
+                      {wi?.state ?? selectedWorkItem.state}
+                    </Badge>
+                    {wi?.parentExternalId && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        Parent AB#{wi.parentExternalId}
+                      </span>
+                    )}
+                  </div>
+                  <DialogTitle className="text-base leading-snug">
+                    {wi?.title ?? selectedWorkItem.title}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs">
+                    {project.name}
+                    {wi?.areaPath ? ` · ${wi.areaPath}` : ""}
+                    {wi?.iterationPath ? ` · ${wi.iterationPath}` : ""}
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="min-w-0 space-y-4 text-xs">
+                  <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3 sm:grid-cols-2">
+                    <div>
+                      <span className="text-[11px] text-muted-foreground">Assignee</span>
+                      <p className="font-medium text-foreground">
+                        {(wi?.assignedTo ?? selectedWorkItem.assignedTo) || "Unassigned"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-muted-foreground">Priority</span>
+                      <p className="font-medium text-foreground">
+                        {(wi?.priority ?? selectedWorkItem.priority) != null
+                          ? `P${wi?.priority ?? selectedWorkItem.priority}`
+                          : "—"}
+                      </p>
+                    </div>
+                    {wi?.createdBy && (
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Created by</span>
+                        <p className="font-medium text-foreground">{wi.createdBy}</p>
+                      </div>
+                    )}
+                    {wi?.changedDate && (
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Last updated</span>
+                        <p className="font-medium text-foreground">
+                          {formatRelativeTime(wi.changedDate)}
+                        </p>
+                      </div>
+                    )}
+                    {wi?.reason && (
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Reason</span>
+                        <p className="font-medium text-foreground">{wi.reason}</p>
+                      </div>
+                    )}
+                    {wi?.commentCount != null && (
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Comments</span>
+                        <p className="font-medium text-foreground">{wi.commentCount}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {wi?.tags && wi.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {wi.tags.map((tag) => (
+                        <Badge key={tag} variant="outline" className="text-[10.5px]">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {loadingWorkItem ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-4 text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Loading full description and fields from Azure DevOps...
+                    </div>
+                  ) : (
+                    <>
+                      {wi?.liveError && !descText && !acText && !reproText && (
+                        <p className="rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
+                          {wi.liveError}
+                        </p>
+                      )}
+                      {descText && (
+                        <div className="space-y-1.5">
+                          <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                            Description
+                          </Label>
+                          <div className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-card p-3 leading-relaxed text-foreground">
+                            {descText}
+                          </div>
+                        </div>
+                      )}
+                      {acText && (
+                        <div className="space-y-1.5">
+                          <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                            Acceptance Criteria
+                          </Label>
+                          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-card p-3 leading-relaxed text-foreground">
+                            {acText}
+                          </div>
+                        </div>
+                      )}
+                      {reproText && (
+                        <div className="space-y-1.5">
+                          <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                            Repro Steps
+                          </Label>
+                          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-card p-3 leading-relaxed text-foreground">
+                            {reproText}
+                          </div>
+                        </div>
+                      )}
+                      {wi?.liveSynced && !descText && !acText && !reproText && (
+                        <p className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
+                          No description or acceptance criteria written on this Azure Boards item yet.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <DialogFooter className="flex flex-wrap justify-between gap-2 sm:justify-between">
+                  <div>
+                    {itemUrl && (
+                      <Button variant="outline" size="sm" asChild>
+                        <a href={itemUrl} target="_blank" rel="noreferrer">
+                          <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                          Open in Azure DevOps
+                        </a>
+                      </Button>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedWorkItem(null);
+                      setWorkItemDetail(null);
+                    }}
+                  >
+                    Close
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
@@ -1463,23 +1862,25 @@ export function ProjectDetailWorkspace({
                 </p>
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="space-y-1.5">
+              <div className="min-w-0 space-y-4">
+                <div className="min-w-0 space-y-1.5">
                   <Label className="text-xs">Recipient Emails (To — comma or newline separated)</Label>
                   <Textarea
                     rows={3}
                     value={channelEmails}
                     onChange={(e) => setChannelEmails(e.target.value)}
                     placeholder="client@acme.com, pm@company.com"
+                    className="min-w-0 break-all text-xs"
                     required
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label className="text-xs">CC Emails (optional)</Label>
                   <Input
                     value={channelCcEmails}
                     onChange={(e) => setChannelCcEmails(e.target.value)}
                     placeholder="lead@company.com"
+                    className="min-w-0"
                   />
                 </div>
               </div>
@@ -1540,8 +1941,8 @@ export function ProjectDetailWorkspace({
                 <Input value={projName} onChange={(e) => setProjName(e.target.value)} required />
               </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="min-w-0 space-y-1.5">
                 <Label className="text-xs">Status</Label>
                 <Select
                   value={projStatus}
@@ -1558,7 +1959,7 @@ export function ProjectDetailWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label className="text-xs">Owner</Label>
                 <Select value={projOwnerId} onValueChange={setProjOwnerId}>
                   <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -1574,13 +1975,10 @@ export function ProjectDetailWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Tech Stack</Label>
-                <Input
-                  value={projTechStack}
-                  onChange={(e) => setProjTechStack(e.target.value)}
-                />
-              </div>
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <Label className="text-xs">Tech Stack</Label>
+              <TechStackInput value={projTechStack} onChange={setProjTechStack} />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">Description</Label>

@@ -289,6 +289,8 @@ export async function createAutomationRuleAction(input: {
   eventType: AutomationEventType;
   isActive?: boolean;
   conditions?: {
+    repositoryId?: string;
+    azureConnectionId?: string;
     branch?: string;
     environment?: string;
     severity?: string;
@@ -305,6 +307,39 @@ export async function createAutomationRuleAction(input: {
   try {
     const session = await requireAuthSession();
     const data = await apiPost("/scheduler/rules", input, session.accessToken);
+    revalidatePath("/scheduler");
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function updateAutomationRuleAction(
+  id: string,
+  input: {
+    name?: string;
+    description?: string | null;
+    eventType?: AutomationEventType;
+    isActive?: boolean;
+    conditions?: {
+      repositoryId?: string;
+      azureConnectionId?: string;
+      branch?: string;
+      environment?: string;
+      severity?: string;
+      onlyOnFailure?: boolean;
+    } | null;
+    contentType?: DeliveryContentType;
+    subjectTemplate?: string;
+    bodyTemplate?: string;
+    projectId?: string | null;
+    destinationIds?: string[];
+    requireApproval?: boolean;
+  },
+): Promise<ActionResult> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiPatch(`/scheduler/rules/${id}`, input, session.accessToken);
     revalidatePath("/scheduler");
     return { success: true, data };
   } catch (err) {

@@ -85,22 +85,18 @@ async function DashboardContent() {
           {
             label: "Projects",
             value: padMetric(data.stats.projectsCount),
-            hint: "Workspaces",
           },
           {
             label: "Repositories",
             value: padMetric(data.stats.repoCount),
-            hint: "GitHub connected",
           },
           {
             label: "Workflow Runs",
             value: padMetric(data.stats.runsCount),
-            hint: "GitHub Actions",
           },
           {
             label: "Work Items",
             value: padMetric(data.stats.workItemCount),
-            hint: "Azure Boards",
           },
         ]}
       />
