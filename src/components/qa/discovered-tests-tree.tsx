@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/select";
 import { EmptySection } from "@/components/shared/hairline-list";
 import { qaStatusBadgeClass } from "@/components/qa/qa-status-styles";
-import { formatRelativeTime } from "@/lib/constants";
 import type { DiscoveredTestItem } from "@/lib/services/qa";
 
 interface DiscoveredTestsTreeProps {
@@ -303,7 +302,7 @@ export function DiscoveredTestsTree({ tests }: DiscoveredTestsTreeProps) {
                       {first.branch}
                     </span>
                     <span className="text-muted-foreground">
-                      · {fileTests.length} discovered · {formatRelativeTime(first.discoveredAt)}
+                      · {fileTests.length} discovered
                     </span>
                   </div>
                 </div>

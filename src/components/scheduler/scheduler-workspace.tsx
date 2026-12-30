@@ -2185,20 +2185,22 @@ export function SchedulerWorkspace({
                   {group.items.map((dest) => (
                     <div
                       key={dest.id}
-                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex min-w-0 flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
                           <ChannelIcon channel={dest.channelType} />
-                          <span className="text-sm font-medium text-foreground">{dest.name}</span>
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {dest.name}
+                          </span>
                           <Badge
                             variant={dest.isActive ? "outline" : "secondary"}
-                            className="text-[11px]"
+                            className="shrink-0 text-[11px]"
                           >
                             {dest.isActive ? "Active" : "Disabled"}
                           </Badge>
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p className="break-all text-xs leading-relaxed text-muted-foreground line-clamp-2">
                           {dest.channelType === "EMAIL"
                             ? dest.emailRecipients.join(", ")
                             : dest.channelType === "MICROSOFT_TEAMS"
@@ -3325,7 +3327,7 @@ export function SchedulerWorkspace({
             <DialogTitle>Add Destination</DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
               {[
                 {
@@ -3441,6 +3443,7 @@ export function SchedulerWorkspace({
                     value={destEmails}
                     onChange={(e) => setDestEmails(e.target.value)}
                     placeholder="client@acme.com, pm@company.com"
+                    className="min-w-0 break-all"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -3489,7 +3492,7 @@ export function SchedulerWorkspace({
                 </div>
                 <DialogDescription>{selectedExecution.subject}</DialogDescription>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4">
                 <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-3 text-xs">
                   {selectedExecution.renderedBody}
                 </pre>

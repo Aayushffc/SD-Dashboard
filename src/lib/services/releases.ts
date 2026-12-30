@@ -303,6 +303,9 @@ export interface LatestMergedPrResponse {
   branches: string[];
   tags: string[];
   selectedBranch: string;
+  page?: number;
+  hasMorePrs?: boolean;
+  hasMoreCommits?: boolean;
   latestPr: {
     number: number;
     title: string;
@@ -343,6 +346,28 @@ export interface LatestMergedPrResponse {
     assignedTo: string | null;
     url: string | null;
   }>;
+}
+
+export interface GitHubReleaseItem {
+  id: number;
+  tagName: string;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+  htmlUrl: string;
+  publishedAt: string;
+  createdAt: string;
+  targetCommitish: string;
+  author: string;
+}
+
+export interface GitHubReleasesResponse {
+  repositoryId: string;
+  fullName: string;
+  page: number;
+  hasMore: boolean;
+  releases: GitHubReleaseItem[];
 }
 
 export async function getReleasesWorkspaceData(): Promise<ReleasesWorkspaceData> {

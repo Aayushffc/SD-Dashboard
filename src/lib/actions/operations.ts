@@ -149,13 +149,18 @@ export interface AccessibleGitHubRepo {
   isPrivate: boolean;
   defaultBranch: string;
   url: string;
+  accountId?: string | null;
+  accountUsername?: string | null;
+  accountKind?: "oauth" | "pat" | "env" | null;
+  accountIds?: string[];
 }
 
-export async function fetchAvailableGitHubReposAction() {
+export async function fetchAvailableGitHubReposAction(accountId?: string | null) {
   try {
     const session = await requirePermission("integration:write");
+    const suffix = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
     const repos = await apiGet<AccessibleGitHubRepo[]>(
-      "/github/available-repos",
+      `/github/available-repos${suffix}`,
       session.accessToken
     );
     return { ok: true as const, repos };
@@ -195,6 +200,7 @@ export async function saveGitHubPatAction(token: string) {
 export async function connectAndSyncGitHubRepoAction(input: {
   repoInput: string;
   projectId: string;
+  accountId?: string | null;
   token?: string | null;
   importReadmeToDocs?: boolean;
 }) {
@@ -248,6 +254,84 @@ export async function syncGitHubRepoAction(
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to sync repository",
+    };
+  }
+}
+
+export async function fetchRepoPullRequestsAction(
+  repositoryId: string,
+  page = 1,
+  state: "all" | "open" | "closed" = "all",
+) {
+  try {
+    const session = await requireAuthSession();
+    const res = await apiGet<{
+      repositoryId: string;
+      fullName: string;
+      page: number;
+      hasMore: boolean;
+      pullRequests: Array<{
+        id: string;
+        prNumber: number;
+        title: string;
+        state: string;
+        author: string | null;
+        sourceBranch: string | null;
+        targetBranch: string | null;
+        htmlUrl: string;
+        changedFilesCount: number;
+        mergedAt: string | null;
+        createdAt: string | null;
+        updatedAt: string;
+      }>;
+    }>(
+      `/github/repos/${repositoryId}/pulls?page=${page}&state=${state}`,
+      session.accessToken,
+    );
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load pull requests",
+    };
+  }
+}
+
+export async function fetchRepoCommitsAction(
+  repositoryId: string,
+  page = 1,
+  branch?: string,
+) {
+  try {
+    const session = await requireAuthSession();
+    const qs = new URLSearchParams({ page: String(page) });
+    if (branch?.trim()) {
+      qs.set("branch", branch.trim());
+    }
+    const res = await apiGet<{
+      repositoryId: string;
+      fullName: string;
+      branch: string;
+      page: number;
+      hasMore: boolean;
+      commits: Array<{
+        id: string;
+        sha: string;
+        message: string;
+        author: string | null;
+        branch: string | null;
+        htmlUrl: string;
+        committedAt: string | null;
+      }>;
+    }>(
+      `/github/repos/${repositoryId}/commits?${qs.toString()}`,
+      session.accessToken,
+    );
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load commits",
     };
   }
 }
@@ -517,17 +601,66 @@ export async function discoverAzureProjectsAction(input: {
   }
 }
 
+export interface AzureWorkItemDetail {
+  id: string;
+  externalId: number;
+  title: string;
+  workItemType: string;
+  state: string;
+  assignedTo: string | null;
+  priority: number | null;
+  url: string | null;
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  organization: string | null;
+  azureProject: string | null;
+  liveSynced: boolean;
+  descriptionHtml: string | null;
+  acceptanceCriteriaHtml: string | null;
+  reproStepsHtml: string | null;
+  areaPath: string | null;
+  iterationPath: string | null;
+  tags: string[];
+  reason: string | null;
+  createdBy: string | null;
+  createdDate: string | null;
+  changedDate: string | null;
+  commentCount: number | null;
+  parentExternalId: number | null;
+  liveError: string | null;
+}
+
+export async function fetchAzureWorkItemDetailAction(workItemId: string) {
+  try {
+    const session = await requireAuthSession();
+    const detail = await apiGet<AzureWorkItemDetail>(
+      `/azure-devops/work-items/${encodeURIComponent(workItemId)}`,
+      session.accessToken,
+    );
+    return { ok: true as const, detail };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to load work item details",
+    };
+  }
+}
+
 export async function connectAndSyncAzureDevOpsAction(input: {
   projectId: string;
   organization: string;
   azureProject: string;
   pat?: string | null;
   authSource?: AzureAuthSource;
+  background?: boolean;
 }) {
   try {
     const session = await requirePermission("module:write");
     const res = await apiPost<{
+      queued?: boolean;
       syncedCount: number;
+      totalCount?: number;
       reposCount?: number;
       pipelinesCount?: number;
       iterationsCount?: number;
@@ -544,6 +677,29 @@ export async function connectAndSyncAzureDevOpsAction(input: {
     return {
       ok: false as const,
       error: err instanceof Error ? err.message : "Failed to sync Azure DevOps",
+    };
+  }
+}
+
+export async function fetchAzureSyncStatusAction(projectId: string) {
+  try {
+    const session = await requireAuthSession();
+    const res = await apiGet<{
+      status: "idle" | "syncing" | "completed" | "failed";
+      syncedCount: number;
+      totalCount: number;
+      error: string | null;
+      startedAt: string | null;
+      completedAt: string | null;
+    }>(
+      `/azure-devops/connections/${encodeURIComponent(projectId)}/sync-status`,
+      session.accessToken,
+    );
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to check Azure sync status",
     };
   }
 }

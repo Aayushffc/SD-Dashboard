@@ -167,6 +167,7 @@ export function ReleaseDetailWorkspace({
   );
   const [branchOptions, setBranchOptions] = useState<string[]>([]);
   const [fetchedPrs, setFetchedPrs] = useState<LatestMergedPrResponse | null>(null);
+  const [loadingMorePrs, setLoadingMorePrs] = useState(false);
   const [pickedPrNumbers, setPickedPrNumbers] = useState<number[]>([]);
   const [pickedCommitShas, setPickedCommitShas] = useState<string[]>([]);
 
@@ -304,6 +305,46 @@ export function ReleaseDetailWorkspace({
       setPickedPrNumbers([]);
       setPickedCommitShas([]);
     });
+  }
+
+  async function handleLoadMoreModalPrs() {
+    if (!release.repository || !fetchedPrs) return;
+    const nextPage = (fetchedPrs.page ?? 1) + 1;
+    setLoadingMorePrs(true);
+    try {
+      const res = await fetchLatestMergedPrAction(
+        release.repository.id,
+        fetchedPrs.selectedBranch,
+        undefined,
+        nextPage,
+      );
+      if (!res.success || !res.data) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to load earlier PRs." });
+        return;
+      }
+      const nextData = res.data;
+      setFetchedPrs((prev) => {
+        if (!prev) return nextData;
+        const seenNums = new Set(prev.recentMergedPrs.map((p) => p.number));
+        const seenShas = new Set(prev.recentCommits.map((c) => c.sha));
+        return {
+          ...prev,
+          page: nextPage,
+          hasMorePrs: nextData.hasMorePrs,
+          hasMoreCommits: nextData.hasMoreCommits,
+          recentMergedPrs: [
+            ...prev.recentMergedPrs,
+            ...nextData.recentMergedPrs.filter((p) => !seenNums.has(p.number)),
+          ],
+          recentCommits: [
+            ...prev.recentCommits,
+            ...nextData.recentCommits.filter((c) => !seenShas.has(c.sha)),
+          ],
+        };
+      });
+    } finally {
+      setLoadingMorePrs(false);
+    }
   }
 
   function handleAddPickedPrs() {
@@ -1076,9 +1117,9 @@ export function ReleaseDetailWorkspace({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-48 flex-1 space-y-1">
+          <div className="min-w-0 space-y-4">
+            <div className="flex min-w-0 flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
                 <Label className="text-xs text-muted-foreground">Branch</Label>
                 <Select value={prLookupBranch} onValueChange={setPrLookupBranch}>
                   <SelectTrigger className="h-9 w-full min-w-0 font-mono text-xs [&>span]:truncate">
@@ -1161,6 +1202,21 @@ export function ReleaseDetailWorkspace({
                         );
                       })}
                     </div>
+                    {fetchedPrs.hasMorePrs && (
+                      <div className="flex justify-center pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={loadingMorePrs}
+                          onClick={() => void handleLoadMoreModalPrs()}
+                          className="h-7 text-[11px]"
+                        >
+                          {loadingMorePrs && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
+                          Load earlier PRs
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1210,6 +1266,21 @@ export function ReleaseDetailWorkspace({
                         );
                       })}
                     </div>
+                    {fetchedPrs.hasMorePrs && (
+                      <div className="flex justify-center pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={loadingMorePrs}
+                          onClick={() => void handleLoadMoreModalPrs()}
+                          className="h-7 text-[11px]"
+                        >
+                          {loadingMorePrs && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
+                          Load earlier PRs
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

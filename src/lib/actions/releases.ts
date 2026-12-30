@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
 import { requireAuthSession } from "@/lib/session";
 import type {
+  GitHubReleasesResponse,
   LatestMergedPrResponse,
   ProjectReleaseEnvironment,
   ProjectReleaseStatus,
@@ -433,15 +434,33 @@ export async function fetchLatestMergedPrAction(
   repoId: string,
   branch?: string | null,
   prNumber?: number | null,
+  page = 1,
 ): Promise<ReleaseActionResult<LatestMergedPrResponse>> {
   try {
     const session = await requireAuthSession();
     const qs = new URLSearchParams();
     if (branch) qs.set("branch", branch);
     if (prNumber) qs.set("prNumber", String(prNumber));
+    if (page > 1) qs.set("page", String(page));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     const data = await apiGet<LatestMergedPrResponse>(
       `/releases/repositories/${repoId}/latest-pr${suffix}`,
+      session.accessToken,
+    );
+    return { success: true, data };
+  } catch (err) {
+    return { success: false, error: toMessage(err) };
+  }
+}
+
+export async function fetchGitHubReleasesAction(
+  repoId: string,
+  page = 1,
+): Promise<ReleaseActionResult<GitHubReleasesResponse>> {
+  try {
+    const session = await requireAuthSession();
+    const data = await apiGet<GitHubReleasesResponse>(
+      `/releases/repositories/${repoId}/github-releases?page=${page}`,
       session.accessToken,
     );
     return { success: true, data };

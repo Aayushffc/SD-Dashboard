@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Check,
+  ExternalLink,
   FolderKanban,
   GitBranch,
   GitPullRequest,
@@ -48,12 +49,14 @@ import { WorkspaceScopeBar } from "@/components/shared/workspace-scope-bar";
 import {
   createReleaseFromPrAction,
   deleteReleaseAction,
+  fetchGitHubReleasesAction,
   fetchLatestMergedPrAction,
   fetchRepoRefsAction,
   searchChangelogAction,
   updateRepoAutomationAction,
 } from "@/lib/actions/releases";
 import type {
+  GitHubReleaseItem,
   LatestMergedPrResponse,
   ProjectReleaseStatus,
   ReleasesWorkspaceData,
@@ -148,6 +151,17 @@ export function ReleasesWorkspace({
   // Changelog search
   const [changelogSearch, setChangelogSearch] = useState("");
   const [changelogItems, setChangelogItems] = useState<ReleaseSummaryItem[] | null>(null);
+
+  // Live GitHub Releases explorer & pagination
+  const [ghReleasesRepoId, setGhReleasesRepoId] = useState(
+    initialData.projects[0]?.repositories?.[0]?.id ?? "",
+  );
+  const [ghReleases, setGhReleases] = useState<GitHubReleaseItem[]>([]);
+  const [ghReleasesPage, setGhReleasesPage] = useState(1);
+  const [ghReleasesHasMore, setGhReleasesHasMore] = useState(false);
+  const [ghReleasesLoadedForRepo, setGhReleasesLoadedForRepo] = useState<string | null>(null);
+  const [loadingGhReleases, setLoadingGhReleases] = useState(false);
+  const [loadingMoreBranchPrs, setLoadingMoreBranchPrs] = useState(false);
 
   const activeProject = useMemo(
     () => initialData.projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -308,6 +322,74 @@ export function ReleasesWorkspace({
     });
   }
 
+  async function handleLoadMoreBranchPrs() {
+    if (!modalRepoId || !fetchedPrData) return;
+    const nextPage = (fetchedPrData.page ?? 1) + 1;
+    setLoadingMoreBranchPrs(true);
+    try {
+      const res = await fetchLatestMergedPrAction(
+        modalRepoId,
+        fetchedPrData.selectedBranch,
+        undefined,
+        nextPage,
+      );
+      if (!res.success || !res.data) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to load more PRs." });
+        return;
+      }
+      const nextData = res.data;
+      setFetchedPrData((prev) => {
+        if (!prev) return nextData;
+        const existingNums = new Set(prev.recentMergedPrs.map((p) => p.number));
+        const existingShas = new Set(prev.recentCommits.map((c) => c.sha));
+        return {
+          ...prev,
+          page: nextPage,
+          hasMorePrs: nextData.hasMorePrs,
+          hasMoreCommits: nextData.hasMoreCommits,
+          recentMergedPrs: [
+            ...prev.recentMergedPrs,
+            ...nextData.recentMergedPrs.filter((p) => !existingNums.has(p.number)),
+          ],
+          recentCommits: [
+            ...prev.recentCommits,
+            ...nextData.recentCommits.filter((c) => !existingShas.has(c.sha)),
+          ],
+        };
+      });
+    } finally {
+      setLoadingMoreBranchPrs(false);
+    }
+  }
+
+  async function handleFetchGitHubReleases(repoIdOverride?: string, append = false) {
+    const activeScopedRepoId = scopedRepositories.some((r) => r.id === ghReleasesRepoId)
+      ? ghReleasesRepoId
+      : scopedRepositories[0]?.id;
+    const targetRepoId = repoIdOverride || activeScopedRepoId;
+    if (!targetRepoId) return;
+    const nextPage = append ? ghReleasesPage + 1 : 1;
+    setLoadingGhReleases(true);
+    try {
+      const res = await fetchGitHubReleasesAction(targetRepoId, nextPage);
+      if (!res.success || !res.data) {
+        setFeedback({ type: "error", message: res.error ?? "Failed to fetch GitHub releases." });
+        return;
+      }
+      setGhReleasesRepoId(targetRepoId);
+      setGhReleasesPage(nextPage);
+      setGhReleasesHasMore(res.data.hasMore);
+      setGhReleasesLoadedForRepo(targetRepoId);
+      setGhReleases((prev) => {
+        if (!append) return res.data!.releases;
+        const seen = new Set(prev.map((r) => r.id));
+        return [...prev, ...res.data!.releases.filter((r) => !seen.has(r.id))];
+      });
+    } finally {
+      setLoadingGhReleases(false);
+    }
+  }
+
   function handleCreateFromPrSelection(generateNotesNow: boolean) {
     if (!modalRepoId || !modalBranch) return;
     if (selectedPrNumbers.length === 0 && selectedCommitShas.length === 0) {
@@ -464,6 +546,7 @@ export function ReleasesWorkspace({
         <TabsList>
           <TabsTrigger value="releases">Releases</TabsTrigger>
           <TabsTrigger value="webhooks">Auto-Release</TabsTrigger>
+          <TabsTrigger value="github-releases">GitHub Releases</TabsTrigger>
           <TabsTrigger value="changelog">Changelog</TabsTrigger>
         </TabsList>
 
@@ -878,7 +961,156 @@ export function ReleasesWorkspace({
           )}
         </TabsContent>
 
-        {/* TAB 3: Changelog */}
+        {/* TAB 3: Synced & Live GitHub Releases */}
+        <TabsContent value="github-releases" className="space-y-4">
+          {scopedRepositories.length === 0 ? (
+            <EmptySection
+              icon={GitBranch}
+              title="No GitHub repositories in this project"
+              description="Connect a GitHub repository inside this project to browse its published GitHub releases."
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-64">
+                    <Select
+                      value={
+                        scopedRepositories.some((r) => r.id === ghReleasesRepoId)
+                          ? ghReleasesRepoId
+                          : scopedRepositories[0]?.id ?? ""
+                      }
+                      onValueChange={(rid) => {
+                        setGhReleasesRepoId(rid);
+                        void handleFetchGitHubReleases(rid, false);
+                      }}
+                    >
+                      <SelectTrigger className="w-full min-w-0 font-mono text-xs [&>span]:truncate">
+                        <SelectValue placeholder="Choose repository" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {scopedRepositories.map((r) => (
+                          <SelectItem key={r.id} value={r.id}>
+                            {r.fullName}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingGhReleases}
+                    onClick={() => void handleFetchGitHubReleases(undefined, false)}
+                  >
+                    {loadingGhReleases ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {ghReleasesLoadedForRepo ? "Refresh Releases" : "Fetch Latest Releases"}
+                  </Button>
+                </div>
+                {ghReleasesLoadedForRepo && (
+                  <Badge variant="secondary" className="text-xs">
+                    {ghReleases.length} release{ghReleases.length === 1 ? "" : "s"} loaded
+                  </Badge>
+                )}
+              </div>
+
+              {ghReleasesLoadedForRepo === null ? (
+                <EmptySection
+                  icon={Rocket}
+                  title="Load releases from GitHub"
+                  description="Fetch your latest published GitHub releases and release notes directly from this repository."
+                  action={
+                    <Button
+                      size="sm"
+                      disabled={loadingGhReleases}
+                      onClick={() => void handleFetchGitHubReleases(undefined, false)}
+                    >
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                      Fetch GitHub Releases
+                    </Button>
+                  }
+                />
+              ) : ghReleases.length === 0 ? (
+                <EmptySection
+                  icon={Rocket}
+                  title="No GitHub releases found"
+                  description="This repository has no published GitHub releases yet."
+                />
+              ) : (
+                <div className="space-y-3">
+                  <HairlineList>
+                    {ghReleases.map((rel) => (
+                      <div key={rel.id} className="space-y-2 px-4 py-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                              {rel.tagName}
+                            </span>
+                            <span className="truncate text-sm font-semibold text-foreground">
+                              {rel.name}
+                            </span>
+                            {rel.prerelease && (
+                              <Badge variant="outline" className="text-[10px]">
+                                Pre-release
+                              </Badge>
+                            )}
+                            {rel.draft && (
+                              <Badge variant="secondary" className="text-[10px]">
+                                Draft
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <span>@{rel.author} · {formatDate(rel.publishedAt)}</span>
+                            <a
+                              href={rel.htmlUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-brand-text hover:underline"
+                            >
+                              GitHub
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        </div>
+                        {rel.body ? (
+                          <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-muted/20 p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
+                            {rel.body}
+                          </pre>
+                        ) : (
+                          <p className="text-xs italic text-muted-foreground">
+                            No release notes body on GitHub.
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </HairlineList>
+                  {ghReleasesHasMore && (
+                    <div className="flex justify-center pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={loadingGhReleases}
+                        onClick={() => void handleFetchGitHubReleases(undefined, true)}
+                      >
+                        {loadingGhReleases && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                        Load more GitHub releases
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </TabsContent>
+
+        {/* TAB 4: Changelog */}
         <TabsContent value="changelog" className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative min-w-56 flex-1">
@@ -951,10 +1183,10 @@ export function ReleasesWorkspace({
               description="Connect a GitHub repository inside a Project first to create releases from merged PRs."
             />
           ) : (
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="grid gap-3 sm:grid-cols-3">
                 {!activeProject && (
-                  <div className="space-y-1.5 sm:col-span-3">
+                  <div className="min-w-0 space-y-1.5 sm:col-span-3">
                     <Label className="text-xs text-muted-foreground">Project</Label>
                     <Select
                       value={modalProjectId}
@@ -983,7 +1215,7 @@ export function ReleasesWorkspace({
                   </div>
                 )}
 
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label className="text-xs text-muted-foreground">Repository</Label>
                   <Select
                     value={modalRepoId}
@@ -1010,7 +1242,7 @@ export function ReleasesWorkspace({
                   </Select>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label className="text-xs text-muted-foreground">Branch</Label>
                   <Select value={modalBranch} onValueChange={setModalBranch}>
                     <SelectTrigger className="w-full min-w-0 font-mono text-xs [&>span]:truncate">
@@ -1029,7 +1261,7 @@ export function ReleasesWorkspace({
                   </Select>
                 </div>
 
-                <div className="flex items-end">
+                <div className="flex min-w-0 items-end">
                   <Button
                     type="button"
                     variant="outline"
@@ -1125,6 +1357,23 @@ export function ReleasesWorkspace({
                           );
                         })}
                       </div>
+                      {fetchedPrData.hasMorePrs && (
+                        <div className="flex justify-center pt-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={loadingMoreBranchPrs}
+                            onClick={() => void handleLoadMoreBranchPrs()}
+                            className="h-7 text-[11px]"
+                          >
+                            {loadingMoreBranchPrs && (
+                              <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                            )}
+                            Load earlier PRs
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
